@@ -220,6 +220,66 @@ func TestOwnedWhenDataIsSymlink(t *testing.T) {
 	}
 }
 
+// macOS: t.TempDir and $TMPDIR live under /var, a symlink to /private/var.
+// A link target that resolved Data but kept the /var prefix (or the reverse)
+// is still inside the tools dir; anything physically outside stays foreign.
+func TestOwnedUnderSymlinkedParent(t *testing.T) {
+	base := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(base, "private", "var"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(base, "private", "var"), filepath.Join(base, "var")); err != nil {
+		t.Fatal(err)
+	}
+	h := filepath.Join(base, "var", "h") // like /var/folders/.../T/TestX/001
+	real := filepath.Join(h, "real")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := Store{P: paths.Paths{Home: h, Data: filepath.Join(h, "data"), Cache: filepath.Join(h, "cache"), Bin: filepath.Join(h, "bin")}}
+	if err := os.Symlink(real, s.P.Data); err != nil {
+		t.Fatal(err)
+	}
+	v := install(t, s, talos, "1.11.3")
+	physReal := filepath.Join(base, "private", "var", "h", "real")
+	foreignDir := filepath.Join(h, "elsewhere")
+	if err := os.MkdirAll(foreignDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	foreignLink := filepath.Join(foreignDir, "talosctl") // a foreign symlink file pointing into tools
+	if err := os.Symlink(filepath.Join(real, "tools", "talosctl", "1.11.3", "talosctl"), foreignLink); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, target string
+		owned        bool
+	}{
+		{"data-resolved, /var kept", filepath.Join(real, "tools", "talosctl", "1.11.3", "talosctl"), true},
+		{"fully resolved", filepath.Join(physReal, "tools", "talosctl", "1.11.3", "talosctl"), true},
+		{"unresolved via data", filepath.Join(s.P.Data, "tools", "talosctl", "1.11.3", "talosctl"), true},
+		{"sibling of tools", filepath.Join(real, "toolsx", "talosctl"), false},
+		{"outside data", filepath.Join(foreignDir, "x"), false},
+		{"through a foreign symlink file", foreignLink, false},
+		{"dotdot escape", filepath.Join(real, "tools") + "/../elsewhere/x", false},
+	} {
+		l := filepath.Join(s.P.Bin, "talosctl")
+		_ = os.Remove(l)
+		if err := os.Symlink(c.target, l); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Owned(l); got != c.owned {
+			t.Errorf("%s: Owned = %v, want %v", c.name, got, c.owned)
+		}
+		if !c.owned {
+			continue
+		}
+		act, err := s.Active(talos)
+		if err != nil || act == nil || act.String() != v.String() {
+			t.Errorf("%s: Active = %v, %v", c.name, act, err)
+		}
+	}
+}
+
 func TestMoveAside(t *testing.T) {
 	s := newStore(t)
 	if err := os.MkdirAll(s.P.Bin, 0o755); err != nil {

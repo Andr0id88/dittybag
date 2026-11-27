@@ -208,28 +208,48 @@ func (s Store) replaceLink(target, link string) error {
 
 // Owned reports whether path is a symlink whose target lies inside the tools dir.
 func (s Store) Owned(path string) bool {
+	_, _, ok := s.ownedTarget(path)
+	return ok
+}
+
+// ownedTarget returns the tools root and the link target of path, in matching
+// forms, when path is a symlink into the tools dir. The target is compared
+// lexically against the tools dir and its resolved form, then with its parent
+// dir resolved against the resolved tools dir: on macOS /var is a symlink to
+// /private/var, so one side may carry the prefix and the other not. Only
+// directories are resolved, never the target file itself, so a link through
+// a foreign symlink file is not owned; a target whose directory is not
+// physically inside the tools dir is never owned.
+func (s Store) ownedTarget(path string) (root, target string, ok bool) {
 	fi, err := os.Lstat(path)
 	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
-		return false
+		return "", "", false
 	}
-	target, err := os.Readlink(path)
+	target, err = os.Readlink(path)
 	if err != nil {
-		return false
+		return "", "", false
 	}
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(filepath.Dir(path), target)
 	}
 	target = filepath.Clean(target)
-	roots := []string{filepath.Clean(s.toolsDir())}
-	if data, err := filepath.EvalSymlinks(s.P.Data); err == nil {
-		roots = append(roots, filepath.Join(data, "tools"))
-	}
-	for _, r := range roots {
-		if strings.HasPrefix(target, r+string(filepath.Separator)) {
-			return true
+	lexical, resolved := filepath.Clean(s.toolsDir()), s.evalToolsDir()
+	for _, r := range []string{lexical, resolved} {
+		if within(target, r) {
+			return r, target, true
 		}
 	}
-	return false
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(target)); err == nil {
+		if phys := filepath.Join(dir, filepath.Base(target)); within(phys, resolved) {
+			return resolved, phys, true
+		}
+	}
+	return "", "", false
+}
+
+// within reports whether p is strictly below root; both must be clean.
+func within(p, root string) bool {
+	return strings.HasPrefix(p, root+string(filepath.Separator))
 }
 
 // Active returns the version the bin-dir link for t's first binary points at,
@@ -238,30 +258,19 @@ func (s Store) Active(t catalog.Tool) (*version.V, error) {
 	if len(t.Binaries) == 0 {
 		return nil, nil
 	}
-	link := filepath.Join(s.P.Bin, t.Binaries[0])
-	if !s.Owned(link) {
+	root, target, ok := s.ownedTarget(filepath.Join(s.P.Bin, t.Binaries[0]))
+	if !ok {
 		return nil, nil
 	}
-	target, err := os.Readlink(link)
+	rel, err := filepath.Rel(filepath.Join(root, t.Name), target)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return nil, nil
+	}
+	v, err := version.Parse(strings.Split(rel, string(filepath.Separator))[0])
 	if err != nil {
-		return nil, err
+		return nil, nil
 	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(filepath.Dir(link), target)
-	}
-	target = filepath.Clean(target)
-	for _, root := range []string{s.toolsDir(), s.evalToolsDir()} {
-		rel, err := filepath.Rel(filepath.Join(root, t.Name), target)
-		if err != nil || strings.HasPrefix(rel, "..") {
-			continue
-		}
-		v, err := version.Parse(strings.Split(rel, string(filepath.Separator))[0])
-		if err != nil {
-			return nil, nil
-		}
-		return &v, nil
-	}
-	return nil, nil
+	return &v, nil
 }
 
 func (s Store) evalToolsDir() string {
