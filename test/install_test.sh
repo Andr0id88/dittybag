@@ -49,13 +49,13 @@ STUB
 # Callers set BIN, REL, HOMEDIR and optionally EXTRA_PATH/TMPDIR_OVERRIDE.
 run_installer() {
 	OUT=$(HOME="$HOMEDIR" \
-		PATH="${EXTRA_PATH:+$EXTRA_PATH:}$PATH" \
+		PATH="${PATH_OVERRIDE:-${EXTRA_PATH:+$EXTRA_PATH:}$PATH}" \
 		TMPDIR="${TMPDIR_OVERRIDE:-${TMPDIR:-/tmp}}" \
 		DITTYBAG_VERSION="$VERSION" \
 		DITTYBAG_BIN_DIR="$BIN" \
 		DITTYBAG_BASE_URL="file://$REL" \
 		SHELL="${SHELL_OVERRIDE:-/bin/sh}" \
-		sh "$INSTALLER" 2>&1)
+		"$SH" "$INSTALLER" 2>&1)
 	RC=$?
 }
 
@@ -69,6 +69,7 @@ fresh() {
 	EXTRA_PATH=""
 	TMPDIR_OVERRIDE=""
 	SHELL_OVERRIDE=""
+	PATH_OVERRIDE=""
 }
 
 ok() { echo "ok   - $1"; }
@@ -79,6 +80,45 @@ bad() {
 }
 
 make_release "$WORK/rel"
+
+SH=$(command -v sh)
+
+# uname_stub <os> <arch>: a uname reporting this platform in $CASE/stubs.
+uname_stub() {
+	mkdir -p "$CASE/stubs"
+	cat >"$CASE/stubs/uname" <<STUB
+#!/bin/sh
+case "\${1:-}" in
+-s) echo $1 ;;
+*) echo $2 ;;
+esac
+STUB
+	chmod 755 "$CASE/stubs/uname"
+}
+
+# darwin_toolbox: PATH_OVERRIDE holding only what install.sh needs, with a
+# Darwin/arm64 uname and shasum instead of sha256sum, like a macOS runner.
+# Uses the real shasum when present, else a stub printing its format.
+darwin_toolbox() {
+	uname_stub Darwin arm64
+	tb="$CASE/toolbox"
+	mkdir -p "$tb"
+	for c in curl tar gzip awk mktemp basename rm mkdir cp chmod mv sed head cat; do
+		p=$(command -v "$c") || continue
+		ln -s "$p" "$tb/$c"
+	done
+	if real=$(command -v shasum); then
+		ln -s "$real" "$tb/shasum"
+	else
+		cat >"$tb/shasum" <<STUB
+#!/bin/sh
+[ "\$1" = "-a" ] && [ "\$2" = 256 ] || exit 2
+exec $(command -v sha256sum) "\$3"
+STUB
+		chmod 755 "$tb/shasum"
+	fi
+	PATH_OVERRIDE="$CASE/stubs:$tb"
+}
 
 # 1. installs into the bin dir
 fresh
@@ -148,9 +188,11 @@ if [ "$RC" -eq 1 ] && echo "$OUT" | grep -q 'unsupported operating system: FreeB
 	ok "unsupported operating system"
 else bad "unsupported operating system (rc=$RC)"; fi
 
-# 7. PATH hints per shell
+# 7. PATH hints per shell, on Linux (bash differs on Darwin, see 17)
 for pair in "/bin/zsh:~/.zshrc" "/bin/bash:~/.bashrc" "/usr/bin/fish:fish_add_path" "/bin/dash:~/.profile"; do
 	fresh
+	uname_stub Linux x86_64
+	EXTRA_PATH="$CASE/stubs"
 	SHELL_OVERRIDE=${pair%%:*}
 	want=${pair#*:}
 	run_installer
@@ -261,42 +303,53 @@ if [ "$RC" -eq 1 ] && echo "$OUT" | grep -q 'invalid DITTYBAG_VERSION'; then ok 
 	bad "invalid DITTYBAG_VERSION rejected (rc=$RC)"
 fi
 
-# 16. checksums.txt without the asset line, and with only a prefix-sharing name
-for mode in missing prefix; do
+# 16. checksums.txt without the asset line, and with only a prefix-sharing name,
+# on the host and on a simulated macOS (Darwin/arm64, shasum only)
+for plat in host darwin; do for mode in missing prefix; do
 	fresh
-	R="$WORK/rel-$mode"
+	if [ "$plat" = darwin ]; then darwin_toolbox; fi
+	R="$WORK/rel-$plat-$mode"
 	make_release "$R"
 	c="$R/download/$VERSION/checksums.txt"
-	grep -v '_linux_amd64\.tar\.gz$' "$c" | grep -v '_darwin_amd64\.tar\.gz$' >"$c.new"
+	# Drop every archive line, whatever platform runs this (macOS CI is arm64).
+	grep -v '\.tar\.gz$' "$c" >"$c.new"
 	if [ "$mode" = prefix ]; then
-		for os in linux darwin; do
-			n="dittybag_${VERSION#v}_${os}_amd64.tar.gz"
-			printf '%s  %s.sbom\n' "$(sha "$R/download/$VERSION/$n")" "$n" >>"$c.new"
+		for n in "$R/download/$VERSION"/*.tar.gz; do
+			printf '%s  %s.sbom\n' "$(sha "$n")" "$(basename "$n")" >>"$c.new"
 		done
 	fi
 	cat "$c.new" >"$c"
 	REL="$R"
 	run_installer
 	if [ "$RC" -eq 1 ] && [ ! -e "$BIN/dittybag" ] && echo "$OUT" | grep -q 'no checksum'; then
-		ok "checksums.txt $mode: aborts"
-	else bad "checksums.txt $mode: aborts (rc=$RC)"; fi
-done
+		ok "checksums.txt $mode ($plat): aborts"
+	else bad "checksums.txt $mode ($plat): aborts (rc=$RC)"; fi
+done; done
+
+# 16b. the shasum branch (simulated macOS) accepts a good sum, rejects a bad one
+fresh
+darwin_toolbox
+run_installer
+if [ "$RC" -eq 0 ] && [ -x "$BIN/dittybag" ] && echo "$OUT" | grep -q 'darwin/arm64'; then
+	ok "darwin shasum: good checksum installs"
+else bad "darwin shasum: good checksum installs (rc=$RC)"; fi
+fresh
+darwin_toolbox
+REL="$BADREL"
+run_installer
+if [ "$RC" -eq 1 ] && [ ! -e "$BIN/dittybag" ] && echo "$OUT" | grep -q 'checksum mismatch'; then
+	ok "darwin shasum: mismatch aborts"
+else bad "darwin shasum: mismatch aborts (rc=$RC)"; fi
 
 # 17. darwin + bash hints at ~/.bash_profile; fish dir is quoted
 fresh
-mkdir -p "$CASE/stubs"
-cat >"$CASE/stubs/uname" <<'STUB'
-#!/bin/sh
-case "${1:-}" in
--s) echo Darwin ;;
-*) echo x86_64 ;;
-esac
-STUB
-chmod 755 "$CASE/stubs/uname"
+uname_stub Darwin x86_64
 EXTRA_PATH="$CASE/stubs"
 SHELL_OVERRIDE=/bin/bash
 run_installer
-if [ "$RC" -eq 0 ] && echo "$OUT" | grep -q '~/.bash_profile'; then ok "darwin bash hint uses .bash_profile"; else
+if [ "$RC" -eq 0 ] && echo "$OUT" | grep -qF "echo 'export PATH=\"$BIN:\$PATH\"' >> ~/.bash_profile"; then
+	ok "darwin bash hint uses .bash_profile"
+else
 	bad "darwin bash hint uses .bash_profile (rc=$RC)"
 fi
 fresh
