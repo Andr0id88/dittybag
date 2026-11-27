@@ -177,6 +177,9 @@ func (c *Client) Releases(ctx context.Context, repo string) ([]Release, error) {
 		case resp.StatusCode == http.StatusTooManyRequests,
 			resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0":
 			return nil, ErrRateLimited
+		case resp.StatusCode == http.StatusForbidden && resp.Header.Get("Retry-After") != "":
+			// A secondary rate limit: requests remain, but not right now.
+			return nil, fmt.Errorf("github %s: retry after %ss: %w", repo, resp.Header.Get("Retry-After"), ErrRateLimited)
 		case resp.StatusCode < 200 || resp.StatusCode > 299:
 			return nil, fmt.Errorf("github %s: HTTP %d %s", repo, resp.StatusCode, http.StatusText(resp.StatusCode))
 		}

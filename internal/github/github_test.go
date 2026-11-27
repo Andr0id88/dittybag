@@ -178,6 +178,20 @@ func TestRateLimited(t *testing.T) {
 	}
 }
 
+// A secondary rate limit is a 403 with Retry-After and requests left.
+func TestSecondaryRateLimitNamesToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-RateLimit-Remaining", "42")
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(403)
+	}))
+	defer srv.Close()
+	_, err := newClient(srv, t).Releases(context.Background(), "o/r")
+	if !errors.Is(err, ErrRateLimited) || !strings.Contains(err.Error(), "GITHUB_TOKEN") || !strings.Contains(err.Error(), "60") {
+		t.Errorf("err = %v", err)
+	}
+}
+
 func TestForbiddenWithoutRateLimitHeaderIsPlainError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-RateLimit-Remaining", "42")
