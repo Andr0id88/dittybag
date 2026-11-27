@@ -170,7 +170,14 @@ func pathCheck(d Deps, name, dir string) []Check {
 func pathBin(_ context.Context, d Deps) []Check { return pathCheck(d, "path-bin", d.P.Bin) }
 
 func pathKrew(_ context.Context, d Deps) []Check {
-	return pathCheck(d, "path-krew", filepath.Join(d.P.KrewRoot, "bin"))
+	bin := filepath.Join(d.P.KrewRoot, "bin")
+	if d.Config == nil || len(d.Config.Krew.Plugins) == 0 {
+		_, err := os.Stat(filepath.Join(bin, "kubectl-krew"))
+		if errors.Is(err, fs.ErrNotExist) {
+			return []Check{{Name: "path-krew", Status: OK, Detail: "krew not used"}}
+		}
+	}
+	return pathCheck(d, "path-krew", bin)
 }
 
 func configured(d Deps) []catalog.Tool {
@@ -186,11 +193,6 @@ func configured(d Deps) []catalog.Tool {
 		}
 	}
 	return out
-}
-
-func isExec(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0
 }
 
 func shadowed(_ context.Context, d Deps) []Check {
@@ -277,8 +279,39 @@ func oldVersioned(_ context.Context, d Deps) []Check {
 	}
 	return []Check{{
 		Name: "old-versioned", Status: WARN, Detail: "not managed by dittybag: " + strings.Join(found, ", "),
-		Fix: "sudo rm " + strings.Join(found, " "),
+		Fix: removeFix(d, found),
 	}}
+}
+
+// removeFix is the command that deletes paths: plain rm for the user's own
+// files, sudo rm only for the ones outside $HOME.
+func removeFix(d Deps, paths []string) string {
+	var mine, sys []string
+	for _, p := range paths {
+		if d.P.Home != "" && strings.HasPrefix(p, d.P.Home+string(filepath.Separator)) {
+			mine = append(mine, shellQuote(p))
+		} else {
+			sys = append(sys, shellQuote(p))
+		}
+	}
+	var cmds []string
+	if len(mine) > 0 {
+		cmds = append(cmds, "rm "+strings.Join(mine, " "))
+	}
+	if len(sys) > 0 {
+		cmds = append(cmds, "sudo rm "+strings.Join(sys, " "))
+	}
+	return strings.Join(cmds, "; ")
+}
+
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./@+:,=-]+$`)
+
+// shellQuote single-quotes s when the shell would otherwise split or expand it.
+func shellQuote(s string) string {
+	if plainWord.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // completionTools are the catalog tools that print their own completion.
@@ -350,15 +383,61 @@ func cronCheck(_ context.Context, d Deps) []Check {
 	case line == "":
 		return []Check{{Name: "cron", Status: WARN, Detail: "no dittybag line in crontab", Fix: "run dittybag cron install"}}
 	}
-	f := strings.Fields(line)
-	if len(f) < 6 {
+	bin, ok := cronCommand(line)
+	if !ok {
 		return []Check{{Name: "cron", Status: FAIL, Detail: "malformed crontab line: " + line, Fix: "run dittybag cron install"}}
 	}
-	bin := strings.Trim(f[5], `"'`)
 	if _, err := os.Stat(bin); err != nil {
 		return []Check{{Name: "cron", Status: FAIL, Detail: "crontab runs " + bin + ", which does not exist", Fix: "run dittybag cron install"}}
 	}
 	return []Check{{Name: "cron", Status: OK, Detail: "crontab runs " + bin}}
+}
+
+// cronCommand returns the first word of the command in a crontab line (the
+// field after the five schedule fields), undoing the shell quoting and the
+// \% escaping that cron.Line applies. ok is false for a malformed line.
+func cronCommand(line string) (word string, ok bool) {
+	rest := strings.TrimLeft(line, " \t")
+	for range 5 {
+		i := strings.IndexAny(rest, " \t")
+		if i < 0 {
+			return "", false
+		}
+		rest = strings.TrimLeft(rest[i:], " \t")
+	}
+	rest = strings.ReplaceAll(rest, `\%`, "%") // cron unescapes \% before the shell runs
+	var b strings.Builder
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		switch {
+		case c == ' ' || c == '\t':
+			return b.String(), b.Len() > 0
+		case c == '\'':
+			j := strings.IndexByte(rest[i+1:], '\'')
+			if j < 0 {
+				return "", false
+			}
+			b.WriteString(rest[i+1 : i+1+j])
+			i += j + 1
+		case c == '"':
+			i++
+			for ; i < len(rest) && rest[i] != '"'; i++ {
+				if rest[i] == '\\' && i+1 < len(rest) && strings.IndexByte(`"\$`+"`", rest[i+1]) >= 0 {
+					i++
+				}
+				b.WriteByte(rest[i])
+			}
+			if i >= len(rest) {
+				return "", false
+			}
+		case c == '\\' && i+1 < len(rest):
+			i++
+			b.WriteByte(rest[i])
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String(), b.Len() > 0
 }
 
 func lastSync(_ context.Context, d Deps) []Check {

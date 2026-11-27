@@ -15,6 +15,7 @@ import (
 	"github.com/Andr0id88/dittybag/internal/apply"
 	"github.com/Andr0id88/dittybag/internal/catalog"
 	"github.com/Andr0id88/dittybag/internal/config"
+	"github.com/Andr0id88/dittybag/internal/cron"
 	"github.com/Andr0id88/dittybag/internal/paths"
 	"github.com/Andr0id88/dittybag/internal/runner"
 	"github.com/Andr0id88/dittybag/internal/store"
@@ -127,9 +128,27 @@ func TestPathBinMissingFailsWithExport(t *testing.T) {
 
 func TestPathKrewMissingFails(t *testing.T) {
 	e := newEnv(t)
+	e.write(filepath.Join(e.d.P.KrewRoot, "bin", "kubectl-krew"), "x", 0o755)
 	want(t, e.check("path-krew"), OK)
 	e.vars["PATH"] = e.d.P.Bin
 	want(t, e.check("path-krew"), FAIL)
+}
+
+func TestPathKrewMissingFailsWhenPluginsConfigured(t *testing.T) {
+	e := newEnv(t)
+	e.d.Config.Krew.Plugins = []string{"ctx"}
+	e.vars["PATH"] = e.d.P.Bin
+	want(t, e.check("path-krew"), FAIL)
+}
+
+func TestPathKrewSkippedWhenKrewNotUsed(t *testing.T) {
+	e := newEnv(t)
+	e.vars["PATH"] = e.d.P.Bin
+	c := e.check("path-krew")
+	want(t, c, OK)
+	if c.Detail != "krew not used" {
+		t.Fatalf("detail %q", c.Detail)
+	}
 }
 
 func TestShadowedBinaryWarns(t *testing.T) {
@@ -160,8 +179,23 @@ func TestOldVersionedWarns(t *testing.T) {
 	e.vars["PATH"] += ":" + usr
 	c := e.check("old-versioned")
 	want(t, c, WARN)
-	if c.Fix != "sudo rm "+old {
+	if c.Fix != "rm "+old {
 		t.Fatalf("fix %q", c.Fix)
+	}
+}
+
+func TestOldVersionedSudoOnlyOutsideHome(t *testing.T) {
+	e := newEnv(t, "talosctl")
+	outside := t.TempDir() // not under e.home
+	sys := filepath.Join(outside, "talosctl-1-10-0")
+	e.write(sys, "x", 0o755)
+	mine := filepath.Join(e.home, "usr", "talosctl-1-11-3")
+	e.write(mine, "x", 0o755)
+	e.vars["PATH"] += ":" + filepath.Join(e.home, "usr") + ":" + outside
+	c := e.check("old-versioned")
+	want(t, c, WARN)
+	if want := "rm " + mine + "; sudo rm " + sys; c.Fix != want {
+		t.Fatalf("fix %q, want %q", c.Fix, want)
 	}
 }
 
@@ -223,6 +257,30 @@ func TestCronOK(t *testing.T) {
 	e.write(bin, "x", 0o755)
 	e.d.Cron = func() (string, error) { return "17 */6 * * * " + bin + " sync # dittybag", nil }
 	want(t, e.check("cron"), OK)
+}
+
+func TestCronQuotedPathWithSpace(t *testing.T) {
+	e := newEnv(t)
+	bin := filepath.Join(e.home, "my tools", "dittybag")
+	e.write(bin, "x", 0o755)
+	e.d.Cron = func() (string, error) { return cron.Line(bin), nil }
+	c := e.check("cron")
+	want(t, c, OK)
+	if c.Detail != "crontab runs "+bin {
+		t.Fatalf("detail %q", c.Detail)
+	}
+	e.d.Cron = func() (string, error) { return `17 */6 * * * "` + bin + `" sync # dittybag`, nil }
+	want(t, e.check("cron"), OK)
+	odd := filepath.Join(e.home, "it's 50%", "dittybag")
+	e.write(odd, "x", 0o755)
+	e.d.Cron = func() (string, error) { return cron.Line(odd), nil }
+	if c := e.check("cron"); c.Status != OK || c.Detail != "crontab runs "+odd {
+		t.Fatalf("%+v", c)
+	}
+	e.d.Cron = func() (string, error) { return `17 */6 * * * '` + bin + `x' sync # dittybag`, nil }
+	want(t, e.check("cron"), FAIL)
+	e.d.Cron = func() (string, error) { return `17 */6 * * * '` + bin + ` sync # dittybag`, nil }
+	want(t, e.check("cron"), FAIL)
 }
 
 func TestCronUnavailableAndError(t *testing.T) {
@@ -379,7 +437,11 @@ func TestOldVersionedUnreadableDirIsUnreachable(t *testing.T) {
 	if err := os.Chmod(dir, 0); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	t.Cleanup(func() {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Error(err)
+		}
+	})
 	e.vars["PATH"] += ":" + dir
 	want(t, e.check("old-versioned"), UNREACHABLE)
 }
