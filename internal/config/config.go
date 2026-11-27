@@ -154,11 +154,15 @@ func Load(path string) (*Config, error) {
 }
 
 // Save writes c to path atomically (tmp file then rename), creating the
-// parent directory.
+// parent directory. A symlinked path (dotfiles managed with stow) stays a
+// symlink: the file it points to is replaced instead.
 func Save(path string, c *Config) error {
 	data, err := yaml.Marshal(c)
 	if err != nil {
 		return err
+	}
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err

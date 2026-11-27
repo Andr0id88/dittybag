@@ -41,6 +41,8 @@ func newRootCmd(v BuildInfo) *cobra.Command {
 		Short:         "Manage the tools on a Kubernetes workstation",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		Args:          cobra.NoArgs,
+		RunE:          func(cmd *cobra.Command, _ []string) error { return runTUI(cmd) },
 	}
 	root.AddCommand(newVersionCmd(v), newSyncCmd(), newDoctorCmd(), newCleanupCmd(), newCronCmd(), newSelfUpdateCmd(v))
 	return root
@@ -131,15 +133,21 @@ func deps(ctx context.Context, p paths.Paths, cfg *config.Config, getenv func(st
 			return krew.Bootstrap(ctx, p, gh, hc, r, tg)
 		},
 	}
-	// Resolve by absolute path: cron's PATH has neither kubectl nor helm.
-	kubectl := d.resolveBin("kubectl")
-	if kubectl != "" {
-		d.Krew = &krew.Krew{R: r, Root: p.KrewRoot, Kubectl: kubectl}
+	d.wireTools()
+	return d, nil
+}
+
+// wireTools resolves krew and helm for d.Cfg, by absolute path: cron's PATH
+// has neither kubectl nor helm.
+func (d *Deps) wireTools() {
+	r := d.runner()
+	d.Krew, d.Helm = nil, nil
+	if kubectl := d.resolveBin("kubectl"); kubectl != "" {
+		d.Krew = &krew.Krew{R: r, Root: d.Paths.KrewRoot, Kubectl: kubectl}
 	}
 	if helmBin := d.resolveBin("helm"); helmBin != "" {
 		d.Helm = &helm.Helm{R: r, Bin: helmBin}
 	}
-	return d, nil
 }
 
 // resolveBin finds name: the link in the bin dir when dittybag owns it or is

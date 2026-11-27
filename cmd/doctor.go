@@ -13,6 +13,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
 	"github.com/Andr0id88/dittybag/internal/apply"
@@ -99,10 +100,9 @@ func (d *Deps) existingBin(name string) string {
 	return p
 }
 
-func stdoutIsTTY() bool {
-	fi, err := os.Stdout.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
-}
+// stdoutIsTTY reports whether stdout is a terminal (not merely a character
+// device such as /dev/null).
+func stdoutIsTTY() bool { return term.IsTerminal(os.Stdout.Fd()) }
 
 // renderChecks prints `STATUS  name  detail` aligned, with an indented fix
 // line under each check that has one. Colour only when asked for.

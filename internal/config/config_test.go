@@ -181,3 +181,39 @@ func TestSaveAtomic(t *testing.T) {
 		t.Fatalf(".tmp left behind: %v", err)
 	}
 }
+
+func TestSaveKeepsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "dotfiles", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("version: 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "config", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	c := Default()
+	if err := Save(link, c); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(link)
+	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("config path is no longer a symlink: %v %v", fi.Mode(), err)
+	}
+	got, err := Load(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, c) {
+		t.Fatalf("target holds %+v, want %+v", got, c)
+	}
+	if _, err := os.Stat(link + ".tmp"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf(".tmp left next to the link: %v", err)
+	}
+}

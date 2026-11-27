@@ -1,0 +1,109 @@
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/Andr0id88/dittybag/internal/apply"
+	"github.com/Andr0id88/dittybag/internal/config"
+	"github.com/Andr0id88/dittybag/internal/plan"
+)
+
+func TestRootWithoutTerminal(t *testing.T) {
+	old := isTerminal
+	isTerminal = func() bool { return false }
+	t.Cleanup(func() { isTerminal = old })
+	t.Setenv("HOME", t.TempDir())
+
+	root := newRootCmd(BuildInfo{})
+	var out, errOut bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&errOut)
+	root.SetArgs(nil)
+	err := root.Execute()
+	var ee exitError
+	if !errors.As(err, &ee) || ee.code != 2 {
+		t.Fatalf("err = %v, want exit 2", err)
+	}
+	if !strings.Contains(errOut.String(), "dittybag sync") || !strings.Contains(errOut.String(), "--help") {
+		t.Fatalf("stderr = %q", errOut.String())
+	}
+	if out.Len() != 0 {
+		t.Fatalf("stdout = %q", out.String())
+	}
+}
+
+func TestTUIDepsObserve(t *testing.T) {
+	src := &fakeSrc{versions: map[string][]string{"k9s": {"0.50.6"}}}
+	d := testDeps(t, k9sLatest, src)
+	install(t, d, src, "k9s", "0.50.6")
+	td := tuiDeps(d, false, nil)
+	st := td.Observe(context.Background(), td.Config)
+	cs := st.CLIs["k9s"]
+	if cs.Err != nil || cs.Active == nil || cs.Active.String() != "0.50.6" || len(cs.Available) != 1 {
+		t.Fatalf("k9s state = %+v", cs)
+	}
+}
+
+func TestTUIDepsApply(t *testing.T) {
+	src := &fakeSrc{versions: map[string][]string{"k9s": {"0.50.6"}}}
+	d := testDeps(t, k9sLatest, src)
+	td := tuiDeps(d, false, nil)
+	p := plan.Plan{Actions: []plan.Action{
+		{Kind: plan.InstallCLI, Name: "k9s", To: "0.50.6"},
+		{Kind: plan.SwitchCLI, Name: "k9s", To: "0.50.6"},
+	}}
+	var seen []plan.Action
+	res, err := td.Apply(context.Background(), p, func(a plan.Action, _ error) { seen = append(seen, a) })
+	if err != nil || len(res.Failed) != 0 || len(res.Done) != 2 || len(seen) != 2 {
+		t.Fatalf("res = %+v, err = %v, progress = %v", res, err, seen)
+	}
+	// The lock is released afterwards.
+	unlock, err := apply.Lock(d.Paths)
+	if err != nil {
+		t.Fatalf("lock still held: %v", err)
+	}
+	unlock()
+}
+
+func TestTUIDepsApplyLocked(t *testing.T) {
+	d := testDeps(t, k9sLatest, &fakeSrc{})
+	unlock, err := apply.Lock(d.Paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	called := false
+	_, err = tuiDeps(d, false, nil).Apply(context.Background(),
+		plan.Plan{Actions: []plan.Action{{Kind: plan.InstallCLI, Name: "k9s", To: "0.50.6"}}},
+		func(plan.Action, error) { called = true })
+	if !errors.Is(err, apply.ErrLocked) || called {
+		t.Fatalf("err = %v, progress called = %v", err, called)
+	}
+}
+
+func TestTUIDepsSaveConfig(t *testing.T) {
+	d := testDeps(t, k9sLatest, &fakeSrc{})
+	td := tuiDeps(d, false, nil)
+	cfg := &config.Config{Version: 1, CLIs: map[string]config.Policy{"helm": {Kind: config.TrackLatest}}}
+	if err := td.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := config.Load(d.Paths.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got.CLIs["helm"]; !ok || len(got.CLIs) != 1 {
+		t.Fatalf("saved config = %+v", got)
+	}
+}
+
+func TestTUIDepsKrewIndexWithoutKrew(t *testing.T) {
+	d := testDeps(t, k9sLatest, &fakeSrc{})
+	if _, err := tuiDeps(d, false, nil).KrewIndex(context.Background()); err == nil {
+		t.Fatal("no error without krew")
+	}
+}
