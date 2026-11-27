@@ -213,6 +213,9 @@ func (m Model) cliStatus(k itemKey, pol config.Policy, ticked bool, cs plan.CLIS
 		}
 		return cell{text: "not installed", tone: toneFaint}
 	}
+	if m.loading && pol.Kind != config.Pin && len(cs.Available) == 0 {
+		return cell{text: "checking...", tone: toneDim}
+	}
 	if len(cs.Conflicts) > 0 {
 		return cell{text: "not managed: " + cs.Conflicts[0], tone: toneWarn}
 	}

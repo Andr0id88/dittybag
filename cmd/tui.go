@@ -7,7 +7,9 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"sync"
+	"syscall"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/cobra"
@@ -32,7 +34,8 @@ func runTUI(cmd *cobra.Command) error {
 		fmt.Fprintln(stderr, "Run `dittybag sync` to update the configured tools without one, or `dittybag --help` for all commands.")
 		return exitError{exitConfig}
 	}
-	ctx := cmd.Context()
+	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	d, err := loadDeps(ctx, os.Getenv)
 	if err != nil {
 		fmt.Fprintln(stderr, "dittybag:", err)
@@ -57,7 +60,7 @@ func runTUI(cmd *cobra.Command) error {
 		}
 		firstRun = true
 	}
-	if _, err := tea.NewProgram(tui.New(tuiDeps(d, firstRun, adopted)), tea.WithContext(ctx)).Run(); err != nil &&
+	if _, err := tea.NewProgram(tui.New(tuiDeps(ctx, d, firstRun, adopted)), tea.WithContext(ctx)).Run(); err != nil &&
 		!errors.Is(err, tea.ErrProgramKilled) {
 		fmt.Fprintln(stderr, "dittybag:", err)
 		return exitError{exitFailed}
@@ -110,7 +113,7 @@ func (d *Deps) withConfig(cfg *config.Config) *Deps {
 
 // tuiDeps adapts the command's dependencies to the TUI. Apply takes the same
 // lock as sync and resolves krew and helm from the last saved config.
-func tuiDeps(d *Deps, firstRun bool, adopted []string) tui.Deps {
+func tuiDeps(ctx context.Context, d *Deps, firstRun bool, adopted []string) tui.Deps {
 	var mu sync.Mutex
 	current := d.Cfg
 	cur := func() *Deps {
@@ -119,7 +122,8 @@ func tuiDeps(d *Deps, firstRun bool, adopted []string) tui.Deps {
 		return d.withConfig(current)
 	}
 	return tui.Deps{
-		Config: d.Cfg, FirstRun: firstRun, Adopted: adopted, Catalog: d.Catalog,
+		Context: ctx,
+		Config:  d.Cfg, FirstRun: firstRun, Adopted: adopted, Catalog: d.Catalog,
 		Observe: func(ctx context.Context, cfg *config.Config) plan.State {
 			dd := d.withConfig(cfg)
 			return plan.Observe(ctx, cfg, dd.Catalog, dd.Store, dd.Source, dd.Krew, observableHelm(dd), dd.lookPath())

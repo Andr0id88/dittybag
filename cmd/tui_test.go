@@ -40,7 +40,7 @@ func TestTUIDepsObserve(t *testing.T) {
 	src := &fakeSrc{versions: map[string][]string{"k9s": {"0.50.6"}}}
 	d := testDeps(t, k9sLatest, src)
 	install(t, d, src, "k9s", "0.50.6")
-	td := tuiDeps(d, false, nil)
+	td := tuiDeps(context.Background(), d, false, nil)
 	st := td.Observe(context.Background(), td.Config)
 	cs := st.CLIs["k9s"]
 	if cs.Err != nil || cs.Active == nil || cs.Active.String() != "0.50.6" || len(cs.Available) != 1 {
@@ -51,7 +51,7 @@ func TestTUIDepsObserve(t *testing.T) {
 func TestTUIDepsApply(t *testing.T) {
 	src := &fakeSrc{versions: map[string][]string{"k9s": {"0.50.6"}}}
 	d := testDeps(t, k9sLatest, src)
-	td := tuiDeps(d, false, nil)
+	td := tuiDeps(context.Background(), d, false, nil)
 	p := plan.Plan{Actions: []plan.Action{
 		{Kind: plan.InstallCLI, Name: "k9s", To: "0.50.6"},
 		{Kind: plan.SwitchCLI, Name: "k9s", To: "0.50.6"},
@@ -77,7 +77,7 @@ func TestTUIDepsApplyLocked(t *testing.T) {
 	}
 	defer unlock()
 	called := false
-	_, err = tuiDeps(d, false, nil).Apply(context.Background(),
+	_, err = tuiDeps(context.Background(), d, false, nil).Apply(context.Background(),
 		plan.Plan{Actions: []plan.Action{{Kind: plan.InstallCLI, Name: "k9s", To: "0.50.6"}}},
 		func(plan.Action, error) { called = true })
 	if !errors.Is(err, apply.ErrLocked) || called {
@@ -87,7 +87,7 @@ func TestTUIDepsApplyLocked(t *testing.T) {
 
 func TestTUIDepsSaveConfig(t *testing.T) {
 	d := testDeps(t, k9sLatest, &fakeSrc{})
-	td := tuiDeps(d, false, nil)
+	td := tuiDeps(context.Background(), d, false, nil)
 	cfg := &config.Config{Version: 1, CLIs: map[string]config.Policy{"helm": {Kind: config.TrackLatest}}}
 	if err := td.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
@@ -103,7 +103,15 @@ func TestTUIDepsSaveConfig(t *testing.T) {
 
 func TestTUIDepsKrewIndexWithoutKrew(t *testing.T) {
 	d := testDeps(t, k9sLatest, &fakeSrc{})
-	if _, err := tuiDeps(d, false, nil).KrewIndex(context.Background()); err == nil {
+	if _, err := tuiDeps(context.Background(), d, false, nil).KrewIndex(context.Background()); err == nil {
 		t.Fatal("no error without krew")
+	}
+}
+
+func TestTUIDepsCarriesContext(t *testing.T) {
+	type key struct{}
+	ctx := context.WithValue(context.Background(), key{}, 1)
+	if got := tuiDeps(ctx, testDeps(t, k9sLatest, &fakeSrc{}), false, nil).Context; got != ctx {
+		t.Fatal("TUI does not get the command's context")
 	}
 }

@@ -30,10 +30,14 @@ type Deps struct {
 	KrewIndex func(ctx context.Context) ([]krew.IndexEntry, error)
 	Catalog   *catalog.Catalog
 	// Apply runs a plan under the sync lock. The error is apply.ErrLocked or
-	// a setup failure; per-action failures are in the Result.
+	// a setup failure; per-action failures are in the Result. Call it only
+	// after SaveConfig: it resolves helm and krew from the last saved config.
 	Apply      func(ctx context.Context, p plan.Plan, progress func(plan.Action, error)) (apply.Result, error)
 	SaveConfig func(*config.Config) error
 	LastSync   func() (*apply.Summary, error)
+	// Context bounds the async loads (the command's signal context); nil
+	// means context.Background().
+	Context context.Context
 }
 
 // mode is the screen the model is on.
@@ -83,7 +87,9 @@ type Model struct {
 
 	adopted  map[itemKey]bool
 	unticked map[itemKey]bool // unticked this session; removed on apply if installed
-	stash    stash
+	// justTicked lists CLIs ticked by the current key, to look up releases.
+	justTicked []string
+	stash      stash
 
 	st          *plan.State // nil until the first Observe returns
 	loading     bool
@@ -128,6 +134,9 @@ func New(d Deps) Model {
 		width:    80, height: 24,
 		sty:  newStyles(true),
 		spin: spinner.New(spinner.WithSpinner(spinner.MiniDot)),
+	}
+	if d.Context != nil {
+		m.ctx = d.Context
 	}
 	if d.FirstRun {
 		m.saved = cloneConfig(&config.Config{Version: 1, BinDir: cfg.BinDir})
@@ -392,6 +401,8 @@ func (m Model) updateBrowse(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.move(1 << 30)
 	case "space", "x":
 		m.toggle()
+		m.scroll()
+		return m.checkTicked()
 	case "p":
 		return m.cyclePolicy()
 	case "a":
@@ -554,6 +565,7 @@ func (m *Model) tick(k itemKey) {
 			pol = config.Policy{Kind: config.TrackLatest}
 		}
 		d.CLIs[k.name] = pol
+		m.justTicked = append(m.justTicked, k.name)
 	case kindKrew:
 		if !slices.Contains(d.Krew.Plugins, k.name) {
 			d.Krew.Plugins = append(d.Krew.Plugins, k.name)
@@ -570,6 +582,23 @@ func (m *Model) tick(k itemKey) {
 	if note != "" {
 		m.setStatus(note, toneAccent)
 	}
+}
+
+// checkTicked re-observes when a CLI ticked by this key tracks releases
+// that were never fetched (Observe fetches only for configured CLIs).
+func (m Model) checkTicked() (Model, tea.Cmd) {
+	names := m.justTicked
+	m.justTicked = nil
+	if m.st == nil {
+		return m, nil // the first Observe is still running; it sees the old draft
+	}
+	for _, n := range names {
+		cs := m.st.CLIs[n]
+		if m.draft.CLIs[n].Kind != config.Pin && cs.Err == nil && len(cs.Available) == 0 {
+			return m.refresh()
+		}
+	}
+	return m, nil
 }
 
 // repoURL is the URL an unticked repo had: from this session, else helm's.

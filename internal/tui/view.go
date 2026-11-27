@@ -71,7 +71,7 @@ func (m Model) tabCount(tab int) int {
 const chromeLines = 6
 
 func (m Model) bannerLines() []string {
-	if !m.d.FirstRun {
+	if !m.d.FirstRun || m.mode == modeHelp { // help needs the room
 		return nil
 	}
 	n := len(m.d.Adopted)
@@ -297,7 +297,7 @@ func (m Model) helpLines() []string {
 		{"s", "review and apply the changes"},
 		{"q", "quit"},
 	}
-	out := []string{"", "  " + s.bold.Render("Keys"), ""}
+	out := []string{"  " + s.bold.Render("Keys"), ""}
 	for _, k := range keys {
 		out = append(out, "  "+s.key.Render(pad(k[0], 18))+s.dim.Render(k[1]))
 	}

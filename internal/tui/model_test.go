@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -533,6 +534,9 @@ func TestViewFitsWindow(t *testing.T) {
 				mm := press(t, m, extra...)
 				v := view(mm)
 				lines := strings.Split(v, "\n")
+				if size == [2]int{80, 24} && len(extra) == 1 && extra[0] == "?" && !strings.Contains(v, "press any key to close") {
+					t.Fatalf("80x24 tab %d: help clipped:\n%s", tab, plain(v))
+				}
 				if len(lines) > size[1] {
 					t.Fatalf("%dx%d tab %d %v: %d lines", size[0], size[1], tab, extra, len(lines))
 				}
@@ -544,5 +548,98 @@ func TestViewFitsWindow(t *testing.T) {
 			}
 			m = press(t, m, "tab")
 		}
+	}
+}
+
+func TestTickNewCLIChecksVersions(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	var observed []*config.Config
+	d.Observe = func(_ context.Context, cfg *config.Config) plan.State {
+		observed = append(observed, cfg)
+		return st
+	}
+	m := newTestModel(t, d, st)
+	m = moveTo(t, m, "stern")
+	nm, cmd := m.Update(key("space"))
+	m = nm.(Model)
+	if cmd == nil {
+		t.Fatal("ticking a CLI without release data did not re-observe")
+	}
+	if !m.loading {
+		t.Fatal("not loading after the tick")
+	}
+	r, _ := m.currentRow()
+	if got := r.cells[2].text; got != "checking..." {
+		t.Fatalf("status while checking = %q, want checking...", got)
+	}
+	runCmd(cmd)
+	if len(observed) != 1 {
+		t.Fatalf("observe calls = %d", len(observed))
+	}
+	if _, ok := observed[0].CLIs["stern"]; !ok {
+		t.Fatal("re-observe did not use the draft with stern")
+	}
+	// Ticking something whose releases are known does not re-observe.
+	m = moveTo(t, update(t, m, stateMsg{seq: m.obsSeq, st: st}), "kubectl")
+	m = press(t, m, "space")
+	if _, cmd := m.Update(key("space")); cmd != nil {
+		t.Fatal("re-ticking a pinned CLI re-observed")
+	}
+}
+
+func TestAutoTickedHelmChecksVersions(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	m := press(t, newTestModel(t, d, st), "tab", "tab", "a")
+	m = typeText(t, m, "jetstack")
+	m = press(t, m, "tab")
+	m = typeText(t, m, "https://charts.jetstack.io")
+	nm, cmd := m.Update(key("enter"))
+	if cmd == nil || !nm.(Model).loading {
+		t.Fatal("auto-ticked helm did not trigger a version check")
+	}
+}
+
+// runCmd runs a command and any batch it returns, one level deep.
+func runCmd(cmd tea.Cmd) {
+	if b, ok := cmd().(tea.BatchMsg); ok {
+		for _, c := range b {
+			if c != nil {
+				c()
+			}
+		}
+	}
+}
+
+func TestAddErrorSurvivesBlink(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	m := press(t, newTestModel(t, d, st), "tab", "tab", "a", "enter", "enter")
+	if !strings.Contains(view(m), "a name is required") {
+		t.Fatalf("no error:\n%s", view(m))
+	}
+	m = update(t, m, struct{}{}) // any non-key message, e.g. a cursor blink
+	if !strings.Contains(view(m), "a name is required") {
+		t.Fatalf("error vanished on a non-key message:\n%s", view(m))
+	}
+}
+
+func TestAddRejectsURLWithoutHost(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	m := press(t, newTestModel(t, d, st), "tab", "tab", "a")
+	m = typeText(t, m, "x")
+	m = press(t, m, "tab")
+	m = typeText(t, m, "https://")
+	m = press(t, m, "enter")
+	if m.mode != modeAdd || !strings.Contains(view(m), "host") {
+		t.Fatalf("URL without host accepted:\n%s", view(m))
+	}
+}
+
+func TestHelpFitsWithBanner(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	d.FirstRun = true
+	d.Adopted = []string{"cli:kubectl"}
+	v := view(press(t, newTestModel(t, d, st), "?"))
+	if !strings.Contains(v, "press any key to close") || !strings.Contains(v, "q") {
+		t.Fatalf("help clipped at 80x24:\n%s", plain(v))
 	}
 }

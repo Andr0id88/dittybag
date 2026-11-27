@@ -217,3 +217,25 @@ func TestSaveKeepsSymlink(t *testing.T) {
 		t.Fatalf(".tmp left next to the link: %v", err)
 	}
 }
+
+func TestSaveDanglingSymlink(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "config", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Relative target in a directory that does not exist yet (stow before the first save).
+	if err := os.Symlink("../dotfiles/dittybag/config.yaml", link); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(link, Default()); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(link)
+	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("config path is no longer a symlink: %v", err)
+	}
+	if _, err := Load(filepath.Join(dir, "dotfiles", "dittybag", "config.yaml")); err != nil {
+		t.Fatalf("target not written: %v", err)
+	}
+}

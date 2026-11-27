@@ -82,6 +82,11 @@ func pluginName(raw string) string {
 	return strings.TrimPrefix(strings.TrimSuffix(base, ".git"), "helm-")
 }
 
+func hasHost(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Hostname() != ""
+}
+
 // values returns the name and URL typed so far.
 func (f addForm) values() (name, u string) {
 	if f.kind == kindPlugin {
@@ -106,6 +111,8 @@ func (m Model) validate() (errMsg, warn string) {
 		return "the name cannot contain spaces or slashes", ""
 	case !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://"):
 		return "the URL must start with https://", ""
+	case !hasHost(u):
+		return "the URL needs a host, like https://charts.example.com", ""
 	case m.add.kind == kindPlugin && name == "":
 		return "cannot work out a plugin name from that URL", ""
 	}
@@ -140,7 +147,9 @@ func (m Model) updateAdd(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	var cmd tea.Cmd
 	f.fields[f.focus], cmd = f.fields[f.focus].Update(msg)
-	f.err = ""
+	if _, ok := msg.(tea.KeyPressMsg); ok {
+		f.err = "" // typing clears it; cursor blinks must not
+	}
 	return m, cmd
 }
 
@@ -172,7 +181,7 @@ func (m Model) submitAdd() (tea.Model, tea.Cmd) {
 		}
 	}
 	m.scroll()
-	return m, nil
+	return m.checkTicked()
 }
 
 // addLines draws the dialog inside a rounded box.
