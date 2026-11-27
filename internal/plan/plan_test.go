@@ -305,3 +305,34 @@ func TestApplyRemoveReadErrorIsReported(t *testing.T) {
 		t.Fatalf("%v / %q", lines(p), errs(p))
 	}
 }
+
+func TestApplyVersionedConflictMovesAside(t *testing.T) {
+	cfg := cfgWith(map[string]config.Policy{"talosctl": latest})
+	st := State{CLIs: map[string]CLIState{"talosctl": {
+		Available:          vs("1.11.3"),
+		VersionedConflicts: map[string][]string{"1-11-3": {"/b/talosctl-1-11-3"}, "1-10-0": {"/b/talosctl-1-10-0"}},
+	}}}
+	eq(t, lines(Build(cfg, st, Apply, Removals{})),
+		"moved aside /b/talosctl-1-11-3 -> /b/talosctl-1-11-3.pre-dittybag", "installed talosctl 1.11.3", "activated talosctl 1.11.3")
+}
+
+func TestSyncVersionedConflictIsError(t *testing.T) {
+	cfg := cfgWith(map[string]config.Policy{"talosctl": latest})
+	st := State{CLIs: map[string]CLIState{"talosctl": {
+		Available:          vs("1.11.3"),
+		VersionedConflicts: map[string][]string{"1-11-3": {"/b/talosctl-1-11-3"}},
+	}}}
+	p := Build(cfg, st, Sync, Removals{})
+	if len(p.Actions) != 0 || errs(p) != "talosctl: /b/talosctl-1-11-3 is not managed by dittybag; open dittybag to take it over" {
+		t.Fatalf("%v / %q", lines(p), errs(p))
+	}
+}
+
+func TestVersionedConflictIgnoredWhenNotInstalling(t *testing.T) {
+	cfg := cfgWith(map[string]config.Policy{"talosctl": latest})
+	st := State{CLIs: map[string]CLIState{"talosctl": {
+		Available: vs("1.11.3"), Installed: vs("1.11.3"),
+		VersionedConflicts: map[string][]string{"1-11-3": {"/b/talosctl-1-11-3"}, "1-10-0": {"/b/talosctl-1-10-0"}},
+	}}}
+	eq(t, lines(Build(cfg, st, Sync, Removals{})), "activated talosctl 1.11.3")
+}

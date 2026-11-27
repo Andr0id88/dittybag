@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 
@@ -299,6 +300,35 @@ func (s Store) Conflicts(t catalog.Tool) []string {
 		p := filepath.Join(s.P.Bin, b)
 		if _, err := os.Lstat(p); err == nil && !s.Owned(p) {
 			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// versionedSuffix matches the part of a versioned name after "<binary>-".
+var versionedSuffix = regexp.MustCompile(`^\d+-\d+-\d+(-[0-9A-Za-z-]+)?$`)
+
+// VersionedConflicts lists the unowned versioned names of t's binaries in
+// the bin dir (talosctl-1-11-3 from an older habit), keyed by the dashed
+// version. Install of that version cannot link over them.
+func (s Store) VersionedConflicts(t catalog.Tool) map[string][]string {
+	ents, err := os.ReadDir(s.P.Bin)
+	if err != nil {
+		return nil
+	}
+	var out map[string][]string
+	for _, e := range ents {
+		for _, b := range t.Binaries {
+			rest, ok := strings.CutPrefix(e.Name(), b+"-")
+			if !ok || !versionedSuffix.MatchString(rest) {
+				continue
+			}
+			if p := filepath.Join(s.P.Bin, e.Name()); !s.Owned(p) {
+				if out == nil {
+					out = map[string][]string{}
+				}
+				out[rest] = append(out[rest], p)
+			}
 		}
 	}
 	return out

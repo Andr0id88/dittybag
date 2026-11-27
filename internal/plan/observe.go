@@ -42,6 +42,7 @@ func Observe(ctx context.Context, cfg *config.Config, cat *catalog.Catalog, s st
 			cs.Active = act
 		}
 		cs.Conflicts = s.Conflicts(t)
+		cs.VersionedConflicts = s.VersionedConflicts(t)
 		if pol, ok := cfg.CLIs[t.Name]; ok && cs.Err == nil && pol.Kind != config.Pin {
 			wg.Add(1)
 			sem <- struct{}{}

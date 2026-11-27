@@ -400,3 +400,34 @@ func TestRemoveLastVersionDropsToolDir(t *testing.T) {
 		t.Fatalf("empty tool dir remains: %v", err)
 	}
 }
+
+// A versioned name left by an old update-talosctl habit blocks Install until
+// it is moved aside; owned versioned links are not conflicts.
+func TestVersionedConflicts(t *testing.T) {
+	s := newStore(t)
+	if err := os.MkdirAll(s.P.Bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(s.P.Bin, "talosctl-1-11-3")
+	if err := os.WriteFile(old, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.P.Bin, "talosctl-other"), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{"1-11-3": {old}}
+	if got := s.VersionedConflicts(talos); !reflect.DeepEqual(got, want) {
+		t.Fatalf("VersionedConflicts = %v, want %v", got, want)
+	}
+	if err := s.Install(context.Background(), &fakeSource{failAfter: -1}, talos, mustV(t, "1.11.3"), tg); !errors.Is(err, ErrUnmanaged) {
+		t.Fatalf("Install err = %v, want ErrUnmanaged", err)
+	}
+	if _, err := s.MoveAside(old); err != nil {
+		t.Fatal(err)
+	}
+	install(t, s, talos, "1.11.3")
+	install(t, s, talos, "1.12.0-beta.1")
+	if got := s.VersionedConflicts(talos); len(got) != 0 {
+		t.Fatalf("owned links reported: %v", got)
+	}
+}

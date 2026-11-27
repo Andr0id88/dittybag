@@ -18,7 +18,10 @@ type CLIState struct {
 	Active    *version.V
 	Available []version.V
 	Conflicts []string
-	Err       error
+	// VersionedConflicts are unowned versioned names (talosctl-1-11-3) in the
+	// bin dir, keyed by dashed version; they block installing that version.
+	VersionedConflicts map[string][]string
+	Err                error
 }
 
 // State is the observed machine. A section with an Err carries no data.
@@ -224,12 +227,16 @@ func buildCLIs(p *Plan, cfg *config.Config, st State, mode Mode, rm Removals) {
 		if cs.Active != nil && *cs.Active == target {
 			continue
 		}
-		if len(cs.Conflicts) > 0 {
+		blocking := cs.Conflicts
+		if !slices.Contains(cs.Installed, target) {
+			blocking = append(slices.Clone(blocking), cs.VersionedConflicts[target.Dashed()]...)
+		}
+		if len(blocking) > 0 {
 			if mode == Sync {
-				p.Errors = append(p.Errors, fmt.Errorf("%s: %s is not managed by dittybag; open dittybag to take it over", name, cs.Conflicts[0]))
+				p.Errors = append(p.Errors, fmt.Errorf("%s: %s is not managed by dittybag; open dittybag to take it over", name, blocking[0]))
 				continue
 			}
-			for _, c := range cs.Conflicts {
+			for _, c := range blocking {
 				p.Actions = append(p.Actions, Action{Kind: MoveAside, Name: name, From: c, To: c + ".pre-dittybag"})
 			}
 		}
