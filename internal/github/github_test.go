@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Andr0id88/dittybag/internal/runner"
 )
 
 type rel struct {
@@ -255,28 +257,26 @@ func TestLatestSkipsPrereleasesAndErrorsWhenNone(t *testing.T) {
 
 func TestTokenFromOrder(t *testing.T) {
 	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
-	ghCalls := 0
-	run := func(out string, err error) CmdRunner {
-		return func(ctx context.Context, name string, args ...string) ([]byte, error) {
-			ghCalls++
-			if name != "gh" || !reflect.DeepEqual(args, []string{"auth", "token"}) {
-				t.Errorf("ran %s %v", name, args)
-			}
-			return []byte(out), err
-		}
+	run := func(out string, err error) *runner.Fake {
+		return &runner.Fake{Results: map[string]runner.Result{"gh auth token": {Stdout: out, Err: err}}}
 	}
 	ctx := context.Background()
 	if got := TokenFrom(ctx, env(map[string]string{"GITHUB_TOKEN": "a", "GH_TOKEN": "b"}), run("c\n", nil)); got != "a" {
 		t.Errorf("GITHUB_TOKEN first: %q", got)
 	}
-	if got := TokenFrom(ctx, env(map[string]string{"GH_TOKEN": "b"}), run("c\n", nil)); got != "b" {
+	f := run("c\n", nil)
+	if got := TokenFrom(ctx, env(map[string]string{"GH_TOKEN": "b"}), f); got != "b" {
 		t.Errorf("GH_TOKEN second: %q", got)
 	}
-	if ghCalls != 0 {
-		t.Errorf("gh called despite env token")
+	if len(f.Calls) != 0 {
+		t.Errorf("gh called despite env token: %v", f.Calls)
 	}
-	if got := TokenFrom(ctx, env(nil), run("c\n", nil)); got != "c" {
+	f = run("c\n", nil)
+	if got := TokenFrom(ctx, env(nil), f); got != "c" {
 		t.Errorf("gh third: %q", got)
+	}
+	if !reflect.DeepEqual(f.Calls, []string{"gh auth token"}) {
+		t.Errorf("calls = %v", f.Calls)
 	}
 	if got := TokenFrom(ctx, env(nil), run("", errors.New("exec: gh not found"))); got != "" {
 		t.Errorf("gh failing: %q", got)

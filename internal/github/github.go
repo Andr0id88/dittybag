@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/Andr0id88/dittybag/internal/runner"
 )
 
 // Release is one published release.
@@ -26,22 +28,19 @@ type Release struct {
 // rate limit is exhausted.
 var ErrRateLimited = errors.New("GitHub rate limit hit; set GITHUB_TOKEN or log in with gh")
 
-// CmdRunner runs a command and returns its stdout.
-type CmdRunner func(ctx context.Context, name string, args ...string) (stdout []byte, err error)
-
 // TokenFrom returns GITHUB_TOKEN, else GH_TOKEN, else the output of
 // `gh auth token`, else "". Running unauthenticated is a valid mode, so a
 // missing gh or a failing `gh auth token` yields "" rather than an error.
-func TokenFrom(ctx context.Context, getenv func(string) string, run CmdRunner) string {
+func TokenFrom(ctx context.Context, getenv func(string) string, r runner.Runner) string {
 	for _, k := range []string{"GITHUB_TOKEN", "GH_TOKEN"} {
 		if v := strings.TrimSpace(getenv(k)); v != "" {
 			return v
 		}
 	}
-	if run == nil {
+	if r == nil {
 		return ""
 	}
-	out, err := run(ctx, "gh", "auth", "token")
+	out, _, err := r.Run(ctx, nil, "gh", "auth", "token")
 	if err != nil {
 		return ""
 	}
