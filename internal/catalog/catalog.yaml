@@ -159,6 +159,18 @@ tools:
       file: checksums.txt
     versionArgs: [version, --client]
 
+  - name: yq
+    description: YAML, JSON and XML processor
+    homepage: https://github.com/mikefarah/yq
+    repo: mikefarah/yq
+    asset: yq_{{.OS}}_{{.Arch}}.tar.gz
+    archive: tar.gz
+    binPath: yq_{{.OS}}_{{.Arch}}
+    checksum:
+      file: checksums-bsd
+      format: bsd
+    versionArgs: [--version]
+
   - name: kind
     description: Kubernetes in Docker
     homepage: https://kind.sigs.k8s.io

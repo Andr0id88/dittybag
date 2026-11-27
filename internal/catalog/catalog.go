@@ -23,6 +23,9 @@ var catalogYAML []byte
 type Checksum struct {
 	File string `yaml:"file"` // name of a sums file in the same release
 	URL  string `yaml:"url"`  // per-asset sum URL
+	// Format of the sums text: "" (GNU "<hex>  <name>" lines or a bare hash)
+	// or "bsd" ("ALGO (name) = hex" lines; only SHA256 lines count).
+	Format string `yaml:"format"`
 }
 
 // Tool is one catalog entry. Asset, URL, BinPath and Checksum fields are
@@ -55,6 +58,7 @@ var Targets = []Target{{"linux", "amd64"}, {"linux", "arm64"}, {"darwin", "amd64
 type Rendered struct {
 	AssetName, URL, BinPath, SumURL string
 	SumIsFile                       bool
+	Format                          string // copied from Checksum.Format
 }
 
 // Catalog is the loaded set of tools.
@@ -84,6 +88,9 @@ func Load() (*Catalog, error) {
 		seen[t.Name] = true
 		if (t.Checksum.File == "") == (t.Checksum.URL == "") {
 			return nil, fmt.Errorf("catalog %s: exactly one of checksum.file or checksum.url must be set", t.Name)
+		}
+		if t.Checksum.Format != "" && t.Checksum.Format != "bsd" {
+			return nil, fmt.Errorf("catalog %s: checksum.format must be empty or bsd, got %q", t.Name, t.Checksum.Format)
 		}
 		switch t.Archive {
 		case "none", "tar.gz", "zip":
@@ -165,7 +172,7 @@ func (t Tool) Render(tag string, tg Target) (Rendered, error) {
 		arch = m
 	}
 	d := tmplData{Version: v.String(), Tag: tag, OS: osName, Arch: arch, Repo: t.Repo}
-	var r Rendered
+	r := Rendered{Format: t.Checksum.Format}
 	steps := []struct {
 		name, text string
 		set        func(string)
