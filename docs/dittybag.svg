@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 240" width="200" height="240" role="img" aria-labelledby="t">
+  <title id="t">A ditty bag: a canvas drawstring bag with a ship's wheel, a wrench and a screwdriver peeking out</title>
+  <defs>
+    <g id="handle"><rect x="-3" y="-44" width="6" height="11" rx="3" fill="#a8672e" stroke="#4a2d12" stroke-width="1.5"/></g>
+  </defs>
+
+  <!-- screwdriver -->
+  <g transform="rotate(14 118 60)">
+    <rect x="115" y="40" width="6" height="60" fill="#b7c0c8" stroke="#36404a" stroke-width="1.5"/>
+    <rect x="111" y="6" width="14" height="38" rx="5" fill="#c4452f" stroke="#5a1a10" stroke-width="2"/>
+    <path d="M115 14v22M121 14v22" stroke="#8f2a1a" stroke-width="1.5"/>
+  </g>
+
+  <!-- wrench -->
+  <g transform="rotate(28 148 64)">
+    <rect x="143" y="34" width="10" height="66" rx="4" fill="#b7c0c8" stroke="#36404a" stroke-width="2"/>
+    <path d="M136 30a14 14 0 1 1 24 0l-6 4v-14h-12v14z" fill="#b7c0c8" stroke="#36404a" stroke-width="2" stroke-linejoin="round"/>
+  </g>
+
+  <!-- ship's wheel -->
+  <g transform="translate(72 56) rotate(10)">
+    <use href="#handle"/>
+    <use href="#handle" transform="rotate(45)"/>
+    <use href="#handle" transform="rotate(90)"/>
+    <use href="#handle" transform="rotate(135)"/>
+    <use href="#handle" transform="rotate(180)"/>
+    <use href="#handle" transform="rotate(225)"/>
+    <use href="#handle" transform="rotate(270)"/>
+    <use href="#handle" transform="rotate(315)"/>
+    <g stroke="#4a2d12" stroke-width="7" stroke-linecap="round">
+      <path d="M0 -33V33M-33 0H33M-23 -23L23 23M-23 23L23 -23"/>
+    </g>
+    <g stroke="#a8672e" stroke-width="4" stroke-linecap="round">
+      <path d="M0 -33V33M-33 0H33M-23 -23L23 23M-23 23L23 -23"/>
+    </g>
+    <circle r="29" fill="none" stroke="#4a2d12" stroke-width="10"/>
+    <circle r="29" fill="none" stroke="#a8672e" stroke-width="6"/>
+    <circle r="8" fill="#a8672e" stroke="#4a2d12" stroke-width="2"/>
+    <circle r="2.5" fill="#4a2d12"/>
+  </g>
+
+  <!-- bag mouth: gathered canvas above the cinch -->
+  <path d="M68 106 L52 86 Q60 80 68 88 Q76 80 86 88 Q96 80 104 88 Q114 80 122 88 Q132 80 140 88 Q148 82 150 86 L134 106 Z"
+        fill="#e6d2aa" stroke="#5c4320" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M68 88 L76 104 M86 88 L90 104 M104 88 L104 104 M122 88 L118 104 M140 88 L130 104"
+        stroke="#a88a5c" stroke-width="1.5" fill="none"/>
+
+  <!-- bag body -->
+  <path d="M72 108 C44 124 30 160 34 196 C38 226 70 234 102 234 C134 234 164 226 168 196 C172 160 158 124 130 108 Z"
+        fill="#e6d2aa" stroke="#5c4320" stroke-width="3" stroke-linejoin="round"/>
+  <!-- folds and seam -->
+  <path d="M82 112 C70 140 64 170 68 222 M120 112 C132 140 140 170 136 222" stroke="#c4a87a" stroke-width="2" fill="none"/>
+  <path d="M40 200 C70 212 132 212 162 200" stroke="#8a6c3e" stroke-width="1.6" stroke-dasharray="4 4" fill="none"/>
+  <!-- patch -->
+  <rect x="130" y="146" width="24" height="22" rx="3" fill="#d4bc8e" stroke="#8a6c3e" stroke-width="1.6" stroke-dasharray="3 3" transform="rotate(-8 142 157)"/>
+
+  <!-- drawstring around the neck -->
+  <ellipse cx="101" cy="107" rx="34" ry="6" fill="none" stroke="#5c3b14" stroke-width="8"/>
+  <ellipse cx="101" cy="107" rx="34" ry="6" fill="none" stroke="#c9923f" stroke-width="5"/>
+  <ellipse cx="101" cy="107" rx="34" ry="6" fill="none" stroke="#8a5f22" stroke-width="5" stroke-dasharray="1.5 3.5"/>
+  <!-- rope ends hanging from the knot -->
+  <g fill="none" stroke-linecap="round">
+    <path d="M92 112 C84 130 80 146 86 166 M110 112 C122 128 124 146 118 170" stroke="#5c3b14" stroke-width="8"/>
+    <path d="M92 112 C84 130 80 146 86 166 M110 112 C122 128 124 146 118 170" stroke="#c9923f" stroke-width="5"/>
+    <path d="M92 112 C84 130 80 146 86 166 M110 112 C122 128 124 146 118 170" stroke="#8a5f22" stroke-width="5" stroke-dasharray="1.5 3.5"/>
+  </g>
+  <!-- frayed tips -->
+  <path d="M86 166l-4 8M86 166l0 9M86 166l4 8M118 170l-4 8M118 170l0 9M118 170l4 8" stroke="#8a5f22" stroke-width="1.6" stroke-linecap="round"/>
+  <!-- knot -->
+  <circle cx="101" cy="111" r="7" fill="#c9923f" stroke="#5c3b14" stroke-width="2.5"/>
+  <path d="M96 108q5 6 10 0M96 114q5-6 10 0" stroke="#5c3b14" stroke-width="1.5" fill="none"/>
+</svg>

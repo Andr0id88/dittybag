@@ -16,6 +16,8 @@ import (
 	"github.com/Andr0id88/dittybag/internal/version"
 )
 
+//go:generate go run ./gen ../../README.md
+
 //go:embed catalog.yaml
 var catalogYAML []byte
 
