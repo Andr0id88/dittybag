@@ -1,0 +1,183 @@
+package config
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+const specExample = `version: 1
+binDir: ~/.local/bin
+clis:
+  kubectl:  { pin: "1.34.2" }
+  talosctl: { pin: "1.11.3" }
+  k9s:      { track: latest }
+  helm:     { track: "1.11" }
+krew:
+  plugins: [cnpg, neat, stern, tree, view-cert, virt, who-can]
+helm:
+  repos:
+    jetstack: https://charts.jetstack.io
+    cnpg:     https://cloudnative-pg.github.io/charts
+  plugins:
+    diff: https://github.com/databus23/helm-diff
+`
+
+func writeFile(t *testing.T, content string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestRoundTrip(t *testing.T) {
+	c, err := Load(writeFile(t, specExample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	p1 := filepath.Join(dir, "sub", "a.yaml")
+	if err := Save(p1, c); err != nil {
+		t.Fatal(err)
+	}
+	c2, err := Load(p1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(c, c2) {
+		t.Fatalf("round trip differs:\n%+v\n%+v", c, c2)
+	}
+	p2 := filepath.Join(dir, "b.yaml")
+	if err := Save(p2, c2); err != nil {
+		t.Fatal(err)
+	}
+	b1, _ := os.ReadFile(p1)
+	b2, _ := os.ReadFile(p2)
+	if string(b1) != string(b2) {
+		t.Fatalf("re-saved bytes differ:\n%s\n---\n%s", b1, b2)
+	}
+	s := string(b1)
+	if !strings.Contains(s, `pin: "1.34.2"`) || !strings.Contains(s, "track: latest") || !strings.Contains(s, `track: "1.11"`) {
+		t.Fatalf("unexpected output:\n%s", s)
+	}
+	fi, _ := os.Stat(p1)
+	if fi.Mode().Perm() != 0o644 {
+		t.Fatalf("mode %v", fi.Mode())
+	}
+}
+
+func TestPolicyYAMLForms(t *testing.T) {
+	c, err := Load(writeFile(t, specExample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := c.CLIs["kubectl"]; p.Kind != Pin || p.Pin != must(t, "1.34.2") {
+		t.Fatalf("pin: %+v", p)
+	}
+	if p := c.CLIs["helm"]; p.Kind != TrackMinor || p.Major != 1 || p.Minor != 11 {
+		t.Fatalf("track minor: %+v", p)
+	}
+	if p := c.CLIs["k9s"]; p.Kind != TrackLatest {
+		t.Fatalf("latest: %+v", p)
+	}
+}
+
+func TestBadTrack(t *testing.T) {
+	_, err := Load(writeFile(t, "version: 1\nclis:\n  kubectl: {track: \"banana\"}\n"))
+	if !errors.Is(err, ErrInvalid) {
+		t.Fatalf("want ErrInvalid, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "banana") || !strings.Contains(err.Error(), "kubectl") || !strings.Contains(err.Error(), "line 3") {
+		t.Fatalf("message lacks detail: %v", err)
+	}
+}
+
+func TestEmptyPolicyRejected(t *testing.T) {
+	for _, body := range []string{
+		"{}", `{pin: ""}`, `{pin: "1.34.2", track: latest}`,
+		`{track: "1"}`, `{track: "1.2.3"}`, `{pin: "1.2"}`,
+	} {
+		_, err := Load(writeFile(t, "version: 1\nclis:\n  kubectl: "+body+"\n"))
+		if !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: want ErrInvalid, got %v", body, err)
+		}
+	}
+}
+
+func TestUnknownTool(t *testing.T) {
+	c, err := Load(writeFile(t, "version: 1\nclis:\n  kubctl: {pin: 1.2.3}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = c.Validate(func(string) bool { return false })
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "kubctl") {
+		t.Fatalf("got %v", err)
+	}
+	if err := c.Validate(func(string) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateVersionAndHelm(t *testing.T) {
+	all := func(string) bool { return true }
+	c := Default()
+	c.Version = 2
+	if err := c.Validate(all); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "2") {
+		t.Fatalf("version: %v", err)
+	}
+	c = Default()
+	c.Helm.Repos = map[string]string{"jetstack": ""}
+	if err := c.Validate(all); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "jetstack") {
+		t.Fatalf("repo: %v", err)
+	}
+	c = Default()
+	c.Helm.Plugins = map[string]string{"diff": ""}
+	if err := c.Validate(all); err != nil {
+		t.Fatalf("empty plugin url must be allowed: %v", err)
+	}
+}
+
+func TestDefault(t *testing.T) {
+	c := Default()
+	if c.Version != 1 || len(c.CLIs) != 4 {
+		t.Fatalf("%+v", c)
+	}
+	for _, n := range []string{"kubectl", "helm", "k9s", "kubectx"} {
+		if c.CLIs[n].Kind != TrackLatest {
+			t.Errorf("%s not track latest", n)
+		}
+	}
+}
+
+func TestLoadMissing(t *testing.T) {
+	_, err := Load(filepath.Join(t.TempDir(), "nope.yaml"))
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestUnknownTopLevelKeyRejected(t *testing.T) {
+	_, err := Load(writeFile(t, "version: 1\nclis_typo: {}\n"))
+	if !errors.Is(err, ErrInvalid) {
+		t.Fatalf("got %v", err)
+	}
+	if !strings.Contains(err.Error(), "line 2") {
+		t.Fatalf("no line: %v", err)
+	}
+}
+
+func TestSaveAtomic(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "d", "config.yaml")
+	if err := Save(p, Default()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p + ".tmp"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf(".tmp left behind: %v", err)
+	}
+}
