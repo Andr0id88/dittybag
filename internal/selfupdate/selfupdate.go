@@ -115,7 +115,7 @@ func replace(src, exe string) error {
 	}
 	if err == nil {
 		if d, derr := os.Open(filepath.Dir(exe)); derr == nil {
-			d.Sync() // best effort: persist the rename
+			_ = d.Sync() // best effort: persist the rename
 			d.Close()
 		}
 	}

@@ -23,7 +23,9 @@ jobs:
           go-version-file: go.mod
       - uses: golangci/golangci-lint-action@v8
         with:
-          version: latest
+          # Built with the job's Go so it accepts the go.mod toolchain version.
+          install-mode: goinstall
+          version: v2.15.0
   generated:
     runs-on: ubuntu-latest
     steps:

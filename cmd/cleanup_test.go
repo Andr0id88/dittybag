@@ -177,13 +177,21 @@ func TestCleanupUnreadableToolsDirFails(t *testing.T) {
 	}
 	d := cleanupDeps(t, k9sLatest)
 	tools := d.Paths.Data + "/tools"
-	os.Chmod(tools, 0)
-	t.Cleanup(func() { os.Chmod(tools, 0o755) })
+	if err := os.Chmod(tools, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(tools, 0o755); err != nil {
+			t.Error(err)
+		}
+	})
 	code, out, errOut := runClean(d, false, true, false, "")
 	if code != 1 || errOut == "" || strings.Contains(out, "removed") {
 		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 	}
-	os.Chmod(tools, 0o755)
+	if err := os.Chmod(tools, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if n := installedCount(t, d); n != 4 {
 		t.Fatalf("installed %d", n)
 	}

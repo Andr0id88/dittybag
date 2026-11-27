@@ -57,8 +57,12 @@ func makeTarGz(t *testing.T, name, body string) []byte {
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
-	tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))})
-	tw.Write([]byte(body))
+	if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte(body)); err != nil {
+		t.Fatal(err)
+	}
 	tw.Close()
 	gz.Close()
 	return buf.Bytes()
@@ -78,7 +82,11 @@ func newSrv(t *testing.T, archive []byte, sumOf func([]byte) string) (*httptest.
 	t.Helper()
 	mux := http.NewServeMux()
 	var srv *httptest.Server
-	mux.HandleFunc("/dl/v1.2.3/demo_1.2.3_linux_amd64.tar.gz", func(w http.ResponseWriter, r *http.Request) { w.Write(archive) })
+	mux.HandleFunc("/dl/v1.2.3/demo_1.2.3_linux_amd64.tar.gz", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := w.Write(archive); err != nil {
+			t.Error(err)
+		}
+	})
 	mux.HandleFunc("/acme/demo/releases/download/v1.2.3/checksums.txt", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "%s  other.tgz\n%s  demo_1.2.3_linux_amd64.tar.gz\n", "0000000000000000000000000000000000000000000000000000000000000000", sumOf(archive))
 	})

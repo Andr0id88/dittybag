@@ -43,7 +43,9 @@ func TestReleasesPaginatesAndDropsDrafts(t *testing.T) {
 		for i := 0; i < n; i++ {
 			out = append(out, rel{TagName: fmt.Sprintf("v%s.0.%d", p, i), Draft: i == 0, Prerelease: i == 1})
 		}
-		json.NewEncoder(w).Encode(out)
+		if err := json.NewEncoder(w).Encode(out); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer srv.Close()
 	got, err := newClient(srv, t).Releases(context.Background(), "o/r")
@@ -74,7 +76,9 @@ func TestReleasesStopsEarlyAndCapsAtThreePages(t *testing.T) {
 		for i := 0; i < 100; i++ {
 			out = append(out, rel{TagName: "v1.0." + strconv.Itoa(calls*1000+i)})
 		}
-		json.NewEncoder(w).Encode(out)
+		if err := json.NewEncoder(w).Encode(out); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer srv.Close()
 	got, err := newClient(srv, t).Releases(context.Background(), "o/r")
@@ -88,7 +92,9 @@ func TestReleasesStopsEarlyAndCapsAtThreePages(t *testing.T) {
 	calls = 0
 	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		json.NewEncoder(w).Encode([]rel{{TagName: "v1.0.0"}})
+		if err := json.NewEncoder(w).Encode([]rel{{TagName: "v1.0.0"}}); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer srv2.Close()
 	if _, err := newClient(srv2, t).Releases(context.Background(), "o/r"); err != nil || calls != 1 {
@@ -106,7 +112,9 @@ func TestReleasesUsesETag(t *testing.T) {
 			return
 		}
 		w.Header().Set("ETag", `W/"abc"`)
-		json.NewEncoder(w).Encode([]rel{{TagName: "v1.2.3"}, {TagName: "v1.3.0-rc.1", Prerelease: true}})
+		if err := json.NewEncoder(w).Encode([]rel{{TagName: "v1.2.3"}, {TagName: "v1.3.0-rc.1", Prerelease: true}}); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer srv.Close()
 	c := newClient(srv, t)
@@ -198,7 +206,9 @@ func TestServerErrorIsError(t *testing.T) {
 
 func TestBadJSONIsError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("<html>"))
+		if _, err := w.Write([]byte("<html>")); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer srv.Close()
 	if _, err := newClient(srv, t).Releases(context.Background(), "o/r"); err == nil {
@@ -219,7 +229,9 @@ func TestAuthHeader(t *testing.T) {
 	var got string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got = r.Header.Get("Authorization")
-		json.NewEncoder(w).Encode([]rel{})
+		if err := json.NewEncoder(w).Encode([]rel{}); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer srv.Close()
 	c := newClient(srv, t)
@@ -231,7 +243,9 @@ func TestAuthHeader(t *testing.T) {
 		t.Errorf("Authorization = %q", got)
 	}
 	c.Token = ""
-	c.Releases(context.Background(), "o/r")
+	if _, err := c.Releases(context.Background(), "o/r"); err != nil {
+		t.Fatal(err)
+	}
 	if got != "" {
 		t.Errorf("Authorization without token = %q", got)
 	}
@@ -239,7 +253,9 @@ func TestAuthHeader(t *testing.T) {
 
 func TestLatestSkipsPrereleasesAndErrorsWhenNone(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode([]rel{{TagName: "v2.0.0-rc.1", Prerelease: true}, {TagName: "v1.9.0"}})
+		if err := json.NewEncoder(w).Encode([]rel{{TagName: "v2.0.0-rc.1", Prerelease: true}, {TagName: "v1.9.0"}}); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer srv.Close()
 	got, err := newClient(srv, t).Latest(context.Background(), "o/r")
@@ -247,7 +263,9 @@ func TestLatestSkipsPrereleasesAndErrorsWhenNone(t *testing.T) {
 		t.Errorf("Latest = %+v, %v", got, err)
 	}
 	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode([]rel{{TagName: "v2.0.0-rc.1", Prerelease: true}})
+		if err := json.NewEncoder(w).Encode([]rel{{TagName: "v2.0.0-rc.1", Prerelease: true}}); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer srv2.Close()
 	if _, err := newClient(srv2, t).Latest(context.Background(), "o/r"); err == nil {

@@ -185,7 +185,7 @@ func check(name string, args []string) error {
 			ok = false
 		}
 	}
-	if ks["talosctl"] && !(len(args) >= 1 && args[0] == "version") {
+	if ks["talosctl"] && (len(args) < 1 || args[0] != "version") {
 		ok = false
 	}
 	if !ok {

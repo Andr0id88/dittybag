@@ -83,7 +83,9 @@ func TestGuardResolvesSymlinks(t *testing.T) {
 	}
 	// dangling symlink that exists: fail closed
 	dang := filepath.Join(dir, "dang")
-	os.Symlink(filepath.Join(dir, "nope"), dang)
+	if err := os.Symlink(filepath.Join(dir, "nope"), dang); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := Guarded(&Fake{}).Run(context.Background(), nil, dang, "x"); !errors.Is(err, ErrForbidden) {
 		t.Errorf("dangling symlink: %v", err)
 	}

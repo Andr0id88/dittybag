@@ -67,16 +67,24 @@ func TestKrewListNamesOnlyUsesReceipts(t *testing.T) {
 
 func TestKrewListBadReceiptIsError(t *testing.T) {
 	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, "receipts"), 0o755)
-	os.WriteFile(filepath.Join(root, "receipts", "ctx.yaml"), []byte("spec: [unclosed\n  : :"), 0o644)
+	if err := os.MkdirAll(filepath.Join(root, "receipts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "receipts", "ctx.yaml"), []byte("spec: [unclosed\n  : :"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	k := Krew{R: fakeWith("kubectl krew list", runner.Result{Stdout: "ctx\n"}), Root: root, Kubectl: "/b/kubectl"}
 	got, err := k.List(context.Background())
 	if err == nil || got != nil || !strings.Contains(err.Error(), "ctx") {
 		t.Fatalf("malformed receipt: got %v, %v", got, err)
 	}
 	// unreadable (a directory where the file should be)
-	os.Remove(filepath.Join(root, "receipts", "ctx.yaml"))
-	os.Mkdir(filepath.Join(root, "receipts", "ctx.yaml"), 0o755)
+	if err := os.Remove(filepath.Join(root, "receipts", "ctx.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "receipts", "ctx.yaml"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := k.List(context.Background()); err == nil || !strings.Contains(err.Error(), "ctx") {
 		t.Fatalf("unreadable receipt: %v", err)
 	}
@@ -111,8 +119,12 @@ func TestKrewPresent(t *testing.T) {
 	if k.Present() {
 		t.Fatal("present before install")
 	}
-	os.MkdirAll(filepath.Join(root, "bin"), 0o755)
-	os.WriteFile(filepath.Join(root, "bin", "kubectl-krew"), []byte("x"), 0o755)
+	if err := os.MkdirAll(filepath.Join(root, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "bin", "kubectl-krew"), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if !k.Present() {
 		t.Fatal("not present after install")
 	}
@@ -166,7 +178,9 @@ func tarGz(t *testing.T, name, body string) []byte {
 		if err := tw.WriteHeader(&tar.Header{Name: e.n, Mode: 0o755, Size: int64(len(e.b)), Typeflag: tar.TypeReg}); err != nil {
 			t.Fatal(err)
 		}
-		tw.Write([]byte(e.b))
+		if _, err := tw.Write([]byte(e.b)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	tw.Close()
 	gz.Close()
@@ -180,7 +194,11 @@ func bootstrapServer(t *testing.T, archive []byte, sum string) *httptest.Server 
 		fmt.Fprint(w, `[{"tag_name":"v0.5.0","prerelease":false,"draft":false}]`)
 	})
 	base := "/kubernetes-sigs/krew/releases/download/v0.5.0/krew-linux_amd64.tar.gz"
-	mux.HandleFunc(base, func(w http.ResponseWriter, r *http.Request) { w.Write(archive) })
+	mux.HandleFunc(base, func(w http.ResponseWriter, r *http.Request) {
+		if _, err := w.Write(archive); err != nil {
+			t.Error(err)
+		}
+	})
 	mux.HandleFunc(base+".sha256", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, sum) })
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)

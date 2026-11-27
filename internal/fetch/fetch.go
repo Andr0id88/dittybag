@@ -145,7 +145,7 @@ func cleanEntry(name string) (string, error) {
 	}
 	for _, p := range strings.Split(strings.ReplaceAll(name, "\\", "/"), "/") {
 		if p == ".." {
-			return "", fmt.Errorf("unsafe archive entry %q: contains ..", name)
+			return "", fmt.Errorf("unsafe archive entry %q: contains a .. element", name)
 		}
 	}
 	return strings.TrimPrefix(path.Clean(name), "./"), nil

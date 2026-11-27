@@ -46,7 +46,7 @@ func TestVerifyMismatch(t *testing.T) {
 func serve(body string, status int) (*httptest.Server, *http.Client) {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
-		w.Write([]byte(body))
+		_, _ = w.Write([]byte(body)) // a short write fails the client side of the test
 	}))
 	return s, s.Client()
 }
@@ -154,7 +154,9 @@ func tarGz(t *testing.T, ents ...ent) string {
 			t.Fatal(err)
 		}
 		if h.Size > 0 {
-			tw.Write([]byte(e.body))
+			if _, err := tw.Write([]byte(e.body)); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	tw.Close()
@@ -167,8 +169,13 @@ func zipOf(t *testing.T, ents ...ent) string {
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	for _, e := range ents {
-		w, _ := zw.Create(e.name)
-		w.Write([]byte(e.body))
+		w, err := zw.Create(e.name)
+		if err == nil {
+			_, err = w.Write([]byte(e.body))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	zw.Close()
 	return writeTemp(t, buf.Bytes())

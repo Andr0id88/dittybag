@@ -31,7 +31,9 @@ func tarball(t *testing.T, content string) []byte {
 		if err := tw.WriteHeader(&tar.Header{Name: f.name, Mode: 0o755, Size: int64(len(f.body)), Typeflag: tar.TypeReg}); err != nil {
 			t.Fatal(err)
 		}
-		tw.Write([]byte(f.body))
+		if _, err := tw.Write([]byte(f.body)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	tw.Close()
 	gz.Close()
@@ -51,9 +53,15 @@ func release(t *testing.T, tag, newBin, sum string) (*github.Client, string) {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/repos/Andr0id88/dittybag/releases", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode([]map[string]any{{"tag_name": tag}})
+		if err := json.NewEncoder(w).Encode([]map[string]any{{"tag_name": tag}}); err != nil {
+			t.Error(err)
+		}
 	})
-	mux.HandleFunc("/dl/"+tag+"/"+asset, func(w http.ResponseWriter, r *http.Request) { w.Write(data) })
+	mux.HandleFunc("/dl/"+tag+"/"+asset, func(w http.ResponseWriter, r *http.Request) {
+		if _, err := w.Write(data); err != nil {
+			t.Error(err)
+		}
+	})
 	mux.HandleFunc("/dl/"+tag+"/checksums.txt", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "%s  other_file.tar.gz\n%s  %s\n", strings.Repeat("a", 64), sum, asset)
 	})
@@ -65,7 +73,9 @@ func release(t *testing.T, tag, newBin, sum string) (*github.Client, string) {
 func setup(t *testing.T) (paths.Paths, string) {
 	home := t.TempDir()
 	exe := filepath.Join(home, "bin", "dittybag")
-	os.MkdirAll(filepath.Dir(exe), 0o755)
+	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(exe, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -144,8 +154,14 @@ func TestSelfUpdateUnwritableDir(t *testing.T) {
 		t.Skip("root ignores directory modes")
 	}
 	p, exe := setup(t)
-	os.Chmod(filepath.Dir(exe), 0o555)
-	t.Cleanup(func() { os.Chmod(filepath.Dir(exe), 0o755) })
+	if err := os.Chmod(filepath.Dir(exe), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(filepath.Dir(exe), 0o755); err != nil {
+			t.Error(err)
+		}
+	})
 	gh, dl := release(t, "v1.3.0", "new", "")
 	_, err := Update(t.Context(), gh, http.DefaultClient, p, "1.2.0", exe, tg, false, dl)
 	if err == nil || !strings.Contains(err.Error(), "install.sh") {
