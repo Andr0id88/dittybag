@@ -598,3 +598,27 @@ func TestCtrlCDuringSaveSkipsApply(t *testing.T) {
 		t.Fatalf("removals %+v dirty %v", m.Removals(), m.dirty())
 	}
 }
+
+// r checks versions again: releases fetched for the picker must not survive it.
+func TestRefreshClearsPickerVersionCache(t *testing.T) {
+	d := Deps{
+		Config: &config.Config{Version: 1, CLIs: map[string]config.Policy{}},
+		Versions: func(context.Context, string) ([]version.V, error) {
+			return []version.V{mustV(t, "1.0.0")}, nil
+		},
+	}
+	m := newTestModel(t, d, plan.State{CLIs: map[string]plan.CLIState{}})
+	m = update(t, m, versionsMsg{tool: "stern", vs: []version.V{mustV(t, "0.9.0")}})
+	if len(m.versions["stern"]) != 1 {
+		t.Fatalf("cache not filled: %v", m.versions)
+	}
+	m = press(t, m, "r")
+	if len(m.versions) != 0 {
+		t.Fatalf("r kept cached versions: %v", m.versions)
+	}
+	m = update(t, m, stateMsg{st: plan.State{CLIs: map[string]plan.CLIState{}}})
+	m = press(t, moveTo(t, m, "stern"), "enter")
+	if m.mode != modePicker || !m.pick.loading {
+		t.Fatalf("picker did not fetch again: mode %v loading %v", m.mode, m.pick.loading)
+	}
+}

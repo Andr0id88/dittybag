@@ -308,6 +308,7 @@ func (m Model) loadLastSync() tea.Cmd {
 func (m Model) refresh() (Model, tea.Cmd) {
 	m.obsSeq++
 	m.loading = true
+	m.versions = map[string][]version.V{} // the picker fetches releases again
 	return m, tea.Batch(m.spin.Tick, m.observe())
 }
 
