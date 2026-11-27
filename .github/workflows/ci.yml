@@ -24,3 +24,25 @@ jobs:
       - uses: golangci/golangci-lint-action@v8
         with:
           version: latest
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck -s sh install.sh test/install_test.sh
+  installer:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh test/install_test.sh
+  installer-rhel9:
+    runs-on: ubuntu-latest
+    container:
+      image: rockylinux:9
+      options: --tmpfs /tmp:rw,noexec,nosuid
+    steps:
+      - run: dnf -y install tar gzip findutils which
+      - uses: actions/checkout@v4
+      - run: sh test/install_test.sh
