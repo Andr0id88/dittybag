@@ -38,6 +38,8 @@ A ditty bag is the small canvas bag a sailor keeps their personal tools in.
 curl -fsSL https://raw.githubusercontent.com/Andr0id88/dittybag/main/install.sh | sh
 ```
 
+Pin a version with `DITTYBAG_VERSION`: `curl -fsSL .../install.sh | DITTYBAG_VERSION=vX.Y.Z sh`.
+
 It downloads the latest release into a temporary directory under `$HOME`, verifies it against the release's `checksums.txt` and installs `dittybag` to `~/.local/bin`. It never uses `sudo` and never edits your shell startup files; if the bin dir is not on your PATH it prints the exact line to add. Two knobs:
 
 | Variable | Default | Meaning |
@@ -136,7 +138,6 @@ It is built for cron: no prompts, no colour, one line per change on stdout, erro
 $ dittybag sync
 upgraded talosctl 1.11.3 -> 1.11.5
 upgraded krew plugin stern 1.31.0 -> 1.32.0
-updated helm repos
 helm 4.3.2 available (major update, pick it in the TUI)
 ```
 
@@ -162,7 +163,7 @@ GitHub release lists are cached with ETags. If you hit the anonymous rate limit,
 
 ### `dittybag doctor`
 
-A read-only health check. Every line is OK, WARN, FAIL or UNREACHABLE, with a one-line fix where there is one. A read that fails (no cluster, no crontab) is reported as UNREACHABLE, never as OK.
+A read-only health check. Every line is OK, WARN, FAIL or UNREACHABLE, with a one-line fix where there is one. A read that fails (an unreachable cluster, a `crontab -l` error) is reported as UNREACHABLE, never as OK. A machine without crontab, or a crontab without the dittybag line, is a WARN.
 
 ```console
 $ dittybag doctor
@@ -255,7 +256,7 @@ helm:
     diff: https://github.com/databus23/helm-diff
 ```
 
-The config is a wish list, not a removal list: something installed but missing from the config shows up as "installed, not in config" and is never removed by `sync` or apply. A typo (`kubctl`, `{track: banana}`) makes `sync` exit with code 2, naming the key and line, before it touches anything.
+The config is a wish list, not a removal list: something installed but missing from the config shows up as "installed, not in config" and is never removed by `sync` or apply. A typo (`kubctl`, `{track: banana}`) makes `sync` exit with code 2, naming the key, before it touches anything.
 
 | What | Default | Override |
 |---|---|---|
