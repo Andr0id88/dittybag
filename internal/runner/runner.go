@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -55,9 +56,52 @@ var krewAllowed = map[string]bool{
 	"uninstall": true, "update": true, "version": true, "info": true,
 }
 
-func baseName(name string) string {
-	return strings.TrimSuffix(filepath.Base(name), ".exe")
+// clusterBin matches kubectl and talosctl, including the versioned names the
+// store creates (kubectl-1-34-2, talosctl-1-12-0-beta-1) and any case.
+// A bare "kubectl-" prefix is not matched: kubectl-krew and other plugins
+// legitimately start with it.
+var clusterBin = regexp.MustCompile(`^(kubectl|talosctl)(-[0-9].*)?(\.exe)?$`)
+
+// kindOf returns "kubectl", "talosctl" or "" for a file name.
+func kindOf(base string) string {
+	m := clusterBin.FindStringSubmatch(strings.ToLower(base))
+	if m == nil {
+		return ""
+	}
+	return m[1]
 }
+
+// kinds returns the cluster tool kinds name could be: by its own base name
+// and by the base name of whatever it resolves to (bare names via PATH, then
+// symlinks). If a path exists but cannot be resolved the call fails closed.
+func kinds(name string) (map[string]bool, error) {
+	res := map[string]bool{}
+	if k := kindOf(filepath.Base(name)); k != "" {
+		res[k] = true
+	}
+	p := name
+	if !strings.ContainsRune(name, filepath.Separator) {
+		lp, err := exec.LookPath(name)
+		if err != nil {
+			return res, nil // not found: exec will fail on its own
+		}
+		p = lp
+	}
+	rp, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		if _, serr := os.Lstat(p); serr == nil {
+			return nil, fmt.Errorf("%w: cannot resolve %s: %v", ErrForbidden, name, err)
+		}
+		return res, nil
+	}
+	if k := kindOf(filepath.Base(rp)); k != "" {
+		res[k] = true
+	}
+	return res, nil
+}
+
+// New is the production runner: real processes behind the cluster guard.
+func New() Runner { return Guarded(Exec{}) }
 
 // Guarded wraps r so that kubectl and talosctl can only run their local or
 // read-only entry points. The check is strictly positional: a leading flag
@@ -66,23 +110,33 @@ func baseName(name string) string {
 //     the allowed krew subcommands) or "version"
 //   - talosctl: args[0] must be exactly "version"
 //
-// All other binaries pass through.
+// A command counts as kubectl/talosctl if its base name matches (any case,
+// optional -<version> suffix, optional .exe) or if it resolves, via PATH and
+// symlinks, to such a file. All other binaries pass through.
+//
+// kubectl and talosctl must never be routed through wrappers (sh -c, env,
+// xargs, ...): the guard only sees the command it is given and cannot look
+// inside a wrapper.
 func Guarded(r Runner) Runner { return guarded{r} }
 
 type guarded struct{ inner Runner }
 
 func (g guarded) Run(ctx context.Context, env []string, name string, args ...string) ([]byte, []byte, error) {
+	ks, err := kinds(name)
+	if err != nil {
+		return nil, nil, err
+	}
 	ok := true
-	switch baseName(name) {
-	case "kubectl":
+	if ks["kubectl"] {
 		switch {
 		case len(args) >= 1 && args[0] == "version":
 		case len(args) >= 2 && args[0] == "krew" && krewAllowed[args[1]]:
 		default:
 			ok = false
 		}
-	case "talosctl":
-		ok = len(args) >= 1 && args[0] == "version"
+	}
+	if ks["talosctl"] && !(len(args) >= 1 && args[0] == "version") {
+		ok = false
 	}
 	if !ok {
 		return nil, nil, fmt.Errorf("%w: %s %s", ErrForbidden, filepath.Base(name), strings.Join(args, " "))

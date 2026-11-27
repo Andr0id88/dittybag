@@ -3,6 +3,8 @@ package runner
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -27,6 +29,11 @@ func TestGuardBlocksClusterWrites(t *testing.T) {
 		{"kubectl", "krew", "--help"},
 		{"kubectl", "krew", "index", "add", "x", "y"},
 		{"kubectl", "krew", "completion"},
+		{"kubectl-1-34-2", "apply", "-f", "x"},
+		{"/home/u/.local/bin/kubectl-1-34-2", "apply", "-f", "x"},
+		{"talosctl-1-12-0-beta-1", "reset"},
+		{"KUBECTL", "apply"},
+		{"Kubectl.EXE", "delete", "ns", "x"},
 		{"kubectl", "Version"},
 		{"kubectl", " version"},
 	}
@@ -39,6 +46,45 @@ func TestGuardBlocksClusterWrites(t *testing.T) {
 		if len(f.Calls) != 0 {
 			t.Errorf("%v: inner runner was called: %v", c, f.Calls)
 		}
+	}
+}
+
+func TestGuardResolvesSymlinks(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "kubectl")
+	if err := os.WriteFile(real, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	k := filepath.Join(dir, "k")
+	if err := os.Symlink(real, k); err != nil {
+		t.Fatal(err)
+	}
+	k2 := filepath.Join(dir, "k2") // chain
+	if err := os.Symlink(k, k2); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{k, k2} {
+		f := &Fake{}
+		_, _, err := Guarded(f).Run(context.Background(), nil, n, "apply", "-f", "x")
+		if !errors.Is(err, ErrForbidden) || len(f.Calls) != 0 {
+			t.Errorf("%s apply: err=%v calls=%v", n, err, f.Calls)
+		}
+	}
+	f := &Fake{Results: map[string]Result{"k version": {Stdout: "ok"}}}
+	if _, _, err := Guarded(f).Run(context.Background(), nil, k, "version"); err != nil {
+		t.Errorf("symlink to kubectl, version: %v", err)
+	}
+	// bare name resolved through PATH
+	t.Setenv("PATH", dir)
+	f = &Fake{}
+	if _, _, err := Guarded(f).Run(context.Background(), nil, "k", "delete", "x"); !errors.Is(err, ErrForbidden) {
+		t.Errorf("bare k via PATH: %v", err)
+	}
+	// dangling symlink that exists: fail closed
+	dang := filepath.Join(dir, "dang")
+	os.Symlink(filepath.Join(dir, "nope"), dang)
+	if _, _, err := Guarded(&Fake{}).Run(context.Background(), nil, dang, "x"); !errors.Is(err, ErrForbidden) {
+		t.Errorf("dangling symlink: %v", err)
 	}
 }
 
@@ -55,6 +101,9 @@ func TestGuardAllowsReadOnlyAndOthers(t *testing.T) {
 		{"kubectl", "version", "-o", "json"},
 		{"/abs/kubectl", "version", "--client"},
 		{"talosctl", "version", "--client"},
+		{"kubectl-krew", "list"},
+		{"kubectl-1-34-2", "version", "--client"},
+		{"krew-linux_amd64", "install", "krew"},
 		{"helm", "repo", "list"},
 		{"crontab", "-l"},
 		{"gh", "auth", "token"},

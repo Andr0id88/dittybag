@@ -65,6 +65,23 @@ func TestKrewListNamesOnlyUsesReceipts(t *testing.T) {
 	}
 }
 
+func TestKrewListBadReceiptIsError(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "receipts"), 0o755)
+	os.WriteFile(filepath.Join(root, "receipts", "ctx.yaml"), []byte("spec: [unclosed\n  : :"), 0o644)
+	k := Krew{R: fakeWith("kubectl krew list", runner.Result{Stdout: "ctx\n"}), Root: root, Kubectl: "/b/kubectl"}
+	got, err := k.List(context.Background())
+	if err == nil || got != nil || !strings.Contains(err.Error(), "ctx") {
+		t.Fatalf("malformed receipt: got %v, %v", got, err)
+	}
+	// unreadable (a directory where the file should be)
+	os.Remove(filepath.Join(root, "receipts", "ctx.yaml"))
+	os.Mkdir(filepath.Join(root, "receipts", "ctx.yaml"), 0o755)
+	if _, err := k.List(context.Background()); err == nil || !strings.Contains(err.Error(), "ctx") {
+		t.Fatalf("unreadable receipt: %v", err)
+	}
+}
+
 func TestKrewListEmpty(t *testing.T) {
 	got, err := newKrew(fakeWith("kubectl krew list", runner.Result{Stdout: "\n"})).List(context.Background())
 	if err != nil || len(got) != 0 {

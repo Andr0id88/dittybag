@@ -4,7 +4,9 @@ package krew
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -93,8 +95,8 @@ func Bootstrap(ctx context.Context, p paths.Paths, gh *github.Client, hc *http.C
 
 // List returns installed plugins, name to version. When stdout is not a
 // terminal (always, for us) krew prints names only, so versions are read
-// from the install receipts, best effort: a plugin without a readable
-// receipt maps to "". A two-column table (PLUGIN VERSION) is also accepted.
+// from the install receipts, a plugin without a receipt maps to ""
+// and an unreadable or malformed receipt is an error. A two-column table (PLUGIN VERSION) is also accepted.
 func (k Krew) List(ctx context.Context) (map[string]string, error) {
 	out, err := k.run(ctx, "list")
 	if err != nil {
@@ -110,28 +112,38 @@ func (k Krew) List(ctx context.Context) (map[string]string, error) {
 			res[f[0]] = f[1]
 			continue
 		}
-		res[f[0]] = k.receiptVersion(f[0])
+		v, err := k.receiptVersion(f[0])
+		if err != nil {
+			return nil, fmt.Errorf("kubectl krew list: plugin %s: %w", f[0], err)
+		}
+		res[f[0]] = v
 	}
 	return res, nil
 }
 
-func (k Krew) receiptVersion(name string) string {
+// receiptVersion reads the plugin's version from its install receipt. A
+// missing receipt is "" (krew can list plugins without one); an unreadable
+// or malformed receipt is an error.
+func (k Krew) receiptVersion(name string) (string, error) {
 	if i := strings.LastIndex(name, "/"); i >= 0 { // "index/plugin" for non-default indexes
 		name = name[i+1:]
 	}
 	b, err := os.ReadFile(filepath.Join(k.Root, "receipts", name+".yaml"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("read receipt: %w", err)
 	}
 	var r struct {
 		Spec struct {
 			Version string `yaml:"version"`
 		} `yaml:"spec"`
 	}
-	if yaml.Unmarshal(b, &r) != nil {
-		return ""
+	if err := yaml.Unmarshal(b, &r); err != nil {
+		return "", fmt.Errorf("parse receipt: %w", err)
 	}
-	return r.Spec.Version
+	return r.Spec.Version, nil
 }
 
 // IndexEntry is one plugin in the krew index.
