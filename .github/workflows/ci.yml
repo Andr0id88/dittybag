@@ -46,3 +46,23 @@ jobs:
       - run: dnf -y install tar gzip findutils which
       - uses: actions/checkout@v4
       - run: sh test/install_test.sh
+  snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: goreleaser/goreleaser-action@v7.3.0
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --snapshot --clean
+      - name: Run linux/amd64 binary on RHEL 9 (Rocky)
+        run: |
+          set -eu
+          mkdir "$RUNNER_TEMP/bin"
+          tar -xzf dist/dittybag_*_linux_amd64.tar.gz -C "$RUNNER_TEMP/bin" dittybag
+          docker run --rm -v "$RUNNER_TEMP/bin:/work:ro" rockylinux:9 /work/dittybag version
