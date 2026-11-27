@@ -166,3 +166,29 @@ func TestLineQuoting(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestCronPreservesCommentsAndCRLF(t *testing.T) {
+	for name, tab := range map[string]string{
+		"crlf":            "0 1 * * * a\r\n\r\n# note\r\n5 5 * * * b\r\n",
+		"mid-line marker": "0 1 * * * a # dittybag is great\n",
+		"comment marker":  "# dittybag\n  # dittybag\n0 1 * * * a\n",
+	} {
+		f := fakeTab(tab)
+		newTab, changed, err := Install(context.Background(), f, "/b/dittybag")
+		if err != nil || !changed || !strings.HasPrefix(newTab, tab) {
+			t.Errorf("%s: install %q %v %v", name, newTab, changed, err)
+		}
+		f = fakeTab(tab)
+		if changed, err := Remove(context.Background(), f); err != nil || changed || len(f.Stdin) != 0 {
+			t.Errorf("%s: remove changed=%v err=%v", name, changed, err)
+		}
+		if _, ok := Find(tab); ok {
+			t.Errorf("%s: Find matched", name)
+		}
+	}
+	// CRLF dittybag line is removed, the rest kept byte for byte.
+	f := fakeTab("0 1 * * * a\r\n" + Line("/b/d") + "\r\n5 5 * * * b\r\n")
+	if _, err := Remove(context.Background(), f); err != nil || string(f.Stdin["crontab -"]) != "0 1 * * * a\r\n5 5 * * * b\r\n" {
+		t.Fatalf("%q %v", f.Stdin["crontab -"], err)
+	}
+}

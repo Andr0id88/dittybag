@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/Andr0id88/dittybag/internal/catalog"
 	"github.com/Andr0id88/dittybag/internal/fetch"
@@ -90,7 +91,7 @@ func replace(src, exe string) error {
 	os.Remove(nw)
 	out, err := os.OpenFile(nw, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
 	if err != nil {
-		if errors.Is(err, fs.ErrPermission) {
+		if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS) {
 			return fmt.Errorf("cannot write next to %s (%v); re-run install.sh to update", exe, err)
 		}
 		return err
@@ -100,6 +101,9 @@ func replace(src, exe string) error {
 		_, err = io.Copy(out, in)
 		in.Close()
 	}
+	if err == nil {
+		err = out.Sync()
+	}
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
@@ -108,6 +112,12 @@ func replace(src, exe string) error {
 	}
 	if err == nil {
 		err = os.Rename(nw, exe)
+	}
+	if err == nil {
+		if d, derr := os.Open(filepath.Dir(exe)); derr == nil {
+			d.Sync() // best effort: persist the rename
+			d.Close()
+		}
 	}
 	if err != nil {
 		os.Remove(nw)

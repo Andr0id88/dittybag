@@ -170,3 +170,32 @@ func TestCronRemoveCommand(t *testing.T) {
 		t.Fatalf("code=%d wrote %q", code, f.Stdin["crontab -"])
 	}
 }
+
+func TestCleanupUnreadableToolsDirFails(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root ignores directory modes")
+	}
+	d := cleanupDeps(t, k9sLatest)
+	tools := d.Paths.Data + "/tools"
+	os.Chmod(tools, 0)
+	t.Cleanup(func() { os.Chmod(tools, 0o755) })
+	code, out, errOut := runClean(d, false, true, false, "")
+	if code != 1 || errOut == "" || strings.Contains(out, "removed") {
+		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+	}
+	os.Chmod(tools, 0o755)
+	if n := installedCount(t, d); n != 4 {
+		t.Fatalf("installed %d", n)
+	}
+}
+
+func TestCleanupInterrupted(t *testing.T) {
+	d := cleanupDeps(t, k9sLatest)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var o, e bytes.Buffer
+	code := runCleanup(ctx, d, false, true, false, strings.NewReader(""), &o, &e)
+	if code != 1 || !strings.Contains(e.String(), "cleanup interrupted after 0 of 2") || installedCount(t, d) != 4 {
+		t.Fatalf("code=%d err=%q", code, e.String())
+	}
+}

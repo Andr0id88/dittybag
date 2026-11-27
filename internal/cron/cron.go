@@ -36,7 +36,11 @@ func Find(tab string) (line string, ok bool) {
 }
 
 func isOurs(l string) bool {
-	return strings.HasSuffix(strings.TrimRight(l, " \t\r\n"), marker)
+	t := strings.TrimRight(l, " \t\r\n")
+	if strings.HasPrefix(strings.TrimLeft(t, " \t"), "#") {
+		return false // a user's comment, even one that reads "# dittybag"
+	}
+	return strings.HasSuffix(t, marker)
 }
 
 // Lines returns every dittybag line of tab, trailing whitespace removed.

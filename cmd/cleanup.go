@@ -74,16 +74,18 @@ func confirm(in io.Reader, out io.Writer, prompt string) bool {
 
 // cleanupTools lists the tools to look at: every configured CLI plus any
 // tool with a directory in the store, known to the catalog, sorted.
-func cleanupTools(d *Deps) []catalog.Tool {
+func cleanupTools(d *Deps) ([]catalog.Tool, error) {
 	names := map[string]bool{}
 	for n := range d.Cfg.CLIs {
 		names[n] = true
 	}
-	if ents, err := os.ReadDir(filepath.Join(d.Paths.Data, "tools")); err == nil {
-		for _, e := range ents {
-			if e.IsDir() {
-				names[e.Name()] = true
-			}
+	ents, err := os.ReadDir(filepath.Join(d.Paths.Data, "tools"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	for _, e := range ents {
+		if e.IsDir() {
+			names[e.Name()] = true
 		}
 	}
 	var out []catalog.Tool
@@ -93,7 +95,7 @@ func cleanupTools(d *Deps) []catalog.Tool {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
+	return out, nil
 }
 
 func runCleanup(ctx context.Context, d *Deps, dryRun, yes, tty bool, in io.Reader, stdout, stderr io.Writer) int {
@@ -118,7 +120,12 @@ func runCleanup(ctx context.Context, d *Deps, dryRun, yes, tty bool, in io.Reade
 
 	code := exitOK
 	var rs []removal
-	for _, t := range cleanupTools(d) {
+	tools, err := cleanupTools(d)
+	if err != nil {
+		fmt.Fprintf(stderr, "dittybag: list installed tools: %v\n", err)
+		return exitFailed
+	}
+	for _, t := range tools {
 		inst, err := d.Store.Installed(t.Name)
 		if err != nil {
 			fmt.Fprintf(stderr, "dittybag: %s: %v\n", t.Name, err)
@@ -161,9 +168,10 @@ func runCleanup(ctx context.Context, d *Deps, dryRun, yes, tty bool, in io.Reade
 			return code
 		}
 	}
-	for _, r := range rs {
+	for i, r := range rs {
 		if ctx.Err() != nil {
-			break
+			fmt.Fprintf(stderr, "cleanup interrupted after %d of %d\n", i, len(rs))
+			return exitFailed
 		}
 		if err := d.Store.Remove(r.tool, r.v); err != nil {
 			fmt.Fprintf(stderr, "dittybag: remove %s %s: %v\n", r.tool.Name, r.v, err)
