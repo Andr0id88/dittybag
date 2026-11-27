@@ -79,11 +79,20 @@ func ephemeralBin(bin string) bool {
 	if strings.Contains(bin, "/go-build") {
 		return true
 	}
+	bin = filepath.Clean(bin)
+	// On macOS TMPDIR is /var/folders/.../T/ and /var links to /private/var:
+	// match both the spelling from the environment and the resolved one.
 	tmp := filepath.Clean(os.TempDir())
+	roots := []string{tmp}
 	if r, err := filepath.EvalSymlinks(tmp); err == nil {
-		tmp = r
+		roots = append(roots, r)
 	}
-	return strings.HasPrefix(bin, tmp+string(filepath.Separator))
+	for _, r := range roots {
+		if strings.HasPrefix(bin, r+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 func runCronInstall(ctx context.Context, r runner.StdinRunner, bin string, yes, tty bool, in io.Reader, stdout, stderr io.Writer) int {

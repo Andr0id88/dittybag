@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -159,6 +160,32 @@ func TestCronInstallRefusesEphemeralBin(t *testing.T) {
 		code, _, errOut := runCronInst(f, bin, true, false, "")
 		if code != 1 || !strings.Contains(errOut, "temporary build") || len(f.Calls) != 0 {
 			t.Errorf("%s: code=%d err=%q calls=%v", bin, code, errOut, f.Calls)
+		}
+	}
+}
+
+// macOS: TMPDIR is /var/folders/.../T/ (trailing slash) and /var is a
+// symlink to /private/var; either spelling of a temp binary is refused.
+func TestEphemeralBinSymlinkedTMPDIR(t *testing.T) {
+	base := t.TempDir()
+	phys := filepath.Join(base, "private", "var", "T")
+	if err := os.MkdirAll(phys, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(base, "private", "var"), filepath.Join(base, "var")); err != nil {
+		t.Fatal(err)
+	}
+	tmp := filepath.Join(base, "var", "T") + "/"
+	t.Setenv("TMPDIR", tmp)
+	for bin, want := range map[string]bool{
+		os.TempDir() + "/x/dittybag":                      true, // .../T//x/dittybag, as in the macOS CI log
+		filepath.Join(tmp, "x", "dittybag"):               true,
+		filepath.Join(phys, "x", "dittybag"):              true, // what os.Executable+EvalSymlinks yields
+		filepath.Join(base, "var", "Tx", "dittybag"):      false,
+		filepath.Join(base, "private", "var", "dittybag"): false,
+	} {
+		if got := ephemeralBin(bin); got != want {
+			t.Errorf("ephemeralBin(%q) = %v, want %v", bin, got, want)
 		}
 	}
 }
