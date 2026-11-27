@@ -35,6 +35,8 @@ type run struct {
 	ch        chan tea.Msg
 	cancel    context.CancelFunc
 	cancelled bool
+	skipped   bool          // cancelled while saving: Apply never ran
+	removals  plan.Removals // what the plan was asked to remove
 	lines     []progressMsg
 	saveErr   error
 	err       error // setup failure from Apply
@@ -52,7 +54,7 @@ func (m Model) startApply() (tea.Model, tea.Cmd) {
 		m.setStatus("nothing to apply", toneDim)
 		return m, nil
 	}
-	m.run = run{plan: p}
+	m.run = run{plan: p, removals: m.Removals()}
 	m.mode = modeConfirm
 	return m, nil
 }
@@ -100,6 +102,12 @@ func (m Model) gotSaved(msg savedMsg) (tea.Model, tea.Cmd) {
 	}
 	m.saved = cloneConfig(msg.cfg)
 	m.d.FirstRun = false
+	if m.run.cancelled {
+		m.run.skipped = true
+		m.run.offset = 0
+		m.mode = modeResult
+		return m, nil
+	}
 	ctx, cancel := context.WithCancel(m.ctx)
 	ch := make(chan tea.Msg, 16)
 	m.run.ch, m.run.cancel = ch, cancel
@@ -138,15 +146,15 @@ func (m Model) applyDone(msg applyDoneMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// cancelRun handles ctrl+c while applying: the first stops after the
-// current step, the second quits.
+// cancelRun handles ctrl+c while saving or applying: the first stops after
+// the current step (or before applying at all), the second quits.
 func (m Model) cancelRun() (tea.Model, tea.Cmd) {
 	if m.run.cancelled {
 		return m, tea.Quit
 	}
+	m.run.cancelled = true
 	if m.run.cancel != nil {
 		m.run.cancel()
-		m.run.cancelled = true
 	}
 	return m, nil
 }
@@ -170,9 +178,96 @@ func (m Model) updateResult(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil // the draft stays as it was
 	}
 	m.draft = cloneConfig(m.saved)
-	m.unticked = map[itemKey]bool{}
+	m.unticked = m.pendingRemovals()
 	m.scroll()
 	return m.refresh()
+}
+
+// pendingRemovals is what stays unticked after a run: every removal whose
+// actions did not all complete. When Apply never ran, that is all of them.
+func (m Model) pendingRemovals() map[itemKey]bool {
+	r := m.run
+	nothingRan := r.err != nil || r.skipped
+	done := map[plan.Action]bool{}
+	for _, a := range r.res.Done {
+		done[a] = true
+	}
+	finished := map[itemKey]bool{} // has removal actions, all done
+	for _, a := range r.plan.Actions {
+		k, ok := removalKey(a)
+		if !ok {
+			continue
+		}
+		if _, seen := finished[k]; !seen {
+			finished[k] = true
+		}
+		if !done[a] {
+			finished[k] = false
+		}
+	}
+	keep := map[itemKey]bool{}
+	add := func(kd kind, names []string) {
+		for _, n := range names {
+			k := itemKey{kd, n}
+			if nothingRan || !finished[k] {
+				keep[k] = true
+			}
+		}
+	}
+	add(kindCLI, r.removals.CLIs)
+	add(kindKrew, r.removals.KrewPlugins)
+	add(kindRepo, r.removals.HelmRepos)
+	add(kindPlugin, r.removals.HelmPlugins)
+	return keep
+}
+
+// removalKey is the item a removal action belongs to.
+func removalKey(a plan.Action) (itemKey, bool) {
+	switch a.Kind {
+	case plan.RemoveCLI, plan.DeactivateCLI:
+		return itemKey{kindCLI, a.Name}, true
+	case plan.KrewUninstall:
+		return itemKey{kindKrew, a.Name}, true
+	case plan.HelmRepoRemove:
+		return itemKey{kindRepo, a.Name}, true
+	case plan.HelmPluginUninstall:
+		return itemKey{kindPlugin, a.Name}, true
+	}
+	return itemKey{}, false
+}
+
+// notRun lists the planned actions Apply neither did nor failed.
+func (r run) notRun() []plan.Action {
+	if r.skipped || r.err != nil {
+		return r.plan.Actions
+	}
+	left := map[plan.Action]int{}
+	for _, a := range r.res.Done {
+		left[a]++
+	}
+	for _, f := range r.res.Failed {
+		left[f.Action]++
+	}
+	var out []plan.Action
+	for _, a := range r.plan.Actions {
+		if left[a] > 0 {
+			left[a]--
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// removalCount is the number of removal actions in the plan.
+func (r run) removalCount() int {
+	n := 0
+	for _, a := range r.plan.Actions {
+		if groupOf(a.Kind) == groupRemove {
+			n++
+		}
+	}
+	return n
 }
 
 // actionText is how the confirm screen names an action.
@@ -326,10 +421,13 @@ func (m Model) resultLines() []string {
 		return append(out, "", "  "+s.dim.Render("nothing was changed; enter goes back to your selection"))
 	}
 	var out []string
-	if r.err != nil {
+	switch {
+	case r.skipped:
+		out = append(out, "  "+s.warn.Bold(true).Render("cancelled before applying; your selection is saved"))
+	case r.err != nil:
 		out = append(out, "  "+s.err.Bold(true).Render("Apply failed; your selection is saved"))
 		out = append(out, m.note(s.err, oneLine(r.err.Error()))...)
-	} else {
+	default:
 		sum := fmt.Sprintf("Done: %s, %d failed", plural(len(r.res.Done), "change", "changes"), len(r.res.Failed))
 		st := s.ok.Bold(true)
 		if len(r.res.Failed) > 0 || len(r.plan.Errors) > 0 {
@@ -337,7 +435,7 @@ func (m Model) resultLines() []string {
 		}
 		out = append(out, "  "+st.Render(sum))
 	}
-	if r.cancelled {
+	if r.cancelled && !r.skipped {
 		out = append(out, "  "+s.warn.Render("cancelled; the remaining steps did not run"))
 	}
 	out = append(out, "")
@@ -346,6 +444,16 @@ func (m Model) resultLines() []string {
 	}
 	for _, a := range r.res.Done {
 		out = append(out, m.progressLine(progressMsg{a: a})...)
+	}
+	if left := r.notRun(); len(left) > 0 {
+		out = append(out, "", "  "+s.warn.Bold(true).Render("Not run"))
+		for _, a := range left {
+			st := s.dim
+			if groupOf(a.Kind) == groupRemove {
+				st = s.err
+			}
+			out = append(out, m.note(st, "  "+actionText(a))...)
+		}
 	}
 	if len(r.plan.Errors) > 0 {
 		out = append(out, "", "  "+s.warn.Bold(true).Render("Not applied"))
@@ -375,7 +483,15 @@ func (m Model) flowStatus() string {
 	s := m.sty
 	switch m.mode {
 	case modeConfirm:
-		return " " + s.accentBold.Render("Apply these changes? [y/N]")
+		n, rm := len(m.run.plan.Actions), m.run.removalCount()
+		if n == 0 {
+			return " " + s.accentBold.Render("Save your selection? [y/N]")
+		}
+		q := s.accentBold.Render("Apply " + plural(n, "change", "changes"))
+		if rm > 0 {
+			q += s.accentBold.Render(" (") + s.err.Bold(true).Render(plural(rm, "removal", "removals")) + s.accentBold.Render(")")
+		}
+		return " " + q + s.accentBold.Render("? [y/N]")
 	case modeResult:
 		return " " + s.dim.Render("enter continue")
 	}

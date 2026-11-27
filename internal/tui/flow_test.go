@@ -222,7 +222,7 @@ func TestConfirmListsRemovalsAndTakeOvers(t *testing.T) {
 		"Take over", "/home/u/.local/bin/kubectl -> /home/u/.local/bin/kubectl.pre-dittybag",
 		"Remove", "k9s 0.50.6",
 		"1 item can't be applied", "stern: GitHub rate limit",
-		"Apply these changes? [y/N]",
+		"Apply 5 changes (2 removals)? [y/N]",
 	} {
 		if !strings.Contains(v, want) {
 			t.Fatalf("missing %q:\n%s", want, v)
@@ -231,9 +231,10 @@ func TestConfirmListsRemovalsAndTakeOvers(t *testing.T) {
 	if strings.Index(v, "can't be applied") > strings.Index(v, "Install") {
 		t.Fatalf("errors not at the top:\n%s", v)
 	}
-	red := strings.SplitN(m.sty.err.Render("X"), "X", 2)[0]
+	// The red foreground code, bold or not.
+	red := strings.TrimPrefix(strings.SplitN(m.sty.err.Render("X"), "X", 2)[0], "\x1b[")
 	for _, l := range strings.Split(raw, "\n") {
-		if strings.Contains(plain(l), "k9s 0.50.6") && !strings.Contains(l, red) {
+		if (strings.Contains(plain(l), "k9s 0.50.6") || strings.Contains(plain(l), "2 removals")) && !strings.Contains(l, red) {
 			t.Fatalf("removal not red: %q", l)
 		}
 	}
@@ -241,13 +242,14 @@ func TestConfirmListsRemovalsAndTakeOvers(t *testing.T) {
 
 // fakes records the order of SaveConfig and Apply calls.
 type fakes struct {
-	mu     sync.Mutex
-	calls  []string
-	saved  *config.Config
-	saveFn func() error
-	result apply.Result
-	err    error
-	block  bool // Apply waits for ctx to be cancelled
+	mu      sync.Mutex
+	calls   []string
+	saved   *config.Config
+	saveFn  func() error
+	result  apply.Result
+	doneAll bool // every planned action succeeds
+	err     error
+	block   bool // Apply waits for ctx to be cancelled
 }
 
 func (f *fakes) deps(d Deps) Deps {
@@ -273,6 +275,9 @@ func (f *fakes) deps(d Deps) Deps {
 			a := p.Actions[0]
 			progress(a, ctx.Err())
 			return apply.Result{Failed: []apply.Failure{{Action: a, Err: ctx.Err()}}}, nil
+		}
+		if f.doneAll {
+			f.result = apply.Result{Done: p.Actions}
 		}
 		for _, a := range f.result.Done {
 			progress(a, nil)
@@ -320,10 +325,7 @@ func TestConfirmNoDoesNothing(t *testing.T) {
 func TestApplySavesThenRuns(t *testing.T) {
 	d, st := removalState(t)
 	k := mustV(t, "0.50.6")
-	f := &fakes{result: apply.Result{Done: []plan.Action{
-		{Kind: plan.InstallCLI, Name: "kubectl", To: "1.34.2"},
-		{Kind: plan.RemoveCLI, Name: "k9s", To: "0.50.6"},
-	}}}
+	f := &fakes{doneAll: true}
 	d = f.deps(d)
 	observed := 0
 	after := plan.State{CLIs: map[string]plan.CLIState{"kubectl": {Installed: []version.V{k}}}}
@@ -340,7 +342,7 @@ func TestApplySavesThenRuns(t *testing.T) {
 		t.Fatalf("mode %v, want result", m.mode)
 	}
 	v := plain(view(m))
-	for _, want := range []string{"✓ installed kubectl 1.34.2", "✓ removed k9s 0.50.6", "2 changes"} {
+	for _, want := range []string{"✓ installed kubectl 1.34.2", "✓ removed k9s 0.50.6", "✓ deactivated k9s", "5 changes"} {
 		if !strings.Contains(v, want) {
 			t.Fatalf("missing %q:\n%s", want, v)
 		}
@@ -355,11 +357,8 @@ func TestApplySavesThenRuns(t *testing.T) {
 }
 
 func TestProgressStreams(t *testing.T) {
-	d, st := removalState(t)
-	f := &fakes{result: apply.Result{Done: []plan.Action{
-		{Kind: plan.InstallCLI, Name: "kubectl", To: "1.34.2"},
-		{Kind: plan.SwitchCLI, Name: "kubectl", To: "1.34.2"},
-	}}}
+	d, st := removalState(t) // kubectl: move aside, install, switch
+	f := &fakes{doneAll: true}
 	d = f.deps(d)
 	m := press(t, newTestModel(t, d, st), "s")
 	nm, cmd := m.Update(key("y"))
@@ -372,8 +371,16 @@ func TestProgressStreams(t *testing.T) {
 	nm, cmd = m.Update(cmd()) // first progress line
 	m = nm.(Model)
 	v := plain(view(m))
-	if m.mode != modeApplying || !strings.Contains(v, "✓ installed kubectl 1.34.2") || strings.Contains(v, "activated") {
+	if m.mode != modeApplying || !strings.Contains(v, "✓ moved aside /home/u/.local/bin/kubectl") ||
+		strings.Contains(v, "installed kubectl") || !strings.Contains(v, "1 of 3 done") {
 		t.Fatalf("after one action, mode %v:\n%s", m.mode, v)
+	}
+	for range 2 {
+		nm, cmd = m.Update(cmd())
+		m = nm.(Model)
+	}
+	if v := plain(view(m)); !strings.Contains(v, "3 of 3 done") {
+		t.Fatalf("counter:\n%s", v)
 	}
 	if m = drive(t, m, cmd); m.mode != modeResult {
 		t.Fatalf("mode %v", m.mode)
@@ -499,5 +506,95 @@ func TestFlowScreensFitWindow(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestConfirmKeysNeverApply(t *testing.T) {
+	for _, k := range []string{"enter", "space", "ctrl+c", "n", "esc", "q", "s"} {
+		d, st := removalState(t)
+		f := &fakes{doneAll: true}
+		d = f.deps(d)
+		m := press(t, moveTo(t, newTestModel(t, d, st), "k9s"), "space", "s")
+		if m.mode != modeConfirm {
+			t.Fatalf("%s: mode %v", k, m.mode)
+		}
+		nm, cmd := m.Update(key(k))
+		if cmd != nil && !isQuit(cmd) {
+			drive(t, nm.(Model), cmd)
+		}
+		if got := f.order(); len(got) != 0 {
+			t.Fatalf("%s on the confirm screen called %v", k, got)
+		}
+	}
+}
+
+func TestCancelKeepsUnrunRemovals(t *testing.T) {
+	d, st := removalState(t)
+	f := &fakes{block: true}
+	d = f.deps(d)
+	m := press(t, moveTo(t, newTestModel(t, d, st), "k9s"), "space", "s")
+	nm, cmd := m.Update(key("y"))
+	m = nm.(Model)
+	nm, cmd = m.Update(cmd()) // saved: starts the run
+	m = nm.(Model)
+	done := make(chan tea.Msg, 1)
+	go func() { done <- cmd() }()
+	nm, _ = m.Update(key("ctrl+c"))
+	m = nm.(Model)
+	nm, cmd = m.Update(<-done)
+	m = drive(t, nm.(Model), cmd)
+	v := plain(view(press(t, m, "G")))
+	all := plain(strings.Join(m.resultLines(), "\n"))
+	for _, want := range []string{"Not run", "k9s 0.50.6", "k9s (unlink from the bin dir)"} {
+		if !strings.Contains(all, want) {
+			t.Fatalf("missing %q:\n%s\n---\n%s", want, all, v)
+		}
+	}
+	m = pressDrive(t, m, "enter")
+	if got := m.Removals().CLIs; !reflect.DeepEqual(got, []string{"k9s"}) {
+		t.Fatalf("Removals().CLIs = %v, want k9s still pending", got)
+	}
+	if !strings.Contains(view(m), "removed on apply") {
+		t.Fatalf("pending removal not shown:\n%s", plain(view(m)))
+	}
+}
+
+func TestApplyErrorKeepsRemovals(t *testing.T) {
+	d, st := removalState(t)
+	f := &fakes{err: errors.New("bootstrap: no target")}
+	d = f.deps(d)
+	m := pressDrive(t, press(t, moveTo(t, newTestModel(t, d, st), "k9s"), "space", "s"), "y")
+	if m.mode != modeResult || !strings.Contains(plain(view(m)), "no target") {
+		t.Fatalf("mode %v:\n%s", m.mode, plain(view(m)))
+	}
+	m = pressDrive(t, m, "enter")
+	if got := m.Removals().CLIs; !reflect.DeepEqual(got, []string{"k9s"}) {
+		t.Fatalf("Removals().CLIs = %v", got)
+	}
+}
+
+func TestCtrlCDuringSaveSkipsApply(t *testing.T) {
+	d, st := removalState(t)
+	f := &fakes{doneAll: true}
+	d = f.deps(d)
+	m := press(t, moveTo(t, newTestModel(t, d, st), "k9s"), "space", "s")
+	nm, saveCmd := m.Update(key("y"))
+	m = nm.(Model)
+	nm, qcmd := m.Update(key("ctrl+c"))
+	m = nm.(Model)
+	if qcmd != nil && isQuit(qcmd) {
+		t.Fatal("ctrl+c while saving quit")
+	}
+	nm, cmd := m.Update(saveCmd())
+	m = drive(t, nm.(Model), cmd)
+	if got := f.order(); !reflect.DeepEqual(got, []string{"save"}) {
+		t.Fatalf("calls %v, want only save", got)
+	}
+	if m.mode != modeResult || !strings.Contains(plain(view(m)), "cancelled before applying; your selection is saved") {
+		t.Fatalf("mode %v:\n%s", m.mode, plain(view(m)))
+	}
+	m = pressDrive(t, m, "enter")
+	if len(m.Removals().CLIs) != 1 || m.dirty() {
+		t.Fatalf("removals %+v dirty %v", m.Removals(), m.dirty())
 	}
 }

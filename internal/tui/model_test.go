@@ -645,3 +645,14 @@ func TestHelpFitsWithBanner(t *testing.T) {
 		t.Fatalf("help clipped at 80x24:\n%s", plain(v))
 	}
 }
+
+func TestInstalledColumnNewestFirst(t *testing.T) {
+	a, b, c := mustV(t, "1.33.1"), mustV(t, "1.34.2"), mustV(t, "1.35.0")
+	cfg := &config.Config{Version: 1, CLIs: map[string]config.Policy{"kubectl": pinned(t, "1.34.2")}}
+	st := plan.State{CLIs: map[string]plan.CLIState{"kubectl": {Installed: []version.V{a, c, b}, Active: &b}}}
+	m := moveTo(t, newTestModel(t, Deps{Config: cfg}, st), "kubectl")
+	r, _ := m.currentRow()
+	if got := r.cells[1].text; got != "1.34.2, 1.35.0, 1.33.1" {
+		t.Fatalf("installed = %q, want active then newest first", got)
+	}
+}

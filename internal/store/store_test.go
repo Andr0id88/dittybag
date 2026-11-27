@@ -381,3 +381,22 @@ func TestDeactivateMissingIsNoop(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRemoveLastVersionDropsToolDir(t *testing.T) {
+	s := newStore(t)
+	a := install(t, s, talos, "1.10.7")
+	b := install(t, s, talos, "1.11.3")
+	toolDir := filepath.Dir(s.P.ToolDir("talosctl", "1.10.7"))
+	if err := s.Remove(talos, a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(toolDir); err != nil {
+		t.Fatalf("tool dir gone with a version left: %v", err)
+	}
+	if err := s.Remove(talos, b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(toolDir); !os.IsNotExist(err) {
+		t.Fatalf("empty tool dir remains: %v", err)
+	}
+}

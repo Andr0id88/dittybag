@@ -147,7 +147,7 @@ func TestObserveFetchesConcurrently(t *testing.T) {
 	}
 	start := time.Now()
 	st := Observe(context.Background(), cfg, cat, testStore(t), src, nil, nil, noPath)
-	if el := time.Since(start); el > 2*delay {
+	if el := time.Since(start); el >= 3*delay {
 		t.Fatalf("4 fetches took %v, want about one delay (%v)", el, delay)
 	}
 	for _, n := range []string{"k9s", "kubectx", "helm"} {

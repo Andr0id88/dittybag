@@ -360,7 +360,16 @@ func (s Store) Remove(t catalog.Tool, v version.V) error {
 			}
 		}
 	}
-	return os.RemoveAll(s.P.ToolDir(t.Name, v.String()))
+	dir := s.P.ToolDir(t.Name, v.String())
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	// Drop the tool's directory once its last version is gone.
+	parent := filepath.Dir(dir)
+	if entries, err := os.ReadDir(parent); err == nil && len(entries) == 0 {
+		return os.Remove(parent)
+	}
+	return nil
 }
 
 // CleanupCandidates returns installed versions that may be removed: everything

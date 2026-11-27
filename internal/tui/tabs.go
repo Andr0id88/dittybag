@@ -129,11 +129,11 @@ func policyLabel(p config.Policy) string {
 	return "latest"
 }
 
-// versionsLabel lists installed versions, the active one first, then newest first.
+// versionsLabel lists installed versions, the active one first, then the
+// others newest first.
 func versionsLabel(cs plan.CLIState) string {
 	vs := slices.Clone(cs.Installed)
-	version.Sort(vs)
-	slices.Reverse(vs)
+	version.Sort(vs) // newest first
 	var out []string
 	if cs.Active != nil {
 		out = append(out, cs.Active.String())
