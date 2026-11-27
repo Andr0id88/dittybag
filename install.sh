@@ -69,8 +69,7 @@ latest_tag() {
 		tag=${final##*/}
 	elif have wget; then
 		tag=$(wget -qO- "https://api.github.com/repos/$REPO/releases/latest" |
-			sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1) ||
-			die "could not resolve the latest release"
+			sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
 	else
 		die "need curl or wget"
 	fi
@@ -94,8 +93,13 @@ path_hint() {
 	dir=$1
 	case "$(basename "${SHELL:-}")" in
 	zsh) line="echo 'export PATH=\"$dir:\$PATH\"' >> ~/.zshrc" ;;
-	bash) line="echo 'export PATH=\"$dir:\$PATH\"' >> ~/.bashrc" ;;
-	fish) line="fish_add_path $dir" ;;
+	bash)
+		# macOS terminals start login shells, which read ~/.bash_profile.
+		rc=.bashrc
+		if [ "$(uname -s)" = "Darwin" ]; then rc=.bash_profile; fi
+		line="echo 'export PATH=\"$dir:\$PATH\"' >> ~/$rc"
+		;;
+	fish) line="fish_add_path '$dir'" ;;
 	*) line="echo 'export PATH=\"$dir:\$PATH\"' >> ~/.profile" ;;
 	esac
 	say ""
@@ -121,12 +125,19 @@ main() {
 	if [ -z "$tag" ]; then
 		tag=$(latest_tag "$base") || exit 1
 	fi
+	case "$tag" in
+	v[0-9]*) ;;
+	*) die "invalid DITTYBAG_VERSION '$tag' (expected a tag like v0.1.0)" ;;
+	esac
 	asset="dittybag_${tag#v}_${os}_${arch}.tar.gz"
 	url="$base/download/$tag"
 
-	# Never clobber someone else's binary.
+	# Never clobber someone else's binary. Note: this probe executes the
+	# existing file with the argument "version".
 	if [ -e "$target" ]; then
-		existing=$("$target" version 2>/dev/null) || existing=""
+		if ! existing=$("$target" version 2>&1); then
+			die "$target exists but could not be run ($existing); remove it or fix permissions"
+		fi
 		case "$existing" in
 		"dittybag "*) ;;
 		*) die "$target exists and is not dittybag, refusing to overwrite it" ;;
@@ -152,17 +163,19 @@ main() {
 
 	mkdir -p "$bin_dir" || die "could not create $bin_dir"
 	NEW_FILE="$bin_dir/.dittybag.new"
+	rm -f "$NEW_FILE"
 	cp "$TMP_DIR/dittybag" "$NEW_FILE" || die "could not write to $bin_dir"
 	chmod 755 "$NEW_FILE" || die "could not chmod $NEW_FILE"
-	mv -f "$NEW_FILE" "$target" || die "could not install to $target"
-	NEW_FILE=""
 
-	# Catches a wrong architecture or a noexec bin dir.
-	if ! installed=$("$target" version 2>&1); then
-		err "installed $target but it does not run:"
+	# Exec-test before replacing anything: catches a wrong architecture or a
+	# noexec bin dir while any existing dittybag is still untouched.
+	if ! installed=$("$NEW_FILE" version 2>&1); then
+		err "the downloaded binary does not run in $bin_dir:"
 		err "$installed"
 		exit 1
 	fi
+	mv -f "$NEW_FILE" "$target" || die "could not install to $target"
+	NEW_FILE=""
 	say "$installed"
 
 	case ":${PATH:-}:" in

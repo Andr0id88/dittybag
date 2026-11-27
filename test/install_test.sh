@@ -198,7 +198,7 @@ mkdir -p "$BIN"
 printf '#!/bin/sh\necho other-tool 1.0\n' >"$BIN/dittybag"
 chmod 755 "$BIN/dittybag"
 run_installer
-if [ "$RC" -eq 1 ] && grep -q other-tool "$BIN/dittybag" && echo "$OUT" | grep -qi 'not dittybag\|refusing'; then
+if [ "$RC" -eq 1 ] && grep -q other-tool "$BIN/dittybag" && echo "$OUT" | grep -q -e 'not dittybag' -e refusing; then
 	ok "refuses to overwrite a non-dittybag file"
 else bad "refuses to overwrite a non-dittybag file (rc=$RC)"; fi
 
@@ -219,6 +219,120 @@ mkdir -p "$REL"
 run_installer
 if [ "$RC" -eq 1 ] && [ ! -e "$BIN/dittybag" ]; then ok "download failure exits 1"; else
 	bad "download failure exits 1 (rc=$RC)"
+fi
+
+# 14. latest resolved through a stubbed curl redirect
+REAL_CURL=$(command -v curl)
+make_curl_stub() { # <url_effective to print>
+	mkdir -p "$CASE/stubs"
+	cat >"$CASE/stubs/curl" <<STUB
+#!/bin/sh
+for a in "\$@"; do
+	if [ "\$a" = "-fsSLI" ]; then echo "$1"; exit 0; fi
+done
+exec "$REAL_CURL" "\$@"
+STUB
+	chmod 755 "$CASE/stubs/curl"
+	EXTRA_PATH="$CASE/stubs"
+}
+fresh
+make_curl_stub "https://example.invalid/releases/tag/$VERSION"
+run_installer_nover() {
+	OUT=$(HOME="$HOMEDIR" PATH="$EXTRA_PATH:$PATH" DITTYBAG_BIN_DIR="$BIN" \
+		DITTYBAG_BASE_URL="file://$REL" SHELL=/bin/sh sh "$INSTALLER" 2>&1)
+	RC=$?
+}
+run_installer_nover
+if [ "$RC" -eq 0 ] && [ -x "$BIN/dittybag" ]; then ok "latest tag taken from redirect"; else
+	bad "latest tag taken from redirect (rc=$RC)"
+fi
+fresh
+make_curl_stub "https://example.invalid/releases/latest"
+run_installer_nover
+if [ "$RC" -eq 1 ] && [ ! -e "$BIN/dittybag" ]; then ok "garbage latest url is an error"; else
+	bad "garbage latest url is an error (rc=$RC)"
+fi
+
+# 15. invalid DITTYBAG_VERSION
+fresh
+OUT=$(HOME="$HOMEDIR" DITTYBAG_VERSION=banana DITTYBAG_BIN_DIR="$BIN" DITTYBAG_BASE_URL="file://$REL" sh "$INSTALLER" 2>&1)
+RC=$?
+if [ "$RC" -eq 1 ] && echo "$OUT" | grep -q 'invalid DITTYBAG_VERSION'; then ok "invalid DITTYBAG_VERSION rejected"; else
+	bad "invalid DITTYBAG_VERSION rejected (rc=$RC)"
+fi
+
+# 16. checksums.txt without the asset line, and with only a prefix-sharing name
+for mode in missing prefix; do
+	fresh
+	R="$WORK/rel-$mode"
+	make_release "$R"
+	c="$R/download/$VERSION/checksums.txt"
+	grep -v '_linux_amd64\.tar\.gz$' "$c" | grep -v '_darwin_amd64\.tar\.gz$' >"$c.new"
+	if [ "$mode" = prefix ]; then
+		for os in linux darwin; do
+			n="dittybag_${VERSION#v}_${os}_amd64.tar.gz"
+			printf '%s  %s.sbom\n' "$(sha "$R/download/$VERSION/$n")" "$n" >>"$c.new"
+		done
+	fi
+	cat "$c.new" >"$c"
+	REL="$R"
+	run_installer
+	if [ "$RC" -eq 1 ] && [ ! -e "$BIN/dittybag" ] && echo "$OUT" | grep -q 'no checksum'; then
+		ok "checksums.txt $mode: aborts"
+	else bad "checksums.txt $mode: aborts (rc=$RC)"; fi
+done
+
+# 17. darwin + bash hints at ~/.bash_profile; fish dir is quoted
+fresh
+mkdir -p "$CASE/stubs"
+cat >"$CASE/stubs/uname" <<'STUB'
+#!/bin/sh
+case "${1:-}" in
+-s) echo Darwin ;;
+*) echo x86_64 ;;
+esac
+STUB
+chmod 755 "$CASE/stubs/uname"
+EXTRA_PATH="$CASE/stubs"
+SHELL_OVERRIDE=/bin/bash
+run_installer
+if [ "$RC" -eq 0 ] && echo "$OUT" | grep -q '~/.bash_profile'; then ok "darwin bash hint uses .bash_profile"; else
+	bad "darwin bash hint uses .bash_profile (rc=$RC)"
+fi
+fresh
+SHELL_OVERRIDE=/usr/bin/fish
+run_installer
+if echo "$OUT" | grep -qF "fish_add_path '$BIN'"; then ok "fish hint quotes the dir"; else bad "fish hint quotes the dir"; fi
+
+# 18. binary that does not run: old dittybag untouched
+fresh
+mkdir -p "$BIN"
+printf '#!/bin/sh\necho "dittybag v0.0.0-old (x, y)"\n' >"$BIN/dittybag"
+chmod 755 "$BIN/dittybag"
+BADBIN="$WORK/badbin"
+make_release "$BADBIN"
+printf '#!/bin/sh\nexit 3\n' >"$WORK/stage/dittybag"
+d="$BADBIN/download/$VERSION"
+for os in linux darwin; do for arch in amd64 arm64; do
+	n="dittybag_${VERSION#v}_${os}_${arch}.tar.gz"
+	tar -czf "$d/$n" -C "$WORK/stage" dittybag
+done; done
+: >"$d/checksums.txt"
+for f in "$d"/*.tar.gz; do printf '%s  %s\n' "$(sha "$f")" "$(basename "$f")" >>"$d/checksums.txt"; done
+REL="$BADBIN"
+run_installer
+if [ "$RC" -eq 1 ] && "$BIN/dittybag" version | grep -q 'v0.0.0-old' && [ ! -e "$BIN/.dittybag.new" ]; then
+	ok "failing new binary leaves old one untouched"
+else bad "failing new binary leaves old one untouched (rc=$RC)"; fi
+
+# 19. existing non-runnable file is reported as such
+fresh
+mkdir -p "$BIN"
+echo data >"$BIN/dittybag"
+chmod 644 "$BIN/dittybag"
+run_installer
+if [ "$RC" -eq 1 ] && echo "$OUT" | grep -q 'could not be run'; then ok "non-runnable existing file reported"; else
+	bad "non-runnable existing file reported (rc=$RC)"
 fi
 
 echo
