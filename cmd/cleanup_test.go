@@ -167,7 +167,12 @@ func TestCronInstallRefusesEphemeralBin(t *testing.T) {
 // macOS: TMPDIR is /var/folders/.../T/ (trailing slash) and /var is a
 // symlink to /private/var; either spelling of a temp binary is refused.
 func TestEphemeralBinSymlinkedTMPDIR(t *testing.T) {
-	base := t.TempDir()
+	// Resolve the test dir itself (it is under /var on macOS) so phys is
+	// fully resolved, as os.Executable plus EvalSymlinks would give.
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	phys := filepath.Join(base, "private", "var", "T")
 	if err := os.MkdirAll(phys, 0o755); err != nil {
 		t.Fatal(err)
