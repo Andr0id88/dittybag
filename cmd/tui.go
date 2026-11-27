@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 
@@ -77,8 +78,8 @@ func adoptMachine(ctx context.Context, d *Deps) (*config.Config, []string, error
 		return nil, nil, err
 	}
 	var k *krew.Krew
-	if base.Krew != nil && base.Krew.Present() {
-		k = base.Krew
+	if ok := observableKrew(base); ok != nil && ok.Present() {
+		k = ok
 	}
 	return adopt.Adopt(ctx, base.Catalog, base.runner(), base.lookPath(), k, observableHelm(base))
 }
@@ -91,16 +92,54 @@ func (d *Deps) lookPath() func(string) (string, error) {
 	return exec.LookPath
 }
 
-// observableHelm is d.Helm when its binary exists: one that is about to be
-// installed cannot list repos yet.
+// observableBin is bin when it exists, else name found on PATH, else "". A
+// managed binary that a plan is about to install (adopted from elsewhere on
+// the first run) does not exist yet; the one on PATH shares krew's root and
+// helm's repository config, so it observes the same state.
+func (d *Deps) observableBin(bin, name string) string {
+	if _, err := os.Stat(bin); err == nil {
+		return bin
+	}
+	found, err := d.lookPath()(name)
+	if err != nil {
+		return ""
+	}
+	abs, err := filepath.Abs(found)
+	if err != nil {
+		return ""
+	}
+	if _, err := os.Stat(abs); err != nil {
+		return ""
+	}
+	return abs
+}
+
+// observableHelm is d.Helm with a binary that exists now, or nil.
 func observableHelm(d *Deps) *helm.Helm {
 	if d.Helm == nil {
 		return nil
 	}
-	if _, err := os.Stat(d.Helm.Bin); err != nil {
+	bin := d.observableBin(d.Helm.Bin, "helm")
+	if bin == "" {
 		return nil
 	}
-	return d.Helm
+	h := *d.Helm
+	h.Bin = bin
+	return &h
+}
+
+// observableKrew is d.Krew with a kubectl that exists now, or nil.
+func observableKrew(d *Deps) *krew.Krew {
+	if d.Krew == nil {
+		return nil
+	}
+	kubectl := d.observableBin(d.Krew.Kubectl, "kubectl")
+	if kubectl == "" {
+		return nil
+	}
+	k := *d.Krew
+	k.Kubectl = kubectl
+	return &k
 }
 
 // withConfig is d with krew and helm resolved for cfg (a newly ticked helm
@@ -127,14 +166,14 @@ func tuiDeps(ctx context.Context, d *Deps, firstRun bool, adopted []string) tui.
 		Config:  d.Cfg, FirstRun: firstRun, Adopted: adopted, Catalog: d.Catalog,
 		Observe: func(ctx context.Context, cfg *config.Config) plan.State {
 			dd := d.withConfig(cfg)
-			return plan.Observe(ctx, cfg, dd.Catalog, dd.Store, dd.Source, dd.Krew, observableHelm(dd), dd.lookPath())
+			return plan.Observe(ctx, cfg, dd.Catalog, dd.Store, dd.Source, observableKrew(dd), observableHelm(dd), dd.lookPath())
 		},
 		KrewIndex: func(ctx context.Context) ([]krew.IndexEntry, error) {
-			dd := cur()
-			if dd.Krew == nil || !dd.Krew.Present() {
+			k := observableKrew(cur())
+			if k == nil || !k.Present() {
 				return nil, errors.New("krew not installed")
 			}
-			return dd.Krew.Index(ctx)
+			return k.Index(ctx)
 		},
 		Apply: func(ctx context.Context, p plan.Plan, progress func(plan.Action, error)) (apply.Result, error) {
 			unlock, err := apply.Lock(d.Paths)

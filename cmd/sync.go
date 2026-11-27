@@ -16,7 +16,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/helm"
 	"github.com/Andr0id88/dittybag/internal/plan"
 	"github.com/Andr0id88/dittybag/internal/version"
 )
@@ -88,15 +87,9 @@ func runSync(ctx context.Context, d *Deps, stdout, stderr io.Writer) int {
 	if look == nil {
 		look = exec.LookPath
 	}
-	// Observe lists helm repos at once, which needs the binary on disk; one
-	// that this run is about to install counts as absent for now.
-	var helmObs *helm.Helm
-	if d.Helm != nil {
-		if _, err := os.Stat(d.Helm.Bin); err == nil {
-			helmObs = d.Helm
-		}
-	}
-	st := plan.Observe(ctx, d.Cfg, d.Catalog, d.Store, d.Source, d.Krew, helmObs, look)
+	// Observe runs krew and helm now, so it needs binaries that exist; the
+	// managed ones may only be installed by this run.
+	st := plan.Observe(ctx, d.Cfg, d.Catalog, d.Store, d.Source, observableKrew(d), observableHelm(d), look)
 	p := plan.Build(d.Cfg, st, plan.Sync, plan.Removals{})
 
 	var errs []string

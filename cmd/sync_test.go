@@ -19,6 +19,7 @@ import (
 	"github.com/Andr0id88/dittybag/internal/helm"
 	"github.com/Andr0id88/dittybag/internal/krew"
 	"github.com/Andr0id88/dittybag/internal/paths"
+	"github.com/Andr0id88/dittybag/internal/plan"
 	"github.com/Andr0id88/dittybag/internal/runner"
 	"github.com/Andr0id88/dittybag/internal/store"
 	"github.com/Andr0id88/dittybag/internal/version"
@@ -376,5 +377,78 @@ func TestResolveBinOrder(t *testing.T) {
 	d.LookPath = func(string) (string, error) { return "", errors.New("no") }
 	if got := d.resolveBin("kubectl"); got != "" {
 		t.Errorf("none: %q", got)
+	}
+}
+
+// On the first run kubectl and helm are adopted from PATH: the config lists
+// them, but the managed copies in the bin dir do not exist until the first
+// apply. Observing must use the PATH binaries (they share ~/.krew and helm's
+// repository config), or krew fails and every helm repo is re-added.
+func TestFirstRunObservesPathBinaries(t *testing.T) {
+	sys := t.TempDir()
+	for _, b := range []string{"kubectl", "helm"} {
+		if err := os.WriteFile(filepath.Join(sys, b), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", sys)
+	cfgYAML := "version: 1\nclis:\n  kubectl: {pin: 1.34.2}\n  helm: {pin: 3.19.0}\n" +
+		"krew:\n  plugins: [ctx]\nhelm:\n  repos:\n    a: http://a.example\n"
+	src := &fakeSrc{}
+	d := testDeps(t, cfgYAML, src)
+	d.LookPath = exec.LookPath
+	if err := os.MkdirAll(filepath.Join(d.Paths.KrewRoot, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d.Paths.KrewRoot, "bin", "kubectl-krew"), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var ran []string
+	f := &runner.Fake{
+		Results: map[string]runner.Result{
+			"kubectl krew list":      {Stdout: "ctx\n"},
+			"kubectl krew update":    {},
+			"kubectl krew upgrade":   {},
+			"helm repo list -o json": {Stdout: `[{"name":"a","url":"http://a.example"}]`},
+			"helm plugin list":       {Stdout: "NAME\tVERSION\tDESCRIPTION\n"},
+			"helm repo update":       {},
+		},
+		OnRun: func(_ []string, name string, args []string) {
+			ran = append(ran, name+" "+strings.Join(args, " "))
+		},
+	}
+	d.Runner = f
+	d.wireTools()
+	if d.Krew.Kubectl != filepath.Join(d.Paths.Bin, "kubectl") || d.Helm.Bin != filepath.Join(d.Paths.Bin, "helm") {
+		t.Fatalf("execute must keep the managed paths: %q %q", d.Krew.Kubectl, d.Helm.Bin)
+	}
+
+	st := tuiDeps(context.Background(), d, true, nil).Observe(context.Background(), d.Cfg)
+	if st.KrewErr != nil || st.HelmErr != nil {
+		t.Fatalf("observe errors: krew %v, helm %v", st.KrewErr, st.HelmErr)
+	}
+	for _, r := range ran {
+		if !strings.HasPrefix(r, sys+"/") {
+			t.Errorf("observe ran %q, want the binary on PATH", r)
+		}
+	}
+	if len(ran) == 0 {
+		t.Fatal("observe ran neither krew nor helm")
+	}
+	for _, a := range plan.Build(d.Cfg, st, plan.Apply, plan.Removals{}).Actions {
+		if a.Kind == plan.HelmRepoAdd || a.Kind == plan.KrewInstall || a.Kind == plan.BootstrapKrew {
+			t.Errorf("apply plan has %v", a)
+		}
+	}
+
+	f.Calls = nil
+	code, _, errOut := run(t, d)
+	if code != 0 || errOut != "" {
+		t.Fatalf("sync: code=%d err=%q calls=%v", code, errOut, f.Calls)
+	}
+	for _, c := range f.Calls {
+		if strings.HasPrefix(c, "helm repo add") || strings.HasPrefix(c, "kubectl krew install") {
+			t.Errorf("sync ran %q", c)
+		}
 	}
 }
