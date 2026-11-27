@@ -111,18 +111,30 @@ const k9sLatest = "version: 1\nclis:\n  k9s: {track: latest}\n"
 
 func TestRunSyncExitCodes(t *testing.T) {
 	t.Run("no config", func(t *testing.T) {
-		d := &Deps{Paths: paths.Paths{Config: "/c/dittybag"}, CfgErr: fmt.Errorf("open: %w", fs.ErrNotExist)}
+		d := &Deps{Paths: paths.Paths{Config: "/c/dittybag", State: t.TempDir()}, CfgErr: fmt.Errorf("open: %w", fs.ErrNotExist)}
+		// A previous good run must not survive as the "last sync".
+		if err := apply.WriteSummary(d.Paths, apply.Summary{Changes: 3}); err != nil {
+			t.Fatal(err)
+		}
 		code, out, errOut := run(t, d)
 		want := "dittybag: no config at /c/dittybag/config.yaml; run dittybag first to choose your tools\n"
 		if code != 2 || out != "" || errOut != want {
 			t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 		}
+		s, err := apply.ReadSummary(d.Paths)
+		if err != nil || s == nil || s.Failures != 1 || len(s.Errors) != 1 || !strings.Contains(s.Errors[0], "no config at") {
+			t.Fatalf("summary %+v %v", s, err)
+		}
 	})
 	t.Run("invalid config", func(t *testing.T) {
-		d := &Deps{CfgErr: fmt.Errorf("clis.kubctl: unknown tool: %w", config.ErrInvalid)}
+		d := &Deps{Paths: paths.Paths{State: t.TempDir()}, CfgErr: fmt.Errorf("clis.kubctl: unknown tool: %w", config.ErrInvalid)}
 		code, _, errOut := run(t, d)
 		if code != 2 || !strings.Contains(errOut, "clis.kubctl") {
 			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		s, err := apply.ReadSummary(d.Paths)
+		if err != nil || s == nil || s.Failures != 1 || len(s.Errors) != 1 || !strings.Contains(s.Errors[0], "clis.kubctl") {
+			t.Fatalf("summary %+v %v", s, err)
 		}
 	})
 	t.Run("lock held", func(t *testing.T) {
@@ -287,7 +299,10 @@ func TestDepsWiring(t *testing.T) {
 	if d.Paths.Bin != home+"/mybin" {
 		t.Errorf("binDir not applied: %q", d.Paths.Bin)
 	}
-	if d.Krew == nil || d.Krew.Kubectl != home+"/mybin/kubectl" || d.Krew.Root != home+"/.krew" {
+	if d.Krew == nil {
+		t.Fatalf("krew not wired")
+	}
+	if d.Krew.Kubectl != home+"/mybin/kubectl" || d.Krew.Root != home+"/.krew" {
 		t.Errorf("krew = %+v", d.Krew)
 	}
 	if d.Helm != nil {
@@ -296,5 +311,70 @@ func TestDepsWiring(t *testing.T) {
 	// The production runner is the guarded one: cluster commands are refused.
 	if _, _, err := d.Krew.R.Run(context.Background(), nil, "/x/kubectl", "get", "pods"); !errors.Is(err, runner.ErrForbidden) {
 		t.Errorf("runner is not guarded: %v", err)
+	}
+}
+
+func TestRunSyncNoticesPrintedOnce(t *testing.T) {
+	src := &fakeSrc{versions: map[string][]string{"yq": {"4.44.1", "5.0.0"}}}
+	d := testDeps(t, "version: 1\nclis:\n  yq: {track: latest}\n", src)
+	install(t, d, src, "yq", "4.44.1")
+	notice := "yq 5.0.0 available (major update, pick it in the TUI)\n"
+	for i, want := range []string{notice, "", ""} {
+		if i == 2 {
+			src.versions["yq"] = []string{"4.44.1", "6.0.0"}
+			want = "yq 6.0.0 available (major update, pick it in the TUI)\n"
+		}
+		code, out, errOut := run(t, d)
+		if code != 0 || out != want || errOut != "" {
+			t.Fatalf("run %d: code=%d out=%q err=%q", i, code, out, errOut)
+		}
+	}
+	if s, _ := apply.ReadSummary(d.Paths); s == nil || len(s.Notices) != 1 || s.Changes != 0 {
+		t.Fatalf("summary %+v", s)
+	}
+}
+
+func TestRunSyncFailedSwitchPrintsNoSuccessLine(t *testing.T) {
+	src := &fakeSrc{versions: map[string][]string{"k9s": {"0.50.7"}}}
+	d := testDeps(t, k9sLatest, src)
+	// A regular file where the bin dir should be: install succeeds, Activate fails.
+	if err := os.WriteFile(d.Paths.Bin, []byte("not a dir"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := run(t, d)
+	if code != 1 || out != "" || !strings.Contains(errOut, "SwitchCLI k9s") {
+		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+	}
+	if s, _ := apply.ReadSummary(d.Paths); s == nil || s.Changes != 0 {
+		t.Fatalf("summary %+v", s)
+	}
+}
+
+func TestResolveBinOrder(t *testing.T) {
+	src := &fakeSrc{}
+	d := testDeps(t, "version: 1\n", src)
+	d.LookPath = func(string) (string, error) { return "/on/path/helm", nil }
+	if got := d.resolveBin("helm"); got != "/on/path/helm" {
+		t.Errorf("PATH fallback: %q", got)
+	}
+	if err := os.MkdirAll(d.Paths.Bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manual := filepath.Join(d.Paths.Bin, "helm")
+	if err := os.WriteFile(manual, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.resolveBin("helm"); got != "/on/path/helm" {
+		t.Errorf("non-executable file must be ignored: %q", got)
+	}
+	if err := os.Chmod(manual, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.resolveBin("helm"); got != manual {
+		t.Errorf("hand-installed executable: %q", got)
+	}
+	d.LookPath = func(string) (string, error) { return "", errors.New("no") }
+	if got := d.resolveBin("kubectl"); got != "" {
+		t.Errorf("none: %q", got)
 	}
 }

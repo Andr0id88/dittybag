@@ -69,6 +69,9 @@ func (p Paths) WithBin(dir string) Paths {
 	} else if strings.HasPrefix(dir, "~/") {
 		dir = filepath.Join(p.Home, dir[2:])
 	}
+	if !filepath.IsAbs(dir) { // cron's cwd is unpredictable
+		dir = filepath.Join(p.Home, dir)
+	}
 	p.Bin = dir
 	return p
 }

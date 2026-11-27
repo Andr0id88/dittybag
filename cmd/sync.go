@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -55,10 +56,20 @@ const (
 // stdout (plain text, never colour or a spinner) and every problem on stderr.
 func runSync(ctx context.Context, d *Deps, stdout, stderr io.Writer) int {
 	if d.CfgErr != nil {
+		var msg string
 		if errors.Is(d.CfgErr, fs.ErrNotExist) {
-			fmt.Fprintf(stderr, "dittybag: no config at %s; run dittybag first to choose your tools\n", d.Paths.ConfigFile())
+			msg = fmt.Sprintf("no config at %s; run dittybag first to choose your tools", d.Paths.ConfigFile())
 		} else {
-			fmt.Fprintf(stderr, "dittybag: %v\n", d.CfgErr)
+			msg = d.CfgErr.Error()
+		}
+		fmt.Fprintf(stderr, "dittybag: %s\n", msg)
+		// Record the failure so the summary never claims an older success.
+		sum := apply.Summary{At: time.Now().UTC(), Failures: 1, Errors: []string{msg}}
+		if prev, _ := apply.ReadSummary(d.Paths); prev != nil {
+			sum.Notices = prev.Notices
+		}
+		if err := apply.WriteSummary(d.Paths, sum); err != nil {
+			fmt.Fprintf(stderr, "dittybag: write summary: %v\n", err)
 		}
 		return exitConfig
 	}
@@ -103,6 +114,13 @@ func runSync(ctx context.Context, d *Deps, stdout, stderr io.Writer) int {
 	lines := newLinePrinter(stdout)
 	res := apply.Execute(ctx, env, p, lines.progress)
 	lines.flush()
+	// A notice is printed once, when it first appears; the summary remembers it.
+	prev, _ := apply.ReadSummary(d.Paths)
+	for _, n := range p.Notices {
+		if prev == nil || !slices.Contains(prev.Notices, n) {
+			fmt.Fprintln(stdout, n)
+		}
+	}
 	for _, f := range res.Failed {
 		fail(fmt.Sprintf("%s: %v", describeFailed(f.Action), f.Err))
 	}
@@ -111,7 +129,7 @@ func runSync(ctx context.Context, d *Deps, stdout, stderr io.Writer) int {
 	if len(errs) > 0 {
 		code = exitFailed
 	}
-	sum := apply.Summary{At: time.Now().UTC(), Changes: lines.n, Failures: len(errs), Errors: errs}
+	sum := apply.Summary{At: time.Now().UTC(), Changes: lines.n, Failures: len(errs), Errors: errs, Notices: p.Notices}
 	if err := apply.WriteSummary(d.Paths, sum); err != nil {
 		fmt.Fprintf(stderr, "dittybag: write summary: %v\n", err)
 		code = exitFailed
@@ -166,6 +184,10 @@ func (l *linePrinter) progress(a plan.Action, err error) {
 		} else {
 			l.print(switchLine(a))
 		}
+		return
+	}
+	if p := l.pending; p != nil && err != nil && a.Kind == plan.SwitchCLI && a.Name == p.Name {
+		l.pending = nil // installed but not activated: no success line, only the error
 		return
 	}
 	l.flush()

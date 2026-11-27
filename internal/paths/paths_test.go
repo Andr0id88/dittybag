@@ -117,3 +117,13 @@ func TestResolveIgnoresRelativeXDG(t *testing.T) {
 		t.Errorf("absolute XDG_STATE_HOME lost: %q", p.State)
 	}
 }
+
+func TestWithBinRelativeResolvesAgainstHome(t *testing.T) {
+	p := Paths{Home: "/h", Bin: "/h/.local/bin"}
+	if got := p.WithBin("bin").Bin; got != "/h/bin" {
+		t.Errorf("got %q", got)
+	}
+	if got := p.WithBin("./tools/bin").Bin; got != "/h/tools/bin" {
+		t.Errorf("got %q", got)
+	}
+}

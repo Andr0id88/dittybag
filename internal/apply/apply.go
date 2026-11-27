@@ -239,6 +239,7 @@ type Summary struct {
 	Changes  int       `json:"changes"`
 	Failures int       `json:"failures"`
 	Errors   []string  `json:"errors,omitempty"`
+	Notices  []string  `json:"notices,omitempty"`
 }
 
 func summaryPath(p paths.Paths) string { return filepath.Join(p.State, "last-sync.json") }

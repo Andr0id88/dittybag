@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -106,7 +107,15 @@ func deps(ctx context.Context, p paths.Paths, cfg *config.Config, getenv func(st
 		return nil, err
 	}
 	r := runner.New()
-	hc := &http.Client{Timeout: 60 * time.Second}
+	// No overall Timeout: it would cap whole downloads. Connection setup is
+	// bounded here, everything else is cancelled through ctx.
+	hc := &http.Client{Transport: &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   30 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+		ForceAttemptHTTP2:     true,
+	}}
 	gh := &github.Client{
 		HTTP:     hc,
 		Token:    github.TokenFrom(ctx, getenv, r),
@@ -132,11 +141,15 @@ func deps(ctx context.Context, p paths.Paths, cfg *config.Config, getenv func(st
 	return d, nil
 }
 
-// resolveBin finds name: the managed link in the bin dir when dittybag owns
-// it or is configured to install it, else PATH, else "".
+// resolveBin finds name: the link in the bin dir when dittybag owns it or is
+// configured to install it, else an existing executable there (cron's PATH
+// excludes the bin dir), else PATH, else "".
 func (d *Deps) resolveBin(name string) string {
 	managed := filepath.Join(d.Paths.Bin, name)
 	if _, ok := d.Cfg.CLIs[name]; ok || d.Store.Owned(managed) {
+		return managed
+	}
+	if fi, err := os.Stat(managed); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
 		return managed
 	}
 	look := d.LookPath
