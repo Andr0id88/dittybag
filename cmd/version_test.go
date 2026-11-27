@@ -5,6 +5,8 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
+
+	"github.com/Andr0id88/dittybag/internal/version"
 )
 
 func TestVersionOutput(t *testing.T) {
@@ -53,5 +55,30 @@ func TestFillFromBuildInfo(t *testing.T) {
 	}
 	if got := fillFromBuildInfo(BuildInfo{}, nil); got != (BuildInfo{}) {
 		t.Errorf("nil: %+v", got)
+	}
+}
+
+// A go install build has no ldflags version; self-update must use the module
+// version instead of refusing it as a development build.
+func TestSelfUpdateVersionUsesBuildInfo(t *testing.T) {
+	orig := readBuildInfo
+	t.Cleanup(func() { readBuildInfo = orig })
+	readBuildInfo = func() (*debug.BuildInfo, bool) {
+		return &debug.BuildInfo{Main: debug.Module{Version: "v0.1.0"}}, true
+	}
+	if got := selfUpdateVersion(BuildInfo{}); got != "v0.1.0" {
+		t.Errorf("go install build: got %q", got)
+	}
+	if _, err := version.Parse(selfUpdateVersion(BuildInfo{})); err != nil {
+		t.Errorf("not parseable: %v", err)
+	}
+	if got := selfUpdateVersion(BuildInfo{Version: "0.2.0"}); got != "0.2.0" {
+		t.Errorf("ldflags version must win: %q", got)
+	}
+	readBuildInfo = func() (*debug.BuildInfo, bool) {
+		return &debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}, true
+	}
+	if _, err := version.Parse(selfUpdateVersion(BuildInfo{})); err == nil {
+		t.Error("a local build must stay a development build")
 	}
 }

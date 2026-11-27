@@ -42,7 +42,7 @@ func newSelfUpdateCmd(v BuildInfo) *cobra.Command {
 			hc := newHTTPClient()
 			gh := &github.Client{HTTP: hc, Token: github.TokenFrom(ctx, os.Getenv, runner.New()), CacheDir: p.Cache}
 			tg := catalog.Target{OS: runtime.GOOS, Arch: runtime.GOARCH}
-			nv, err := selfupdate.Update(ctx, gh, hc, p, v.Version, exe, tg, force, "")
+			nv, err := selfupdate.Update(ctx, gh, hc, p, selfUpdateVersion(v), exe, tg, force, "")
 			if err != nil {
 				return fail(err)
 			}

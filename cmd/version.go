@@ -34,11 +34,24 @@ func fillFromBuildInfo(v BuildInfo, bi *debug.BuildInfo) BuildInfo {
 	return v
 }
 
-// versionLine formats build info, falling back to module info for go install.
-func versionLine(v BuildInfo) string {
-	if bi, ok := debug.ReadBuildInfo(); ok {
+// readBuildInfo is debug.ReadBuildInfo; tests replace it.
+var readBuildInfo = debug.ReadBuildInfo
+
+// withBuildInfo is v completed from the running binary's module build info.
+func withBuildInfo(v BuildInfo) BuildInfo {
+	if bi, ok := readBuildInfo(); ok {
 		v = fillFromBuildInfo(v, bi)
 	}
+	return v
+}
+
+// selfUpdateVersion is the version self-update compares against: the ldflags
+// version of a release build, the module version of a go install build.
+func selfUpdateVersion(v BuildInfo) string { return withBuildInfo(v).Version }
+
+// versionLine formats build info, falling back to module info for go install.
+func versionLine(v BuildInfo) string {
+	v = withBuildInfo(v)
 	if v.Version == "" {
 		v.Version = "(devel)"
 	}
