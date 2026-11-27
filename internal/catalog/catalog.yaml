@@ -56,7 +56,7 @@ tools:
     archMap: {amd64: x86_64}
     checksum:
       file: checksums.txt
-    versionArgs: [--help]
+    versionArgs: [--version]
 
   - name: kubens
     description: Switch between Kubernetes namespaces
@@ -68,7 +68,7 @@ tools:
     archMap: {amd64: x86_64}
     checksum:
       file: checksums.txt
-    versionArgs: [--help]
+    versionArgs: [--version]
 
   - name: kustomize
     description: Customize Kubernetes manifests
