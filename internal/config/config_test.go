@@ -239,3 +239,28 @@ func TestSaveDanglingSymlink(t *testing.T) {
 		t.Fatalf("target not written: %v", err)
 	}
 }
+
+func TestPrereleasePinRoundTrips(t *testing.T) {
+	c := &Config{Version: 1, CLIs: map[string]Policy{"talosctl": {Kind: Pin, Pin: must(t, "1.12.0-beta.1")}}}
+	p := filepath.Join(t.TempDir(), "config.yaml")
+	if err := Save(p, c); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.CLIs, c.CLIs) {
+		t.Fatalf("loaded %+v, want %+v", got.CLIs, c.CLIs)
+	}
+	for _, body := range []string{`{pin: "v1.2.3"}`, `{pin: "1.12.0-rc.1"}`} {
+		if _, err := Load(writeFile(t, "version: 1\nclis:\n  kubectl: "+body+"\n")); err != nil {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+	for _, body := range []string{`{pin: "kustomize/v5.4.3"}`, `{pin: "1.2.3+build"}`, `{pin: "1.2.3-"}`, `{pin: "1.2.x"}`} {
+		if _, err := Load(writeFile(t, "version: 1\nclis:\n  kubectl: "+body+"\n")); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: want ErrInvalid, got %v", body, err)
+		}
+	}
+}

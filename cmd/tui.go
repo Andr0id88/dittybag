@@ -21,6 +21,7 @@ import (
 	"github.com/Andr0id88/dittybag/internal/krew"
 	"github.com/Andr0id88/dittybag/internal/plan"
 	"github.com/Andr0id88/dittybag/internal/tui"
+	"github.com/Andr0id88/dittybag/internal/version"
 )
 
 // isTerminal reports whether stdout is a terminal; tests replace it.
@@ -158,5 +159,12 @@ func tuiDeps(ctx context.Context, d *Deps, firstRun bool, adopted []string) tui.
 			return nil
 		},
 		LastSync: func() (*apply.Summary, error) { return apply.ReadSummary(d.Paths) },
+		Versions: func(ctx context.Context, tool string) ([]version.V, error) {
+			t, ok := d.Catalog.Get(tool)
+			if !ok {
+				return nil, fmt.Errorf("unknown tool %s", tool)
+			}
+			return d.Source.Versions(ctx, t)
+		},
 	}
 }

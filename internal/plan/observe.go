@@ -3,6 +3,7 @@ package plan
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"github.com/Andr0id88/dittybag/internal/catalog"
 	"github.com/Andr0id88/dittybag/internal/config"
@@ -12,17 +13,24 @@ import (
 	"github.com/Andr0id88/dittybag/internal/store"
 )
 
+// maxFetches bounds the concurrent release lookups in Observe.
+const maxFetches = 4
+
 // Observe reads the machine. Installed, active and conflict data is read for
 // every catalog tool (so a tool just removed from the config can still be
-// removed); available versions are fetched only for CLIs in cfg. Failures are
-// recorded per section, never swallowed. k and h are nil when their binaries
-// are absent. lookPath reports whether kubectl/helm are on PATH.
+// removed); available versions are fetched only for CLIs in cfg, up to
+// maxFetches at a time. Failures are recorded per section, never swallowed.
+// k and h are nil when their binaries are absent. lookPath reports whether
+// kubectl/helm are on PATH.
 func Observe(ctx context.Context, cfg *config.Config, cat *catalog.Catalog, s store.Store, src source.Source,
 	k *krew.Krew, h *helm.Helm, lookPath func(string) (string, error)) State {
 	st := State{CLIs: map[string]CLIState{}}
-	for _, t := range cat.Tools() {
-		_, wanted := cfg.CLIs[t.Name]
-		var cs CLIState
+	tools := cat.Tools()
+	states := make([]CLIState, len(tools))
+	sem := make(chan struct{}, maxFetches)
+	var wg sync.WaitGroup
+	for i, t := range tools {
+		cs := &states[i]
 		if inst, err := s.Installed(t.Name); err != nil {
 			cs.Err = err
 		} else {
@@ -35,13 +43,19 @@ func Observe(ctx context.Context, cfg *config.Config, cat *catalog.Catalog, s st
 		}
 		cs.Conflicts = s.Conflicts(t)
 		if pol, ok := cfg.CLIs[t.Name]; ok && cs.Err == nil && pol.Kind != config.Pin {
-			av, err := src.Versions(ctx, t)
-			if err != nil {
-				cs.Err = err
-			}
-			cs.Available = av
+			wg.Add(1)
+			sem <- struct{}{}
+			go func() {
+				defer func() { <-sem; wg.Done() }()
+				av, err := src.Versions(ctx, t)
+				cs.Available, cs.Err = av, err
+			}()
 		}
-		if wanted || cs.Err != nil || len(cs.Installed) > 0 {
+	}
+	wg.Wait()
+	for i, t := range tools {
+		cs := states[i]
+		if _, wanted := cfg.CLIs[t.Name]; wanted || cs.Err != nil || len(cs.Installed) > 0 {
 			st.CLIs[t.Name] = cs
 		}
 	}

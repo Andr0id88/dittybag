@@ -19,6 +19,7 @@ import (
 	"github.com/Andr0id88/dittybag/internal/config"
 	"github.com/Andr0id88/dittybag/internal/krew"
 	"github.com/Andr0id88/dittybag/internal/plan"
+	"github.com/Andr0id88/dittybag/internal/version"
 )
 
 // Deps is what the TUI needs from the outside world.
@@ -35,6 +36,9 @@ type Deps struct {
 	Apply      func(ctx context.Context, p plan.Plan, progress func(plan.Action, error)) (apply.Result, error)
 	SaveConfig func(*config.Config) error
 	LastSync   func() (*apply.Summary, error)
+	// Versions fetches a tool's releases for the version picker when
+	// Observe did not (pinned or unticked tools).
+	Versions func(ctx context.Context, tool string) ([]version.V, error)
 	// Context bounds the async loads (the command's signal context); nil
 	// means context.Background().
 	Context context.Context
@@ -49,6 +53,10 @@ const (
 	modeAdd
 	modeQuit
 	modeHelp
+	modePicker
+	modeConfirm
+	modeApplying
+	modeResult
 )
 
 // Messages from the async loaders.
@@ -99,6 +107,7 @@ type Model struct {
 	krewIdxDone bool
 	lastSync    *apply.Summary
 	lastSyncErr error
+	versions    map[string][]version.V // releases fetched for the picker
 
 	tab    int
 	cursor [numTabs]int
@@ -108,6 +117,8 @@ type Model struct {
 	mode   mode
 	input  textinput.Model // filter
 	add    addForm
+	pick   picker
+	run    run
 	status string
 	tone   tone
 
@@ -129,6 +140,7 @@ func New(d Deps) Model {
 		saved:    cloneConfig(cfg),
 		adopted:  map[itemKey]bool{},
 		unticked: map[itemKey]bool{},
+		versions: map[string][]version.V{},
 		stash:    stash{clis: map[string]config.Policy{}, repos: map[string]string{}, plugins: map[string]string{}},
 		loading:  true,
 		width:    80, height: 24,
@@ -325,7 +337,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		st := msg.st
 		m.st, m.loading = &st, false
 		m.scroll()
-		return m, nil
+		return m.checkTicked() // CLIs ticked while this observe ran
+	case versionsMsg:
+		return m.gotVersions(msg)
+	case savedMsg:
+		return m.gotSaved(msg)
+	case progressMsg:
+		m.run.lines = append(m.run.lines, msg)
+		return m, m.waitRun()
+	case applyDoneMsg:
+		return m.applyDone(msg)
 	case krewIndexMsg:
 		m.krewIdx, m.krewIdxErr, m.krewIdxDone = msg.entries, msg.err, true
 		m.scroll()
@@ -334,7 +355,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.lastSync, m.lastSyncErr = msg.sum, msg.err
 		return m, nil
 	case spinner.TickMsg:
-		if !m.loading && m.krewIdxDone {
+		if !m.loading && m.krewIdxDone && !m.pick.loading {
 			return m, nil
 		}
 		var cmd tea.Cmd
@@ -342,9 +363,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
+			if m.mode == modeApplying {
+				return m.cancelRun()
+			}
 			return m, tea.Quit
 		}
 		switch m.mode {
+		case modeApplying:
+			return m, nil
+		case modePicker:
+			return m.updatePicker(msg)
+		case modeConfirm:
+			return m.updateConfirm(msg)
+		case modeResult:
+			return m.updateResult(msg)
 		case modeQuit:
 			if msg.String() == "y" || msg.String() == "Y" {
 				return m, tea.Quit
@@ -423,23 +455,12 @@ func (m Model) updateBrowse(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.refresh()
 	case "s":
 		return m.startApply()
+	case "enter":
+		if m.tab == tabCLIs {
+			return m.openPicker()
+		}
 	}
 	m.scroll()
-	return m, nil
-}
-
-// startApply is the entry point of the apply flow.
-func (m Model) startApply() (tea.Model, tea.Cmd) {
-	if m.st == nil {
-		m.setStatus("still checking versions, try again in a moment", toneWarn)
-		return m, nil
-	}
-	p := plan.Build(m.draft, *m.st, plan.Apply, m.Removals())
-	if len(p.Actions)+len(p.Errors) == 0 && !m.dirty() {
-		m.setStatus("nothing to apply", toneDim)
-		return m, nil
-	}
-	m.setStatus(fmt.Sprintf("%d changes planned; the apply screen is not available yet", len(p.Actions)), toneWarn)
 	return m, nil
 }
 
@@ -588,10 +609,10 @@ func (m *Model) tick(k itemKey) {
 // that were never fetched (Observe fetches only for configured CLIs).
 func (m Model) checkTicked() (Model, tea.Cmd) {
 	names := m.justTicked
-	m.justTicked = nil
 	if m.st == nil {
-		return m, nil // the first Observe is still running; it sees the old draft
+		return m, nil // the first Observe is still running; checked when it returns
 	}
+	m.justTicked = nil
 	for _, n := range names {
 		cs := m.st.CLIs[n]
 		if m.draft.CLIs[n].Kind != config.Pin && cs.Err == nil && len(cs.Available) == 0 {

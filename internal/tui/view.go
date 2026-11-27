@@ -202,7 +202,7 @@ func (m Model) bottomRule() string {
 	if q := m.filter[m.tab]; q != "" {
 		info = fmt.Sprintf("filter %q: %d", q, n)
 	}
-	if n > h && m.mode != modeHelp && m.mode != modeAdd {
+	if n > h && (m.mode == modeBrowse || m.mode == modeFilter) {
 		off := m.offset[m.tab]
 		pos := fmt.Sprintf("%d-%d of %d", off+1, min(n, off+h), n)
 		if info != "" {
@@ -220,6 +220,9 @@ func (m Model) bottomRule() string {
 
 func (m Model) statusLine() string {
 	s := m.sty
+	if l := m.flowStatus(); l != "" {
+		return l
+	}
 	switch {
 	case m.mode == modeQuit:
 		return " " + s.warn.Bold(true).Render("Discard changes? [y/N]")
@@ -265,6 +268,14 @@ func (m Model) body() []string {
 		return m.helpLines()
 	case modeAdd:
 		return m.addLines()
+	case modePicker:
+		return m.pickerLines()
+	case modeConfirm:
+		return m.page(m.confirmLines())
+	case modeApplying:
+		return m.applyingLines()
+	case modeResult:
+		return m.page(m.resultLines())
 	}
 	rows := m.visibleRows()
 	out := m.notes(m.tab, rows)
@@ -291,6 +302,7 @@ func (m Model) helpLines() []string {
 		{"j k / arrows", "move"},
 		{"space", "tick or untick"},
 		{"p", "cycle the CLI's policy: pin, minor, latest"},
+		{"enter", "pick an exact version of the CLI"},
 		{"a", "add a helm repo or plugin"},
 		{"/", "filter this tab; esc clears"},
 		{"r", "check versions again"},

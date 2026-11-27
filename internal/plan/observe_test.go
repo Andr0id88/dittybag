@@ -3,7 +3,11 @@ package plan
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Andr0id88/dittybag/internal/catalog"
 	"github.com/Andr0id88/dittybag/internal/config"
@@ -15,11 +19,14 @@ import (
 )
 
 type fakeSrc struct {
+	mu     sync.Mutex
 	called map[string]bool
 	err    error
 }
 
 func (f *fakeSrc) Versions(_ context.Context, t catalog.Tool) ([]version.V, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.called[t.Name] = true
 	if f.err != nil {
 		return nil, f.err
@@ -100,5 +107,65 @@ func TestObservePinnedSkipsVersionFetch(t *testing.T) {
 	p := Build(cfg, st, Sync, Removals{})
 	if len(p.Errors) != 0 || len(p.Actions) != 2 {
 		t.Fatalf("%+v", p)
+	}
+}
+
+// slowSrc answers after a delay; tools named in fail get an error.
+type slowSrc struct {
+	delay         time.Duration
+	fail          map[string]bool
+	inFlight, max atomic.Int32
+}
+
+func (s *slowSrc) Versions(_ context.Context, t catalog.Tool) ([]version.V, error) {
+	n := s.inFlight.Add(1)
+	defer s.inFlight.Add(-1)
+	for {
+		m := s.max.Load()
+		if n <= m || s.max.CompareAndSwap(m, n) {
+			break
+		}
+	}
+	time.Sleep(s.delay)
+	if s.fail[t.Name] {
+		return nil, errors.New(t.Name + " rate limited")
+	}
+	return vs("1.0.0", "1.1.0"), nil
+}
+
+func (s *slowSrc) Fetch(context.Context, catalog.Tool, version.V, catalog.Target, string) error {
+	return nil
+}
+
+func TestObserveFetchesConcurrently(t *testing.T) {
+	cat, _ := catalog.Load()
+	const delay = 300 * time.Millisecond
+	src := &slowSrc{delay: delay, fail: map[string]bool{"stern": true}}
+	cfg := &config.Config{Version: 1, CLIs: map[string]config.Policy{}}
+	for _, n := range []string{"k9s", "kubectx", "stern", "helm"} {
+		cfg.CLIs[n] = config.Policy{Kind: config.TrackLatest}
+	}
+	start := time.Now()
+	st := Observe(context.Background(), cfg, cat, testStore(t), src, nil, nil, noPath)
+	if el := time.Since(start); el > 2*delay {
+		t.Fatalf("4 fetches took %v, want about one delay (%v)", el, delay)
+	}
+	for _, n := range []string{"k9s", "kubectx", "helm"} {
+		if cs := st.CLIs[n]; cs.Err != nil || len(cs.Available) != 2 {
+			t.Fatalf("%s: %+v", n, cs)
+		}
+	}
+	if cs := st.CLIs["stern"]; cs.Err == nil || !strings.Contains(cs.Err.Error(), "stern rate limited") {
+		t.Fatalf("stern: %+v", cs)
+	}
+
+	// At most four at a time.
+	for _, n := range []string{"kubectl", "talosctl", "kustomize", "yq"} {
+		cfg.CLIs[n] = config.Policy{Kind: config.TrackLatest}
+	}
+	src = &slowSrc{delay: 50 * time.Millisecond}
+	Observe(context.Background(), cfg, cat, testStore(t), src, nil, nil, noPath)
+	if got := src.max.Load(); got != 4 {
+		t.Fatalf("max concurrent fetches = %d, want 4", got)
 	}
 }

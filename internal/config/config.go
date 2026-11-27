@@ -74,9 +74,10 @@ func (p *Policy) UnmarshalYAML(node *yaml.Node) error {
 	case havePin && haveTrack:
 		return policyErr(node, "policy sets both pin and track")
 	case havePin:
+		// Only the plain form: no tag prefix or build metadata.
 		v, err := version.Parse(pin)
-		if err != nil || strings.Count(pin, ".") != 2 {
-			return policyErr(node, "bad pin %q, want MAJOR.MINOR.PATCH", pin)
+		if err != nil || v.String() != strings.TrimPrefix(pin, "v") {
+			return policyErr(node, "bad pin %q, want MAJOR.MINOR.PATCH[-PRERELEASE]", pin)
 		}
 		*p = Policy{Kind: Pin, Pin: v}
 	case haveTrack:

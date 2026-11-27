@@ -115,3 +115,15 @@ func TestTUIDepsCarriesContext(t *testing.T) {
 		t.Fatal("TUI does not get the command's context")
 	}
 }
+
+func TestTUIDepsVersions(t *testing.T) {
+	src := &fakeSrc{versions: map[string][]string{"talosctl": {"1.11.3", "1.12.0-beta.1"}}}
+	td := tuiDeps(context.Background(), testDeps(t, k9sLatest, src), false, nil)
+	vs, err := td.Versions(context.Background(), "talosctl")
+	if err != nil || len(vs) != 2 || vs[0].String() != "1.12.0-beta.1" {
+		t.Fatalf("versions = %v, %v", vs, err)
+	}
+	if _, err := td.Versions(context.Background(), "nosuchtool"); err == nil {
+		t.Fatal("unknown tool gave no error")
+	}
+}
