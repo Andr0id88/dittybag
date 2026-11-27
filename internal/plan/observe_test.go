@@ -102,4 +102,3 @@ func TestObservePinnedSkipsVersionFetch(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 }
-
