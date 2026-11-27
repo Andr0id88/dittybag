@@ -1,0 +1,472 @@
+// Package doctor diagnoses a dittybag workstation. It is read-only: it
+// reports problems with a one-line fix and never repairs anything. A read
+// that fails is UNREACHABLE, never OK.
+package doctor
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Andr0id88/dittybag/internal/apply"
+	"github.com/Andr0id88/dittybag/internal/catalog"
+	"github.com/Andr0id88/dittybag/internal/config"
+	"github.com/Andr0id88/dittybag/internal/paths"
+	"github.com/Andr0id88/dittybag/internal/runner"
+	"github.com/Andr0id88/dittybag/internal/store"
+)
+
+// Status is the outcome of one check.
+type Status string
+
+// The possible statuses.
+const (
+	OK          Status = "OK"
+	WARN        Status = "WARN"
+	FAIL        Status = "FAIL"
+	UNREACHABLE Status = "UNREACHABLE"
+)
+
+// Check is one finding.
+type Check struct {
+	Name        string
+	Status      Status
+	Detail, Fix string
+}
+
+// Deps is everything the checks read.
+type Deps struct {
+	P       paths.Paths
+	Getenv  func(string) string
+	Store   store.Store
+	Catalog *catalog.Catalog
+	Config  *config.Config
+	R       runner.Runner
+	// Cron returns dittybag's crontab line, "" when there is none.
+	Cron    func() (line string, err error)
+	Summary func() (*apply.Summary, error)
+	Now     func() time.Time
+	// Kubectl and Talosctl are the binaries to query; "" omits the check.
+	Kubectl, Talosctl string
+}
+
+const (
+	staleAfter  = 7 * 24 * time.Hour
+	queryTimout = 8 * time.Second
+)
+
+// Run executes every check. Checks are independent: one that panics is
+// reported UNREACHABLE and the others still run.
+func Run(ctx context.Context, d Deps) []Check {
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	type step struct {
+		name string
+		fn   func(context.Context, Deps) []Check
+	}
+	steps := []step{
+		{"path-bin", pathBin}, {"path-krew", pathKrew}, {"shadowed", shadowed},
+		{"old-versioned", oldVersioned}, {"completions", completions}, {"cron", cronCheck},
+		{"last-sync", lastSync}, {"unmanaged", unmanaged}, {"kube-skew", kubeSkew},
+		{"talos-skew", talosSkew},
+	}
+	var out []Check
+	for _, s := range steps {
+		out = append(out, safely(ctx, d, s.name, s.fn)...)
+	}
+	return out
+}
+
+func safely(ctx context.Context, d Deps, name string, fn func(context.Context, Deps) []Check) (res []Check) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = []Check{{Name: name, Status: UNREACHABLE, Detail: fmt.Sprintf("check crashed: %v", r)}}
+		}
+	}()
+	return fn(ctx, d)
+}
+
+func pathDirs(d Deps) []string { return filepath.SplitList(d.Getenv("PATH")) }
+
+func onPath(d Deps, dir string) bool {
+	dir = filepath.Clean(dir)
+	for _, p := range pathDirs(d) {
+		if p != "" && filepath.Clean(p) == dir {
+			return true
+		}
+	}
+	return false
+}
+
+// rcFile names the startup file of the user's shell for display.
+func rcFile(d Deps) string {
+	switch filepath.Base(d.Getenv("SHELL")) {
+	case "zsh":
+		return "~/.zshrc"
+	case "bash":
+		return "~/.bashrc"
+	}
+	return "~/.profile"
+}
+
+func displayDir(d Deps, dir string) string {
+	if d.P.Home != "" && (dir == d.P.Home || strings.HasPrefix(dir, d.P.Home+string(filepath.Separator))) {
+		return "$HOME" + strings.TrimPrefix(dir, d.P.Home)
+	}
+	return dir
+}
+
+func pathCheck(d Deps, name, dir string) []Check {
+	if onPath(d, dir) {
+		return []Check{{Name: name, Status: OK, Detail: dir + " is on PATH"}}
+	}
+	return []Check{{
+		Name: name, Status: FAIL, Detail: dir + " is not on PATH",
+		Fix: fmt.Sprintf(`add to %s: export PATH="%s:$PATH"`, rcFile(d), displayDir(d, dir)),
+	}}
+}
+
+func pathBin(_ context.Context, d Deps) []Check { return pathCheck(d, "path-bin", d.P.Bin) }
+
+func pathKrew(_ context.Context, d Deps) []Check {
+	return pathCheck(d, "path-krew", filepath.Join(d.P.KrewRoot, "bin"))
+}
+
+func configured(d Deps) []catalog.Tool {
+	names := make([]string, 0, len(d.Config.CLIs))
+	for n := range d.Config.CLIs {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var out []catalog.Tool
+	for _, n := range names {
+		if t, ok := d.Catalog.Get(n); ok {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func isExec(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0
+}
+
+func shadowed(_ context.Context, d Deps) []Check {
+	var found []string
+	if onPath(d, d.P.Bin) {
+		for _, t := range configured(d) {
+			for _, b := range t.Binaries {
+				if _, err := os.Lstat(filepath.Join(d.P.Bin, b)); err != nil {
+					continue
+				}
+				for _, dir := range pathDirs(d) {
+					if dir == "" {
+						continue
+					}
+					if filepath.Clean(dir) == filepath.Clean(d.P.Bin) {
+						break
+					}
+					if p := filepath.Join(dir, b); isExec(p) && !d.Store.Owned(p) {
+						found = append(found, p)
+						break
+					}
+				}
+			}
+		}
+	}
+	if len(found) == 0 {
+		return []Check{{Name: "shadowed", Status: OK, Detail: "no managed binary is shadowed"}}
+	}
+	return []Check{{
+		Name: "shadowed", Status: WARN, Detail: "shadowed by " + strings.Join(found, ", "),
+		Fix: "remove them or put " + d.P.Bin + " earlier on PATH",
+	}}
+}
+
+func oldVersioned(_ context.Context, d Deps) []Check {
+	var res []*regexp.Regexp
+	for _, t := range configured(d) {
+		for _, b := range t.Binaries {
+			res = append(res, regexp.MustCompile(`^`+regexp.QuoteMeta(b)+`-\d+-\d+-\d+`))
+		}
+	}
+	var found []string
+	seen := map[string]bool{}
+	for _, dir := range pathDirs(d) {
+		if dir == "" || seen[filepath.Clean(dir)] {
+			continue
+		}
+		seen[filepath.Clean(dir)] = true
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			continue // a PATH entry that does not exist holds no files
+		}
+		for _, e := range ents {
+			for _, re := range res {
+				if p := filepath.Join(dir, e.Name()); re.MatchString(e.Name()) && !d.Store.Owned(p) {
+					found = append(found, p)
+					break
+				}
+			}
+		}
+	}
+	if len(found) == 0 {
+		return []Check{{Name: "old-versioned", Status: OK, Detail: "no stray versioned binaries"}}
+	}
+	return []Check{{
+		Name: "old-versioned", Status: WARN, Detail: "not managed by dittybag: " + strings.Join(found, ", "),
+		Fix: "sudo rm " + strings.Join(found, " "),
+	}}
+}
+
+// completionTools are the catalog tools that print their own completion.
+var completionTools = []string{"kubectl", "helm", "talosctl", "k9s", "flux", "kustomize", "argocd", "cilium", "velero", "kind", "stern"}
+
+func completions(_ context.Context, d Deps) []Check {
+	shell := filepath.Base(d.Getenv("SHELL"))
+	var rcs []string
+	switch shell {
+	case "zsh":
+		rcs = []string{filepath.Join(d.P.Home, ".zshrc")}
+		if z := d.Getenv("ZDOTDIR"); z != "" {
+			rcs = append(rcs, filepath.Join(z, ".zshrc"))
+		}
+	case "bash":
+		rcs = []string{filepath.Join(d.P.Home, ".bashrc")}
+	default:
+		return nil
+	}
+	var text strings.Builder
+	for _, rc := range rcs {
+		b, err := os.ReadFile(rc)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return []Check{{Name: "completions", Status: UNREACHABLE, Detail: err.Error()}}
+		}
+		text.Write(b)
+		text.WriteByte('\n')
+	}
+	lines := strings.Split(text.String(), "\n")
+	var missing []string
+	for _, t := range completionTools {
+		if _, ok := d.Config.CLIs[t]; !ok {
+			continue
+		}
+		has := false
+		for _, l := range lines {
+			l = strings.TrimSpace(l)
+			if strings.HasPrefix(l, "#") {
+				continue
+			}
+			if strings.Contains(l, t+" completion "+shell) || (shell == "zsh" && strings.Contains(l, "compdef") && strings.Contains(l, t)) {
+				has = true
+				break
+			}
+		}
+		if !has {
+			missing = append(missing, fmt.Sprintf("source <(%s completion %s)", t, shell))
+		}
+	}
+	if len(missing) == 0 {
+		return []Check{{Name: "completions", Status: OK, Detail: shell + " completions are set up"}}
+	}
+	return []Check{{
+		Name: "completions", Status: WARN, Detail: "no completion for some tools in " + rcFile(d),
+		Fix: "add to " + rcFile(d) + ": " + strings.Join(missing, "; "),
+	}}
+}
+
+func cronCheck(_ context.Context, d Deps) []Check {
+	line, err := d.Cron()
+	switch {
+	case err != nil && strings.Contains(err.Error(), "executable file not found"):
+		return []Check{{Name: "cron", Status: WARN, Detail: "crontab not available"}}
+	case err != nil:
+		return []Check{{Name: "cron", Status: UNREACHABLE, Detail: err.Error()}}
+	case line == "":
+		return []Check{{Name: "cron", Status: WARN, Detail: "no dittybag line in crontab", Fix: "run dittybag cron install"}}
+	}
+	f := strings.Fields(line)
+	if len(f) < 6 {
+		return []Check{{Name: "cron", Status: FAIL, Detail: "malformed crontab line: " + line, Fix: "run dittybag cron install"}}
+	}
+	bin := strings.Trim(f[5], `"'`)
+	if _, err := os.Stat(bin); err != nil {
+		return []Check{{Name: "cron", Status: FAIL, Detail: "crontab runs " + bin + ", which does not exist", Fix: "run dittybag cron install"}}
+	}
+	return []Check{{Name: "cron", Status: OK, Detail: "crontab runs " + bin}}
+}
+
+func lastSync(_ context.Context, d Deps) []Check {
+	s, err := d.Summary()
+	switch {
+	case err != nil:
+		return []Check{{Name: "last-sync", Status: UNREACHABLE, Detail: err.Error()}}
+	case s == nil:
+		return []Check{{Name: "last-sync", Status: WARN, Detail: "dittybag sync has never run", Fix: "run dittybag sync"}}
+	case s.Failures > 0:
+		return []Check{{
+			Name: "last-sync", Status: WARN,
+			Detail: fmt.Sprintf("last sync failed (%d): %s", s.Failures, strings.Join(s.Errors, "; ")),
+			Fix:    "run dittybag sync",
+		}}
+	}
+	if age := d.Now().Sub(s.At); age > staleAfter {
+		return []Check{{
+			Name: "last-sync", Status: WARN,
+			Detail: fmt.Sprintf("last sync was %d days ago", int(age.Hours()/24)), Fix: "run dittybag sync",
+		}}
+	}
+	return []Check{{Name: "last-sync", Status: OK, Detail: "last sync " + s.At.Format("2006-01-02 15:04")}}
+}
+
+func unmanaged(_ context.Context, d Deps) []Check {
+	var found []string
+	for _, t := range configured(d) {
+		found = append(found, d.Store.Conflicts(t)...)
+	}
+	if len(found) == 0 {
+		return []Check{{Name: "unmanaged", Status: OK, Detail: "no unmanaged files in the way"}}
+	}
+	return []Check{{
+		Name: "unmanaged", Status: WARN, Detail: "not managed by dittybag: " + strings.Join(found, ", "),
+		Fix: "run dittybag and move them aside so it can manage them",
+	}}
+}
+
+var minorRe = regexp.MustCompile(`v?(\d+)\.(\d+)`)
+
+func minorOf(v string) (major, minor int, ok bool) {
+	m := minorRe.FindStringSubmatch(v)
+	if m == nil {
+		return 0, 0, false
+	}
+	major, _ = strconv.Atoi(m[1])
+	minor, _ = strconv.Atoi(m[2])
+	return major, minor, true
+}
+
+func absInt(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
+func kubeSkew(ctx context.Context, d Deps) []Check {
+	if d.Kubectl == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, queryTimout)
+	defer cancel()
+	out, _, err := d.R.Run(ctx, nil, d.Kubectl, "version", "-o", "json", "--request-timeout=5s")
+	if err != nil {
+		if strings.Contains(err.Error(), "current-context") {
+			return []Check{{Name: "kube-skew", Status: WARN, Detail: "no current context"}}
+		}
+		return []Check{{Name: "kube-skew", Status: UNREACHABLE, Detail: err.Error()}}
+	}
+	var v struct {
+		Client struct {
+			GitVersion string `json:"gitVersion"`
+		} `json:"clientVersion"`
+		Server *struct {
+			GitVersion string `json:"gitVersion"`
+		} `json:"serverVersion"`
+	}
+	if err := json.Unmarshal(out, &v); err != nil {
+		return []Check{{Name: "kube-skew", Status: UNREACHABLE, Detail: "cannot parse kubectl version output: " + err.Error()}}
+	}
+	if v.Server == nil {
+		return []Check{{Name: "kube-skew", Status: WARN, Detail: "no current context"}}
+	}
+	cM, cm, ok1 := minorOf(v.Client.GitVersion)
+	sM, sm, ok2 := minorOf(v.Server.GitVersion)
+	if !ok1 || !ok2 {
+		return []Check{{Name: "kube-skew", Status: UNREACHABLE, Detail: fmt.Sprintf("cannot read versions %q and %q", v.Client.GitVersion, v.Server.GitVersion)}}
+	}
+	detail := fmt.Sprintf("client %s, server %s", v.Client.GitVersion, v.Server.GitVersion)
+	if cM != sM || absInt(cm-sm) > 1 {
+		return []Check{{
+			Name: "kube-skew", Status: WARN, Detail: detail,
+			Fix: fmt.Sprintf("pin kubectl to the server minor in the dittybag config: kubectl: {track: \"%d.%d\"}", sM, sm),
+		}}
+	}
+	return []Check{{Name: "kube-skew", Status: OK, Detail: detail}}
+}
+
+func talosSkew(ctx context.Context, d Deps) []Check {
+	if d.Talosctl == "" {
+		return nil
+	}
+	if _, ok := d.Config.CLIs["talosctl"]; !ok {
+		return nil
+	}
+	cfgPath := d.Getenv("TALOSCONFIG")
+	if cfgPath == "" {
+		cfgPath = filepath.Join(d.P.Home, ".talos", "config")
+	}
+	if _, err := os.Stat(cfgPath); err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, queryTimout)
+	defer cancel()
+	out, _, err := d.R.Run(ctx, nil, d.Talosctl, "version")
+	if err != nil {
+		return []Check{{Name: "talos-skew", Status: UNREACHABLE, Detail: err.Error()}}
+	}
+	var client string
+	var servers []string
+	section := ""
+	for _, l := range strings.Split(string(out), "\n") {
+		t := strings.TrimSpace(l)
+		switch {
+		case t == "Client:":
+			section = "client"
+		case t == "Server:":
+			section = "server"
+		case strings.HasPrefix(t, "Tag:"):
+			tag := strings.TrimSpace(strings.TrimPrefix(t, "Tag:"))
+			if section == "client" && client == "" {
+				client = tag
+			} else if section == "server" {
+				servers = append(servers, tag)
+			}
+		}
+	}
+	if client == "" || len(servers) == 0 {
+		return []Check{{Name: "talos-skew", Status: UNREACHABLE, Detail: "talosctl version printed no client or server tag"}}
+	}
+	cM, cm, ok := minorOf(client)
+	if !ok {
+		return []Check{{Name: "talos-skew", Status: UNREACHABLE, Detail: "cannot read version " + client}}
+	}
+	detail := fmt.Sprintf("client %s, server %s", client, strings.Join(slices.Compact(slices.Clone(servers)), ", "))
+	for _, s := range servers {
+		sM, sm, ok := minorOf(s)
+		if !ok {
+			return []Check{{Name: "talos-skew", Status: UNREACHABLE, Detail: "cannot read version " + s}}
+		}
+		if sM != cM || sm != cm {
+			return []Check{{
+				Name: "talos-skew", Status: WARN, Detail: detail,
+				Fix: fmt.Sprintf("pin talosctl to the server minor in the dittybag config: talosctl: {track: \"%d.%d\"}", sM, sm),
+			}}
+		}
+	}
+	return []Check{{Name: "talos-skew", Status: OK, Detail: detail}}
+}

@@ -42,7 +42,7 @@ func newRootCmd(v BuildInfo) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(newVersionCmd(v), newSyncCmd())
+	root.AddCommand(newVersionCmd(v), newSyncCmd(), newDoctorCmd())
 	return root
 }
 
@@ -76,6 +76,15 @@ type Deps struct {
 	Bootstrap func(ctx context.Context) error
 	Target    catalog.Target
 	LookPath  func(string) (string, error) // defaults to exec.LookPath
+	Runner    runner.Runner                // defaults to runner.New()
+}
+
+// runner returns the configured Runner or the guarded production one.
+func (d *Deps) runner() runner.Runner {
+	if d.Runner != nil {
+		return d.Runner
+	}
+	return runner.New()
 }
 
 // loadDeps resolves paths, loads and validates the config and wires deps. An
