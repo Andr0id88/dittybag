@@ -1,0 +1,365 @@
+// Package store keeps several versions of each CLI side by side and manages
+// the symlinks in the bin dir. It never overwrites a file it does not own.
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/Andr0id88/dittybag/internal/catalog"
+	"github.com/Andr0id88/dittybag/internal/paths"
+	"github.com/Andr0id88/dittybag/internal/source"
+	"github.com/Andr0id88/dittybag/internal/version"
+)
+
+var (
+	// ErrUnmanaged means a path in the bin dir exists and dittybag does not own it.
+	ErrUnmanaged = errors.New("path exists and is not managed by dittybag")
+	// ErrActive means the version is the active one and cannot be removed.
+	ErrActive = errors.New("version is active")
+)
+
+// Store manages installed versions and bin-dir links.
+type Store struct{ P paths.Paths }
+
+func (s Store) toolsDir() string { return filepath.Join(s.P.Data, "tools") }
+
+// Installed lists installed versions of tool, newest first.
+func (s Store) Installed(tool string) ([]version.V, error) {
+	ents, err := os.ReadDir(filepath.Join(s.toolsDir(), tool))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []version.V
+	for _, e := range ents {
+		if !e.IsDir() || strings.Contains(e.Name(), ".partial-") {
+			continue
+		}
+		v, err := version.Parse(e.Name())
+		if err != nil || v.String() != e.Name() {
+			continue
+		}
+		out = append(out, v)
+	}
+	version.Sort(out)
+	return out, nil
+}
+
+// Install fetches v into a private staging dir and moves it into place only on
+// success, then ensures the versioned links exist. An existing version dir is
+// left alone.
+func (s Store) Install(ctx context.Context, src source.Source, t catalog.Tool, v version.V, tg catalog.Target) error {
+	dir := s.P.ToolDir(t.Name, v.String())
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		if err := s.fetchInto(ctx, src, t, v, tg, dir); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	return s.linkVersioned(t, v)
+}
+
+func (s Store) fetchInto(ctx context.Context, src source.Source, t catalog.Tool, v version.V, tg catalog.Target, dir string) error {
+	stage, err := s.P.TempDir(t.Name + "-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	if err := src.Fetch(ctx, t, v, tg, stage); err != nil {
+		return fmt.Errorf("fetch %s %s: %w", t.Name, v, err)
+	}
+	for _, b := range t.Binaries {
+		if _, err := os.Stat(filepath.Join(stage, b)); err != nil {
+			return fmt.Errorf("fetch %s %s: missing %s: %w", t.Name, v, b, err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return err
+	}
+	err = os.Rename(stage, dir)
+	if errors.Is(err, syscall.EXDEV) {
+		err = installByCopy(stage, dir)
+	}
+	return err
+}
+
+// installByCopy copies src into a sibling partial dir of dest, then renames it
+// into place. The partial dir is removed on failure.
+func installByCopy(src, dest string) error {
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return err
+	}
+	partial, err := os.MkdirTemp(filepath.Dir(dest), filepath.Base(dest)+".partial-")
+	if err != nil {
+		return err
+	}
+	if err := copyDir(src, partial); err != nil {
+		os.RemoveAll(partial)
+		return err
+	}
+	if err := os.Rename(partial, dest); err != nil {
+		os.RemoveAll(partial)
+		return err
+	}
+	return nil
+}
+
+func copyDir(src, dst string) error {
+	if err := os.Chmod(dst, 0o755); err != nil {
+		return err
+	}
+	ents, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		from, to := filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())
+		if e.IsDir() {
+			if err := os.Mkdir(to, 0o755); err != nil {
+				return err
+			}
+			if err := copyDir(from, to); err != nil {
+				return err
+			}
+			continue
+		}
+		if !e.Type().IsRegular() {
+			continue
+		}
+		if err := copyFile(from, to); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyFile(from, to string) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	fi, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fi.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	return os.Chmod(to, fi.Mode().Perm())
+}
+
+func (s Store) linkVersioned(t catalog.Tool, v version.V) error {
+	if err := os.MkdirAll(s.P.Bin, 0o755); err != nil {
+		return err
+	}
+	for _, b := range t.Binaries {
+		link := filepath.Join(s.P.Bin, b+"-"+v.Dashed())
+		if err := s.replaceLink(s.P.ToolDir(t.Name, v.String())+"/"+b, link); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// replaceLink points link at target atomically, refusing to touch a path that
+// exists and is not owned.
+func (s Store) replaceLink(target, link string) error {
+	if _, err := os.Lstat(link); err == nil {
+		if !s.Owned(link) {
+			return fmt.Errorf("%s: %w", link, ErrUnmanaged)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	tmp := link + ".dittybag-tmp"
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Symlink(target, tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, link); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// Owned reports whether path is a symlink whose target lies inside the tools dir.
+func (s Store) Owned(path string) bool {
+	fi, err := os.Lstat(path)
+	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	target, err := os.Readlink(path)
+	if err != nil {
+		return false
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(path), target)
+	}
+	target = filepath.Clean(target)
+	roots := []string{filepath.Clean(s.toolsDir())}
+	if data, err := filepath.EvalSymlinks(s.P.Data); err == nil {
+		roots = append(roots, filepath.Join(data, "tools"))
+	}
+	for _, r := range roots {
+		if strings.HasPrefix(target, r+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// Active returns the version the bin-dir link for t's first binary points at,
+// or nil when it is absent or not owned.
+func (s Store) Active(t catalog.Tool) (*version.V, error) {
+	if len(t.Binaries) == 0 {
+		return nil, nil
+	}
+	link := filepath.Join(s.P.Bin, t.Binaries[0])
+	if !s.Owned(link) {
+		return nil, nil
+	}
+	target, err := os.Readlink(link)
+	if err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(link), target)
+	}
+	target = filepath.Clean(target)
+	for _, root := range []string{s.toolsDir(), s.evalToolsDir()} {
+		rel, err := filepath.Rel(filepath.Join(root, t.Name), target)
+		if err != nil || strings.HasPrefix(rel, "..") {
+			continue
+		}
+		v, err := version.Parse(strings.Split(rel, string(filepath.Separator))[0])
+		if err != nil {
+			return nil, nil
+		}
+		return &v, nil
+	}
+	return nil, nil
+}
+
+func (s Store) evalToolsDir() string {
+	if data, err := filepath.EvalSymlinks(s.P.Data); err == nil {
+		return filepath.Join(data, "tools")
+	}
+	return s.toolsDir()
+}
+
+// Activate atomically points every binary of t in the bin dir at v.
+func (s Store) Activate(t catalog.Tool, v version.V) error {
+	dir := s.P.ToolDir(t.Name, v.String())
+	for _, b := range t.Binaries {
+		if _, err := os.Stat(filepath.Join(dir, b)); err != nil {
+			return fmt.Errorf("%s %s is not installed: %w", t.Name, v, err)
+		}
+	}
+	if err := os.MkdirAll(s.P.Bin, 0o755); err != nil {
+		return err
+	}
+	if c := s.Conflicts(t); len(c) > 0 {
+		return fmt.Errorf("%s: %w", c[0], ErrUnmanaged)
+	}
+	for _, b := range t.Binaries {
+		if err := s.replaceLink(filepath.Join(dir, b), filepath.Join(s.P.Bin, b)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Conflicts lists paths in the bin dir that exist for t's binaries and are not owned.
+func (s Store) Conflicts(t catalog.Tool) []string {
+	var out []string
+	for _, b := range t.Binaries {
+		p := filepath.Join(s.P.Bin, b)
+		if _, err := os.Lstat(p); err == nil && !s.Owned(p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// MoveAside renames path to path.pre-dittybag; it fails if that already exists.
+func (s Store) MoveAside(path string) (string, error) {
+	dest := path + ".pre-dittybag"
+	if _, err := os.Lstat(dest); err == nil {
+		return "", fmt.Errorf("%s already exists", dest)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	if err := os.Rename(path, dest); err != nil {
+		return "", err
+	}
+	return dest, nil
+}
+
+// Remove deletes version v of t and its versioned links; the active version is refused.
+func (s Store) Remove(t catalog.Tool, v version.V) error {
+	act, err := s.Active(t)
+	if err != nil {
+		return err
+	}
+	if act != nil && *act == v {
+		return fmt.Errorf("%s %s: %w", t.Name, v, ErrActive)
+	}
+	for _, b := range t.Binaries {
+		link := filepath.Join(s.P.Bin, b+"-"+v.Dashed())
+		if s.Owned(link) {
+			if err := os.Remove(link); err != nil {
+				return err
+			}
+		}
+	}
+	return os.RemoveAll(s.P.ToolDir(t.Name, v.String()))
+}
+
+// CleanupCandidates returns installed versions that may be removed: everything
+// except active, pinned and the newest version older than active. With no
+// active version nothing is a candidate.
+func CleanupCandidates(installed []version.V, active *version.V, pinned *version.V) []version.V {
+	if active == nil {
+		return nil
+	}
+	vs := append([]version.V(nil), installed...)
+	version.Sort(vs)
+	var keepOlder *version.V
+	for i := range vs {
+		if vs[i].Less(*active) {
+			keepOlder = &vs[i]
+			break
+		}
+	}
+	var out []version.V
+	for _, v := range vs {
+		if v == *active || (pinned != nil && v == *pinned) || (keepOlder != nil && v == *keepOlder) {
+			continue
+		}
+		out = append(out, v)
+	}
+	return out
+}
