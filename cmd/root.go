@@ -42,7 +42,7 @@ func newRootCmd(v BuildInfo) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(newVersionCmd(v), newSyncCmd(), newDoctorCmd())
+	root.AddCommand(newVersionCmd(v), newSyncCmd(), newDoctorCmd(), newCleanupCmd(), newCronCmd(), newSelfUpdateCmd(v))
 	return root
 }
 
@@ -116,15 +116,7 @@ func deps(ctx context.Context, p paths.Paths, cfg *config.Config, getenv func(st
 		return nil, err
 	}
 	r := runner.New()
-	// No overall Timeout: it would cap whole downloads. Connection setup is
-	// bounded here, everything else is cancelled through ctx.
-	hc := &http.Client{Transport: &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		TLSHandshakeTimeout:   30 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
-		ForceAttemptHTTP2:     true,
-	}}
+	hc := newHTTPClient()
 	gh := &github.Client{
 		HTTP:     hc,
 		Token:    github.TokenFrom(ctx, getenv, r),
@@ -171,4 +163,17 @@ func (d *Deps) resolveBin(name string) string {
 		}
 	}
 	return ""
+}
+
+// newHTTPClient builds the client for downloads and the GitHub API.
+func newHTTPClient() *http.Client {
+	// No overall Timeout: it would cap whole downloads. Connection setup is
+	// bounded here, everything else is cancelled through ctx.
+	return &http.Client{Transport: &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   30 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+		ForceAttemptHTTP2:     true,
+	}}
 }

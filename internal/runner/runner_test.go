@@ -155,3 +155,28 @@ func TestExecMissingBinaryWrapsNotFound(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestExecRunStdin(t *testing.T) {
+	out, _, err := Exec{}.RunStdin(context.Background(), []byte("hello\n"), "cat")
+	if err != nil || string(out) != "hello\n" {
+		t.Fatalf("out=%q err=%v", out, err)
+	}
+}
+
+func TestGuardedRunStdinChecksAndForwards(t *testing.T) {
+	f := &Fake{Results: map[string]Result{"crontab -": {}}}
+	gr := Guarded(f).(StdinRunner)
+	if _, _, err := gr.RunStdin(context.Background(), []byte("x\n"), "crontab", "-"); err != nil {
+		t.Fatal(err)
+	}
+	if string(f.Stdin["crontab -"]) != "x\n" {
+		t.Errorf("stdin not forwarded: %q", f.Stdin)
+	}
+	f2 := &Fake{}
+	_, _, err := gr2(f2).RunStdin(context.Background(), []byte("x"), "kubectl", "apply", "-f", "-")
+	if !errors.Is(err, ErrForbidden) || len(f2.Calls) != 0 {
+		t.Errorf("err=%v calls=%v", err, f2.Calls)
+	}
+}
+
+func gr2(r Runner) StdinRunner { return Guarded(r).(StdinRunner) }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,12 @@ type Runner interface {
 	Run(ctx context.Context, env []string, name string, args ...string) (stdout, stderr []byte, err error)
 }
 
+// StdinRunner is a Runner that can also feed a command's standard input.
+type StdinRunner interface {
+	Runner
+	RunStdin(ctx context.Context, stdin []byte, name string, args ...string) (stdout, stderr []byte, err error)
+}
+
 // Exec runs real processes.
 type Exec struct{}
 
@@ -28,8 +35,18 @@ const stderrTail = 500
 // Run implements Runner. A non-zero exit returns an error naming the command
 // and the last 500 bytes of stderr; stdout and stderr are still returned.
 func (Exec) Run(ctx context.Context, env []string, name string, args ...string) ([]byte, []byte, error) {
+	return run(ctx, env, nil, name, args)
+}
+
+// RunStdin is Run with stdin connected to the given bytes.
+func (Exec) RunStdin(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, []byte, error) {
+	return run(ctx, nil, bytes.NewReader(stdin), name, args)
+}
+
+func run(ctx context.Context, env []string, stdin io.Reader, name string, args []string) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = append(os.Environ(), env...)
+	cmd.Stdin = stdin
 	var so, se bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &so, &se
 	if err := cmd.Run(); err != nil {
@@ -111,7 +128,7 @@ func kinds(name string) (map[string]bool, error) {
 }
 
 // New is the production runner: real processes behind the cluster guard.
-func New() Runner { return Guarded(Exec{}) }
+func New() StdinRunner { return Guarded(Exec{}).(StdinRunner) }
 
 // Guarded wraps r so that kubectl and talosctl can only run their local or
 // read-only entry points. The check is strictly positional: a leading flag
@@ -127,14 +144,37 @@ func New() Runner { return Guarded(Exec{}) }
 // kubectl and talosctl must never be routed through wrappers (sh -c, env,
 // xargs, ...): the guard only sees the command it is given and cannot look
 // inside a wrapper.
+//
+// The result also implements StdinRunner; its RunStdin applies the same
+// checks and fails if r itself cannot take stdin.
 func Guarded(r Runner) Runner { return guarded{r} }
 
 type guarded struct{ inner Runner }
 
 func (g guarded) Run(ctx context.Context, env []string, name string, args ...string) ([]byte, []byte, error) {
+	if err := check(name, args); err != nil {
+		return nil, nil, err
+	}
+	return g.inner.Run(ctx, env, name, args...)
+}
+
+// RunStdin implements StdinRunner.
+func (g guarded) RunStdin(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, []byte, error) {
+	if err := check(name, args); err != nil {
+		return nil, nil, err
+	}
+	sr, ok := g.inner.(StdinRunner)
+	if !ok {
+		return nil, nil, fmt.Errorf("runner %T cannot feed stdin", g.inner)
+	}
+	return sr.RunStdin(ctx, stdin, name, args...)
+}
+
+// check returns ErrForbidden when name args could write to a cluster.
+func check(name string, args []string) error {
 	ks, err := kinds(name)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	ok := true
 	if ks["kubectl"] {
@@ -149,9 +189,9 @@ func (g guarded) Run(ctx context.Context, env []string, name string, args ...str
 		ok = false
 	}
 	if !ok {
-		return nil, nil, fmt.Errorf("%w: %s %s", ErrForbidden, filepath.Base(name), strings.Join(args, " "))
+		return fmt.Errorf("%w: %s %s", ErrForbidden, filepath.Base(name), strings.Join(args, " "))
 	}
-	return g.inner.Run(ctx, env, name, args...)
+	return nil
 }
 
 // Result is a canned Fake response.
@@ -166,6 +206,7 @@ type Result struct {
 type Fake struct {
 	Results map[string]Result
 	Calls   []string
+	Stdin   map[string][]byte // what RunStdin was given, keyed like Results
 	OnRun   func(env []string, name string, args []string)
 }
 
@@ -185,4 +226,14 @@ func (f *Fake) Run(ctx context.Context, env []string, name string, args ...strin
 		return nil, nil, fmt.Errorf("fake: unexpected call: %s", key)
 	}
 	return []byte(res.Stdout), []byte(res.Stderr), res.Err
+}
+
+// RunStdin implements StdinRunner and records stdin in Stdin.
+func (f *Fake) RunStdin(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, []byte, error) {
+	key := keyOf(name, args)
+	if f.Stdin == nil {
+		f.Stdin = map[string][]byte{}
+	}
+	f.Stdin[key] = append([]byte(nil), stdin...)
+	return f.Run(ctx, nil, name, args...)
 }
