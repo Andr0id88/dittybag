@@ -343,7 +343,7 @@ func TestRunSyncFailedSwitchPrintsNoSuccessLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, errOut := run(t, d)
-	if code != 1 || out != "" || !strings.Contains(errOut, "SwitchCLI k9s") {
+	if code != 1 || out != "" || !strings.Contains(errOut, "switch k9s to 0.50.7: ") {
 		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 	}
 	if s, _ := apply.ReadSummary(d.Paths); s == nil || s.Changes != 0 {
@@ -449,6 +449,32 @@ func TestFirstRunObservesPathBinaries(t *testing.T) {
 	for _, c := range f.Calls {
 		if strings.HasPrefix(c, "helm repo add") || strings.HasPrefix(c, "kubectl krew install") {
 			t.Errorf("sync ran %q", c)
+		}
+	}
+}
+
+func TestDescribeFailedPlainWords(t *testing.T) {
+	cases := map[plan.Action]string{
+		{Kind: plan.InstallCLI, Name: "kubectl", To: "1.34.2"}:                    "install kubectl 1.34.2",
+		{Kind: plan.SwitchCLI, Name: "kubectl", From: "1.34.1", To: "1.34.2"}:     "switch kubectl to 1.34.2",
+		{Kind: plan.RemoveCLI, Name: "k9s", To: "0.50.6"}:                         "remove k9s 0.50.6",
+		{Kind: plan.DeactivateCLI, Name: "k9s"}:                                   "deactivate k9s",
+		{Kind: plan.MoveAside, From: "/b/kubectl", To: "/b/kubectl.pre-dittybag"}: "move aside /b/kubectl",
+		{Kind: plan.BootstrapKrew}:                                                "install krew",
+		{Kind: plan.KrewUpdateIndex}:                                              "update krew index",
+		{Kind: plan.KrewInstall, Name: "ctx"}:                                     "install krew plugin ctx",
+		{Kind: plan.KrewUpgradeAll}:                                               "upgrade krew plugins",
+		{Kind: plan.KrewUninstall, Name: "ctx"}:                                   "uninstall krew plugin ctx",
+		{Kind: plan.HelmRepoAdd, Name: "x", Detail: "http://x"}:                   "add helm repo x",
+		{Kind: plan.HelmRepoRemove, Name: "x"}:                                    "remove helm repo x",
+		{Kind: plan.HelmRepoUpdate}:                                               "update helm repos",
+		{Kind: plan.HelmPluginInstall, Name: "diff", Detail: "http://d"}:          "install helm plugin diff",
+		{Kind: plan.HelmPluginUpdate, Name: "diff"}:                               "update helm plugin diff",
+		{Kind: plan.HelmPluginUninstall, Name: "diff"}:                            "uninstall helm plugin diff",
+	}
+	for a, want := range cases {
+		if got := describeFailed(a); got != want {
+			t.Errorf("%s: got %q, want %q", a.Kind, got, want)
 		}
 	}
 }

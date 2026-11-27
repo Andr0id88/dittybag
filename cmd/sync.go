@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -130,19 +131,44 @@ func runSync(ctx context.Context, d *Deps, stdout, stderr io.Writer) int {
 	return code
 }
 
-// describeFailed names a failed action for stderr.
+// describeFailed names a failed action in plain words for stderr, which is
+// what cron mails: "install kubectl 1.34.2", "add helm repo x".
 func describeFailed(a plan.Action) string {
-	s := string(a.Kind)
-	switch {
-	case a.Kind == plan.MoveAside:
-		s += " " + a.From
-	case a.Name != "":
-		s += " " + a.Name
+	switch a.Kind {
+	case plan.InstallCLI:
+		return fmt.Sprintf("install %s %s", a.Name, a.To)
+	case plan.SwitchCLI:
+		return fmt.Sprintf("switch %s to %s", a.Name, a.To)
+	case plan.RemoveCLI:
+		return fmt.Sprintf("remove %s %s", a.Name, a.To)
+	case plan.DeactivateCLI:
+		return "deactivate " + a.Name
+	case plan.MoveAside:
+		return fmt.Sprintf("move aside %s", a.From)
+	case plan.BootstrapKrew:
+		return "install krew"
+	case plan.KrewUpdateIndex:
+		return "update krew index"
+	case plan.KrewInstall:
+		return "install krew plugin " + a.Name
+	case plan.KrewUpgradeAll:
+		return "upgrade krew plugins"
+	case plan.KrewUninstall:
+		return "uninstall krew plugin " + a.Name
+	case plan.HelmRepoAdd:
+		return "add helm repo " + a.Name
+	case plan.HelmRepoRemove:
+		return "remove helm repo " + a.Name
+	case plan.HelmRepoUpdate:
+		return "update helm repos"
+	case plan.HelmPluginInstall:
+		return "install helm plugin " + a.Name
+	case plan.HelmPluginUpdate:
+		return "update helm plugin " + a.Name
+	case plan.HelmPluginUninstall:
+		return "uninstall helm plugin " + a.Name
 	}
-	if a.Kind == plan.InstallCLI || a.Kind == plan.SwitchCLI || a.Kind == plan.RemoveCLI {
-		s += " " + a.To
-	}
-	return s
+	return strings.TrimSpace(string(a.Kind) + " " + a.Name)
 }
 
 // linePrinter turns executed actions into the lines sync prints. An
