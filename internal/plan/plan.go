@@ -87,6 +87,9 @@ func (a Action) String() string {
 	case KrewInstall:
 		return "installed krew plugin " + a.Name
 	case KrewUpgradeAll:
+		if a.Name != "" { // one changed plugin, from the executor's before/after diff
+			return fmt.Sprintf("upgraded krew plugin %s %s -> %s", a.Name, a.From, a.To)
+		}
 		return "upgraded krew plugins"
 	case KrewUninstall:
 		return "uninstalled krew plugin " + a.Name

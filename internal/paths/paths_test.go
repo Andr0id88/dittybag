@@ -88,3 +88,32 @@ func TestWithBinExpandsTilde(t *testing.T) {
 		t.Error("WithBin mutated receiver")
 	}
 }
+
+func TestWithBinEmptyKeepsDefaultAndBareTilde(t *testing.T) {
+	p := Paths{Home: "/h", Bin: "/h/.local/bin"}
+	if got := p.WithBin("").Bin; got != "/h/.local/bin" {
+		t.Errorf("empty: got %q", got)
+	}
+	if got := p.WithBin("~").Bin; got != "/h" {
+		t.Errorf("bare tilde: got %q", got)
+	}
+}
+
+func TestResolveIgnoresRelativeXDG(t *testing.T) {
+	p, err := Resolve(env(map[string]string{
+		"HOME":            "/h",
+		"XDG_CONFIG_HOME": "rel/config",
+		"XDG_DATA_HOME":   "./data",
+		"XDG_CACHE_HOME":  "../cache",
+		"XDG_STATE_HOME":  "/s",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Config != "/h/.config/dittybag" || p.Data != "/h/.local/share/dittybag" || p.Cache != "/h/.cache/dittybag" {
+		t.Errorf("relative XDG values were not ignored: %+v", p)
+	}
+	if p.State != "/s/dittybag" {
+		t.Errorf("absolute XDG_STATE_HOME lost: %q", p.State)
+	}
+}

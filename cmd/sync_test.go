@@ -1,0 +1,300 @@
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Andr0id88/dittybag/internal/apply"
+	"github.com/Andr0id88/dittybag/internal/catalog"
+	"github.com/Andr0id88/dittybag/internal/config"
+	"github.com/Andr0id88/dittybag/internal/github"
+	"github.com/Andr0id88/dittybag/internal/helm"
+	"github.com/Andr0id88/dittybag/internal/krew"
+	"github.com/Andr0id88/dittybag/internal/paths"
+	"github.com/Andr0id88/dittybag/internal/runner"
+	"github.com/Andr0id88/dittybag/internal/store"
+	"github.com/Andr0id88/dittybag/internal/version"
+)
+
+type fakeSrc struct {
+	versions  map[string][]string
+	versErr   error
+	failFetch map[string]bool
+}
+
+func (f *fakeSrc) Versions(_ context.Context, t catalog.Tool) ([]version.V, error) {
+	if f.versErr != nil {
+		return nil, f.versErr
+	}
+	var out []version.V
+	for _, s := range f.versions[t.Name] {
+		v, err := version.Parse(s)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	version.Sort(out)
+	return out, nil
+}
+
+func (f *fakeSrc) Fetch(_ context.Context, t catalog.Tool, _ version.V, _ catalog.Target, dest string) error {
+	if f.failFetch[t.Name] {
+		return errors.New("download failed")
+	}
+	for _, b := range t.Binaries {
+		if err := os.WriteFile(filepath.Join(dest, b), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func testDeps(t *testing.T, cfgYAML string, src *fakeSrc) *Deps {
+	t.Helper()
+	home := t.TempDir()
+	p := paths.Paths{Home: home, Config: home + "/config", Data: home + "/data", Cache: home + "/cache",
+		State: home + "/state", Bin: home + "/bin", KrewRoot: home + "/krew"}
+	if err := os.MkdirAll(p.Config, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.ConfigFile(), []byte(cfgYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(p.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Deps{
+		Paths: p, Cfg: cfg, Catalog: cat, Store: store.Store{P: p}, Source: src,
+		Target:   catalog.Target{OS: "linux", Arch: "amd64"},
+		LookPath: func(string) (string, error) { return "", errors.New("not found") },
+	}
+}
+
+// install makes name vers[active] the active managed version.
+func install(t *testing.T, d *Deps, src *fakeSrc, name, ver string) {
+	t.Helper()
+	tool, _ := d.Catalog.Get(name)
+	v, err := version.Parse(ver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Store.Install(context.Background(), src, tool, v, d.Target); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Store.Activate(tool, v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func run(t *testing.T, d *Deps) (code int, stdout, stderr string) {
+	t.Helper()
+	var o, e bytes.Buffer
+	code = runSync(context.Background(), d, &o, &e)
+	return code, o.String(), e.String()
+}
+
+const k9sLatest = "version: 1\nclis:\n  k9s: {track: latest}\n"
+
+func TestRunSyncExitCodes(t *testing.T) {
+	t.Run("no config", func(t *testing.T) {
+		d := &Deps{Paths: paths.Paths{Config: "/c/dittybag"}, CfgErr: fmt.Errorf("open: %w", fs.ErrNotExist)}
+		code, out, errOut := run(t, d)
+		want := "dittybag: no config at /c/dittybag/config.yaml; run dittybag first to choose your tools\n"
+		if code != 2 || out != "" || errOut != want {
+			t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+		}
+	})
+	t.Run("invalid config", func(t *testing.T) {
+		d := &Deps{CfgErr: fmt.Errorf("clis.kubctl: unknown tool: %w", config.ErrInvalid)}
+		code, _, errOut := run(t, d)
+		if code != 2 || !strings.Contains(errOut, "clis.kubctl") {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+	t.Run("lock held", func(t *testing.T) {
+		src := &fakeSrc{}
+		d := testDeps(t, k9sLatest, src)
+		unlock, err := apply.Lock(d.Paths)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		code, out, errOut := run(t, d)
+		if code != 3 || out != "" || errOut != "dittybag: another dittybag is running\n" {
+			t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+		}
+		if s, _ := apply.ReadSummary(d.Paths); s != nil {
+			t.Errorf("summary written while locked: %+v", s)
+		}
+	})
+	t.Run("action fails", func(t *testing.T) {
+		src := &fakeSrc{versions: map[string][]string{"k9s": {"0.50.7"}}, failFetch: map[string]bool{"k9s": true}}
+		d := testDeps(t, k9sLatest, src)
+		code, out, errOut := run(t, d)
+		if code != 1 || out != "" || !strings.Contains(errOut, "download failed") || !strings.Contains(errOut, "k9s") {
+			t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+		}
+		s, err := apply.ReadSummary(d.Paths)
+		if err != nil || s == nil || s.Failures != 2 || s.Changes != 0 {
+			t.Fatalf("summary %+v %v", s, err)
+		}
+	})
+	t.Run("nothing to do", func(t *testing.T) {
+		src := &fakeSrc{versions: map[string][]string{"k9s": {"0.50.7"}}}
+		d := testDeps(t, k9sLatest, src)
+		install(t, d, src, "k9s", "0.50.7")
+		code, out, errOut := run(t, d)
+		if code != 0 || out != "" || errOut != "" {
+			t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+		}
+		if s, _ := apply.ReadSummary(d.Paths); s == nil || s.Failures != 0 || s.Changes != 0 {
+			t.Fatalf("summary %+v", s)
+		}
+	})
+	t.Run("one upgrade", func(t *testing.T) {
+		src := &fakeSrc{versions: map[string][]string{"k9s": {"0.50.6", "0.50.7"}}}
+		d := testDeps(t, k9sLatest, src)
+		install(t, d, src, "k9s", "0.50.6")
+		code, out, errOut := run(t, d)
+		if code != 0 || out != "upgraded k9s 0.50.6 -> 0.50.7\n" || errOut != "" {
+			t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+		}
+		if s, _ := apply.ReadSummary(d.Paths); s == nil || s.Changes != 1 {
+			t.Fatalf("summary %+v", s)
+		}
+	})
+	t.Run("first install", func(t *testing.T) {
+		src := &fakeSrc{versions: map[string][]string{"k9s": {"0.50.7"}}}
+		d := testDeps(t, k9sLatest, src)
+		code, out, _ := run(t, d)
+		if code != 0 || out != "installed k9s 0.50.7\n" {
+			t.Fatalf("code=%d out=%q", code, out)
+		}
+	})
+}
+
+func TestRunSyncPlanErrorsExitOne(t *testing.T) {
+	src := &fakeSrc{versions: map[string][]string{"k9s": {"0.50.6"}}}
+	d := testDeps(t, k9sLatest, src)
+	install(t, d, src, "k9s", "0.50.6")
+	src.versErr = github.ErrRateLimited
+	code, out, errOut := run(t, d)
+	if code != 1 || out != "" || !strings.Contains(errOut, "GITHUB_TOKEN") {
+		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+	}
+	tool, _ := d.Catalog.Get("k9s")
+	if act, err := d.Store.Active(tool); err != nil || act == nil || act.String() != "0.50.6" {
+		t.Fatalf("active = %v, %v", act, err)
+	}
+	if s, _ := apply.ReadSummary(d.Paths); s == nil || s.Failures != 1 {
+		t.Fatalf("summary %+v", s)
+	}
+}
+
+// cron runs with PATH=/usr/bin:/bin: managed kubectl and helm exist only in
+// the bin dir and krew only under its root, all reached by absolute path.
+func TestRunSyncMinimalPath(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
+	cfgYAML := "version: 1\nclis:\n  kubectl: {pin: 1.34.2}\n  helm: {pin: 3.19.0}\n" +
+		"krew:\n  plugins: [ctx]\nhelm:\n  repos:\n    a: http://a.example\n"
+	src := &fakeSrc{}
+	d := testDeps(t, cfgYAML, src)
+	d.LookPath = func(name string) (string, error) { return exec.LookPath(name) }
+	install(t, d, src, "kubectl", "1.34.2")
+	install(t, d, src, "helm", "3.19.0")
+	if err := os.MkdirAll(filepath.Join(d.Paths.KrewRoot, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d.Paths.KrewRoot, "bin", "kubectl-krew"), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var bad []string
+	f := &runner.Fake{
+		Results: map[string]runner.Result{
+			"kubectl krew list":      {Stdout: "ctx\n"},
+			"kubectl krew update":    {},
+			"kubectl krew upgrade":   {},
+			"helm repo list -o json": {Stdout: `[{"name":"a","url":"http://a.example"}]`},
+			"helm plugin list":       {Stdout: "NAME\tVERSION\tDESCRIPTION\n"},
+			"helm repo update":       {},
+		},
+		OnRun: func(env []string, name string, _ []string) {
+			if !filepath.IsAbs(name) || filepath.Dir(name) != d.Paths.Bin {
+				bad = append(bad, "not the managed binary: "+name)
+			}
+			if filepath.Base(name) == "kubectl" {
+				path := ""
+				for _, e := range env {
+					if strings.HasPrefix(e, "PATH=") {
+						path = strings.TrimPrefix(e, "PATH=")
+					}
+				}
+				if !strings.HasPrefix(path, filepath.Join(d.Paths.KrewRoot, "bin")+":"+d.Paths.Bin+":") {
+					bad = append(bad, "krew env PATH = "+path)
+				}
+			}
+		},
+	}
+	d.Krew = &krew.Krew{R: f, Root: d.Paths.KrewRoot, Kubectl: d.resolveBin("kubectl")}
+	d.Helm = &helm.Helm{R: f, Bin: d.resolveBin("helm")}
+	if d.Krew.Kubectl != filepath.Join(d.Paths.Bin, "kubectl") || d.Helm.Bin != filepath.Join(d.Paths.Bin, "helm") {
+		t.Fatalf("resolved %q %q", d.Krew.Kubectl, d.Helm.Bin)
+	}
+
+	code, out, errOut := run(t, d)
+	if code != 0 || out != "" || errOut != "" {
+		t.Fatalf("code=%d out=%q err=%q calls=%v", code, out, errOut, f.Calls)
+	}
+	if len(bad) > 0 {
+		t.Fatal(bad)
+	}
+	if len(f.Calls) < 6 {
+		t.Fatalf("krew and helm were not exercised: %v", f.Calls)
+	}
+}
+
+func TestDepsWiring(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // no helm or kubectl anywhere
+	home := t.TempDir()
+	p := paths.Paths{Home: home, Config: home + "/c", Data: home + "/d", Cache: home + "/ca", State: home + "/s",
+		Bin: home + "/.local/bin", KrewRoot: home + "/.krew"}
+	cfg := &config.Config{Version: 1, BinDir: "~/mybin", CLIs: map[string]config.Policy{"kubectl": {Kind: config.TrackLatest}}}
+	getenv := func(k string) string {
+		if k == "GITHUB_TOKEN" {
+			return "tok"
+		}
+		return ""
+	}
+	d, err := deps(context.Background(), p, cfg, getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Paths.Bin != home+"/mybin" {
+		t.Errorf("binDir not applied: %q", d.Paths.Bin)
+	}
+	if d.Krew == nil || d.Krew.Kubectl != home+"/mybin/kubectl" || d.Krew.Root != home+"/.krew" {
+		t.Errorf("krew = %+v", d.Krew)
+	}
+	if d.Helm != nil {
+		t.Errorf("helm resolved although neither configured nor on PATH: %+v", d.Helm)
+	}
+	// The production runner is the guarded one: cluster commands are refused.
+	if _, _, err := d.Krew.R.Run(context.Background(), nil, "/x/kubectl", "get", "pods"); !errors.Is(err, runner.ErrForbidden) {
+		t.Errorf("runner is not guarded: %v", err)
+	}
+}

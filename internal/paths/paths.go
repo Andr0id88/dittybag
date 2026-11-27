@@ -21,7 +21,7 @@ func Resolve(getenv func(string) string) (Paths, error) {
 	}
 	xdg := func(envKey, fallback string) string {
 		base := getenv(envKey)
-		if base == "" {
+		if !filepath.IsAbs(base) { // XDG: relative values are invalid; cron's cwd is unpredictable
 			base = filepath.Join(home, fallback)
 		}
 		return filepath.Join(base, "dittybag")
@@ -58,9 +58,15 @@ func (p Paths) TempDir(prefix string) (string, error) {
 	return os.MkdirTemp(base, prefix)
 }
 
-// WithBin returns a copy with the bin dir replaced; a leading "~/" expands to Home.
+// WithBin returns a copy with the bin dir replaced; "" keeps the default and
+// "~" or a leading "~/" expands to Home.
 func (p Paths) WithBin(dir string) Paths {
-	if strings.HasPrefix(dir, "~/") {
+	if dir == "" {
+		return p
+	}
+	if dir == "~" {
+		dir = p.Home
+	} else if strings.HasPrefix(dir, "~/") {
 		dir = filepath.Join(p.Home, dir[2:])
 	}
 	p.Bin = dir

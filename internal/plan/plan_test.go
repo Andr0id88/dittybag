@@ -281,6 +281,7 @@ func TestActionStrings(t *testing.T) {
 		{Action{Kind: KrewUpdateIndex}, "updated krew index"},
 		{Action{Kind: KrewInstall, Name: "ctx"}, "installed krew plugin ctx"},
 		{Action{Kind: KrewUpgradeAll}, "upgraded krew plugins"},
+		{Action{Kind: KrewUpgradeAll, Name: "ctx", From: "0.9.4", To: "0.9.5"}, "upgraded krew plugin ctx 0.9.4 -> 0.9.5"},
 		{Action{Kind: KrewUninstall, Name: "ctx"}, "uninstalled krew plugin ctx"},
 		{Action{Kind: HelmRepoAdd, Name: "jetstack"}, "added helm repo jetstack"},
 		{Action{Kind: HelmRepoRemove, Name: "jetstack"}, "removed helm repo jetstack"},

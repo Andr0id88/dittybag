@@ -2,14 +2,37 @@
 package cmd
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/Andr0id88/dittybag/internal/catalog"
+	"github.com/Andr0id88/dittybag/internal/config"
+	"github.com/Andr0id88/dittybag/internal/github"
+	"github.com/Andr0id88/dittybag/internal/helm"
+	"github.com/Andr0id88/dittybag/internal/krew"
+	"github.com/Andr0id88/dittybag/internal/paths"
+	"github.com/Andr0id88/dittybag/internal/runner"
+	"github.com/Andr0id88/dittybag/internal/source"
+	"github.com/Andr0id88/dittybag/internal/store"
 )
 
 // BuildInfo describes the running binary.
 type BuildInfo struct{ Version, Commit, Date string }
+
+// exitError carries a process exit code out of a cobra command; the message
+// has already been printed.
+type exitError struct{ code int }
+
+func (e exitError) Error() string { return fmt.Sprintf("exit status %d", e.code) }
 
 func newRootCmd(v BuildInfo) *cobra.Command {
 	root := &cobra.Command{
@@ -18,15 +41,112 @@ func newRootCmd(v BuildInfo) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(newVersionCmd(v))
+	root.AddCommand(newVersionCmd(v), newSyncCmd())
 	return root
 }
 
 // Execute runs the CLI and returns the process exit code.
 func Execute(v BuildInfo) int {
 	if err := newRootCmd(v).Execute(); err != nil {
+		var ee exitError
+		if errors.As(err, &ee) {
+			return ee.code
+		}
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 1
 	}
 	return 0
+}
+
+// Deps is everything a command needs, wired once. CfgErr is the outcome of
+// loading and validating the config; when it is set the remaining fields
+// (other than Paths) are not populated.
+type Deps struct {
+	Paths   paths.Paths
+	Cfg     *config.Config
+	CfgErr  error
+	Catalog *catalog.Catalog
+	Store   store.Store
+	Source  source.Source
+	// Krew and Helm point at the binaries sync will use, by absolute path.
+	// A binary that dittybag is about to install may not exist yet.
+	Krew      *krew.Krew
+	Helm      *helm.Helm
+	Bootstrap func(ctx context.Context) error
+	Target    catalog.Target
+	LookPath  func(string) (string, error) // defaults to exec.LookPath
+}
+
+// loadDeps resolves paths, loads and validates the config and wires deps. An
+// error is an environment problem; a config problem is recorded in CfgErr.
+func loadDeps(ctx context.Context, getenv func(string) string) (*Deps, error) {
+	p, err := paths.Resolve(getenv)
+	if err != nil {
+		return nil, err
+	}
+	cat, err := catalog.Load()
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := config.Load(p.ConfigFile())
+	if err == nil {
+		err = cfg.Validate(func(n string) bool { _, ok := cat.Get(n); return ok })
+	}
+	if err != nil {
+		return &Deps{Paths: p, CfgErr: err}, nil
+	}
+	return deps(ctx, p, cfg, getenv)
+}
+
+// deps wires the production dependencies. The runner is always runner.New().
+func deps(ctx context.Context, p paths.Paths, cfg *config.Config, getenv func(string) string) (*Deps, error) {
+	p = p.WithBin(cfg.BinDir)
+	cat, err := catalog.Load()
+	if err != nil {
+		return nil, err
+	}
+	r := runner.New()
+	hc := &http.Client{Timeout: 60 * time.Second}
+	gh := &github.Client{
+		HTTP:     hc,
+		Token:    github.TokenFrom(ctx, getenv, r),
+		CacheDir: p.Cache,
+	}
+	tg := catalog.Target{OS: runtime.GOOS, Arch: runtime.GOARCH}
+	st := store.Store{P: p}
+	d := &Deps{
+		Paths: p, Cfg: cfg, Catalog: cat, Store: st,
+		Source: source.New(gh, hc), Target: tg, LookPath: exec.LookPath,
+		Bootstrap: func(ctx context.Context) error {
+			return krew.Bootstrap(ctx, p, gh, hc, r, tg)
+		},
+	}
+	// Resolve by absolute path: cron's PATH has neither kubectl nor helm.
+	kubectl := d.resolveBin("kubectl")
+	if kubectl != "" {
+		d.Krew = &krew.Krew{R: r, Root: p.KrewRoot, Kubectl: kubectl}
+	}
+	if helmBin := d.resolveBin("helm"); helmBin != "" {
+		d.Helm = &helm.Helm{R: r, Bin: helmBin}
+	}
+	return d, nil
+}
+
+// resolveBin finds name: the managed link in the bin dir when dittybag owns
+// it or is configured to install it, else PATH, else "".
+func (d *Deps) resolveBin(name string) string {
+	managed := filepath.Join(d.Paths.Bin, name)
+	if _, ok := d.Cfg.CLIs[name]; ok || d.Store.Owned(managed) {
+		return managed
+	}
+	look := d.LookPath
+	if look == nil {
+		look = exec.LookPath
+	}
+	if found, err := look(name); err == nil {
+		if abs, err := filepath.Abs(found); err == nil {
+			return abs
+		}
+	}
+	return ""
 }
