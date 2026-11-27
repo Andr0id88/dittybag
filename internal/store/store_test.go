@@ -340,3 +340,44 @@ func TestCleanupCandidates(t *testing.T) {
 		t.Fatalf("nil active: %v", got)
 	}
 }
+
+func TestDeactivateThenRemoveActive(t *testing.T) {
+	s := newStore(t)
+	b := install(t, s, talos, "1.11.3")
+	if err := s.Activate(talos, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Deactivate(talos); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(s.P.Bin, "talosctl")); !os.IsNotExist(err) {
+		t.Fatal("active link remains")
+	}
+	if err := s.Remove(talos, b); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeactivateRefusesUnmanaged(t *testing.T) {
+	s := newStore(t)
+	if err := os.MkdirAll(s.P.Bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(s.P.Bin, "talosctl")
+	if err := os.WriteFile(p, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Deactivate(talos); !errors.Is(err, ErrUnmanaged) {
+		t.Fatalf("err = %v, want ErrUnmanaged", err)
+	}
+	if _, err := os.Lstat(p); err != nil {
+		t.Fatal("unmanaged file was touched")
+	}
+}
+
+func TestDeactivateMissingIsNoop(t *testing.T) {
+	s := newStore(t)
+	if err := s.Deactivate(talos); err != nil {
+		t.Fatal(err)
+	}
+}

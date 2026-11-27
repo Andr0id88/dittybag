@@ -117,13 +117,18 @@ func TestSyncNeverRemoves(t *testing.T) {
 			t.Fatal("uninstall in sync")
 		}
 	}
-	p = Build(cfg, st, Sync, Removals{KrewPlugins: []string{"old"}})
+	st.CLIs = map[string]CLIState{"stern": {Installed: vs("1.0.0"), Active: vp("1.0.0")}}
+	st.HaveHelm = true
+	st.HelmRepos = map[string]string{"r": "u"}
+	st.HelmPlugins = map[string]string{"pl": "u"}
+	p = Build(cfg, st, Sync, Removals{CLIs: []string{"stern"}, KrewPlugins: []string{"old"}, HelmRepos: []string{"r"}, HelmPlugins: []string{"pl"}})
 	if !strings.Contains(errs(p), "sync never removes") {
 		t.Fatalf("%q", errs(p))
 	}
 	for _, a := range p.Actions {
-		if a.Kind == KrewUninstall {
-			t.Fatal("uninstall in sync with rm")
+		switch a.Kind {
+		case RemoveCLI, DeactivateCLI, KrewUninstall, HelmRepoRemove, HelmPluginUninstall:
+			t.Fatalf("removal action in sync: %v", a)
 		}
 	}
 }
@@ -168,7 +173,7 @@ func TestApplyRemovesOnlyListed(t *testing.T) {
 	rm := Removals{CLIs: []string{"kubectx"}, KrewPlugins: []string{"a"}, HelmRepos: []string{"r1"}, HelmPlugins: []string{"p1"}}
 	eq(t, lines(Build(cfg, st, Apply, rm)),
 		"uninstalled krew plugin a", "removed helm repo r1", "uninstalled helm plugin p1",
-		"removed kubectx 0.9.5", "removed kubectx 0.9.4")
+		"removed kubectx 0.9.4", "deactivated kubectx", "removed kubectx 0.9.5")
 	// Nothing listed, nothing removed even though stern and plugin b are around.
 	if got := lines(Build(cfg, st, Apply, Removals{})); len(got) != 0 {
 		t.Fatalf("%v", got)
@@ -288,5 +293,14 @@ func TestActionStrings(t *testing.T) {
 		if got := c.a.String(); got != c.want {
 			t.Errorf("got %q want %q", got, c.want)
 		}
+	}
+}
+
+func TestApplyRemoveReadErrorIsReported(t *testing.T) {
+	cfg := cfgWith(nil)
+	st := State{CLIs: map[string]CLIState{"stern": {Err: errors.New("read tools dir failed")}}}
+	p := Build(cfg, st, Apply, Removals{CLIs: []string{"stern"}})
+	if len(p.Actions) != 0 || errs(p) != "stern: read tools dir failed" {
+		t.Fatalf("%v / %q", lines(p), errs(p))
 	}
 }

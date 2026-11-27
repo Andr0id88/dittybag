@@ -42,6 +42,7 @@ const (
 	InstallCLI          Kind = "InstallCLI"
 	SwitchCLI           Kind = "SwitchCLI"
 	RemoveCLI           Kind = "RemoveCLI"
+	DeactivateCLI       Kind = "DeactivateCLI"
 	MoveAside           Kind = "MoveAside"
 	BootstrapKrew       Kind = "BootstrapKrew"
 	KrewUpdateIndex     Kind = "KrewUpdateIndex"
@@ -75,6 +76,8 @@ func (a Action) String() string {
 		return fmt.Sprintf("switched %s %s -> %s", a.Name, a.From, a.To)
 	case RemoveCLI:
 		return fmt.Sprintf("removed %s %s", a.Name, a.To)
+	case DeactivateCLI:
+		return "deactivated " + a.Name
 	case MoveAside:
 		return fmt.Sprintf("moved aside %s -> %s", a.From, a.To)
 	case BootstrapKrew:
@@ -162,8 +165,25 @@ func Build(cfg *config.Config, st State, mode Mode, rm Removals) Plan {
 	buildHelm(&p, cfg, st, mode, rm)
 	if mode == Apply {
 		for _, name := range slices.Sorted(slices.Values(rm.CLIs)) {
-			for _, v := range st.CLIs[name].Installed {
+			cs := st.CLIs[name]
+			if cs.Err != nil {
+				p.Errors = append(p.Errors, fmt.Errorf("%s: %w", name, cs.Err))
+				continue
+			}
+			// Non-active versions first, then unlink, then the formerly active one.
+			var active *version.V
+			for _, v := range cs.Installed {
+				if cs.Active != nil && *cs.Active == v {
+					active = &v
+					continue
+				}
 				p.Actions = append(p.Actions, Action{Kind: RemoveCLI, Name: name, To: v.String()})
+			}
+			if cs.Active != nil {
+				p.Actions = append(p.Actions, Action{Kind: DeactivateCLI, Name: name})
+			}
+			if active != nil {
+				p.Actions = append(p.Actions, Action{Kind: RemoveCLI, Name: name, To: active.String()})
 			}
 		}
 	}

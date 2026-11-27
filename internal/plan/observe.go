@@ -34,7 +34,7 @@ func Observe(ctx context.Context, cfg *config.Config, cat *catalog.Catalog, s st
 			cs.Active = act
 		}
 		cs.Conflicts = s.Conflicts(t)
-		if wanted && cs.Err == nil {
+		if pol, ok := cfg.CLIs[t.Name]; ok && cs.Err == nil && pol.Kind != config.Pin {
 			av, err := src.Versions(ctx, t)
 			if err != nil {
 				cs.Err = err

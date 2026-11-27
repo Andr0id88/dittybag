@@ -88,3 +88,18 @@ func TestObserveSourceErrorAndLookPath(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 }
+
+func TestObservePinnedSkipsVersionFetch(t *testing.T) {
+	cat, _ := catalog.Load()
+	src := &fakeSrc{called: map[string]bool{}, err: errors.New("rate limited")}
+	cfg := &config.Config{Version: 1, CLIs: map[string]config.Policy{"k9s": {Kind: config.Pin, Pin: v("0.50.6")}}}
+	st := Observe(context.Background(), cfg, cat, testStore(t), src, nil, nil, noPath)
+	if st.CLIs["k9s"].Err != nil || src.called["k9s"] {
+		t.Fatalf("%+v called=%v", st.CLIs["k9s"], src.called)
+	}
+	p := Build(cfg, st, Sync, Removals{})
+	if len(p.Errors) != 0 || len(p.Actions) != 2 {
+		t.Fatalf("%+v", p)
+	}
+}
+

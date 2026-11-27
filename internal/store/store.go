@@ -318,6 +318,31 @@ func (s Store) MoveAside(path string) (string, error) {
 	return dest, nil
 }
 
+// Deactivate removes the bin-dir links of t's binaries so the active version
+// can be removed. Every path is checked first: an unowned file is refused with
+// ErrUnmanaged and nothing is removed. A missing link is a no-op.
+func (s Store) Deactivate(t catalog.Tool) error {
+	var owned []string
+	for _, b := range t.Binaries {
+		p := filepath.Join(s.P.Bin, b)
+		if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if !s.Owned(p) {
+			return fmt.Errorf("%s: %w", p, ErrUnmanaged)
+		}
+		owned = append(owned, p)
+	}
+	for _, p := range owned {
+		if err := os.Remove(p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Remove deletes version v of t and its versioned links; the active version is refused.
 func (s Store) Remove(t catalog.Tool, v version.V) error {
 	act, err := s.Active(t)
