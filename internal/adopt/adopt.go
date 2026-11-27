@@ -36,6 +36,11 @@ func detect(ctx context.Context, r runner.Runner, path string, args []string) (m
 		if m := versionRe.FindSubmatch(out); m != nil {
 			major, _ = strconv.Atoi(string(m[1]))
 			minor, _ = strconv.Atoi(string(m[2]))
+			if major == 0 && minor == 0 {
+				// Source builds print v0.0.0+unknown; no 0.0.x release exists,
+				// so tracking it would fail every sync.
+				return 0, 0, false
+			}
 			return major, minor, true
 		}
 	}

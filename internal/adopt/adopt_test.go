@@ -86,11 +86,9 @@ func TestAdoptSkipsUnparseableVersion(t *testing.T) {
 
 func TestAdoptKrewAndHelm(t *testing.T) {
 	f := &runner.Fake{Results: map[string]runner.Result{
-		"kubectl krew list":       {Stdout: "krew\nneat\nctx\n"},
-		"helm repo list -o json":  {Stdout: `[{"name":"jetstack","url":"https://charts.jetstack.io"}]`},
-		"helm plugin list":        {Stdout: "NAME\tVERSION\tDESCRIPTION\ndiff\t3.9.0\tdiff plugin\n"},
-		"helm version --short":    {Stdout: "v3.19.0\n"},
-		"helm version --template": {Stdout: "v3.19.0\n"},
+		"kubectl krew list":      {Stdout: "krew\nneat\nctx\n"},
+		"helm repo list -o json": {Stdout: `[{"name":"jetstack","url":"https://charts.jetstack.io"}]`},
+		"helm plugin list":       {Stdout: "NAME\tVERSION\tDESCRIPTION\ndiff\t3.9.0\tdiff plugin\n"},
 	}}
 	k := &krew.Krew{R: f, Root: t.TempDir(), Kubectl: "/b/kubectl"}
 	h := &helm.Helm{R: f, Bin: "/b/helm"}
@@ -171,7 +169,7 @@ func TestAdoptHungToolTimesOut(t *testing.T) {
 	go func() {
 		defer close(done)
 		cfg, _, err := Adopt(context.Background(), loadCat(t), hangRunner{}, lookOnly("kubectl"), nil, nil)
-		if err != nil || len(cfg.CLIs) != len(config.Default().CLIs) {
+		if err != nil || !reflect.DeepEqual(cfg, config.Default()) {
 			t.Errorf("got %v, %v", cfg, err)
 		}
 	}()
@@ -179,5 +177,22 @@ func TestAdoptHungToolTimesOut(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("hung")
+	}
+}
+
+func TestAdoptSkipsSourceBuildVersion(t *testing.T) {
+	f := &runner.Fake{Results: map[string]runner.Result{
+		"kubectx --version": {Stdout: "v0.0.0+unknown\n"},
+		"stern --version":   {Stdout: "version: 1.31.0\n"},
+	}}
+	cfg, adopted, err := Adopt(context.Background(), loadCat(t), f, lookOnly("kubectx", "stern"), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg.CLIs["kubectx"]; ok || len(cfg.CLIs) != 1 {
+		t.Fatalf("got %+v", cfg.CLIs)
+	}
+	if !reflect.DeepEqual(adopted, []string{"cli:stern"}) {
+		t.Fatalf("adopted %v", adopted)
 	}
 }
