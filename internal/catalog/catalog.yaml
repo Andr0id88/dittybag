@@ -1,0 +1,194 @@
+# Tool catalog. Template variables: {{.Version}} (no v), {{.Tag}}, {{.OS}}, {{.Arch}}
+# (after osMap/archMap), {{.Repo}}, {{.Asset}}, {{.URL}}. Function: pathescape.
+tools:
+  - name: kubectl
+    description: Kubernetes command-line client
+    homepage: https://kubernetes.io/docs/reference/kubectl/
+    repo: kubernetes/kubernetes
+    asset: kubectl
+    url: https://dl.k8s.io/release/{{.Tag}}/bin/{{.OS}}/{{.Arch}}/kubectl
+    archive: none
+    checksum:
+      url: "{{.URL}}.sha256"
+    versionArgs: [version, --client]
+
+  - name: helm
+    description: Kubernetes package manager
+    homepage: https://helm.sh
+    repo: helm/helm
+    asset: helm-{{.Tag}}-{{.OS}}-{{.Arch}}.tar.gz
+    url: https://get.helm.sh/{{.Asset}}
+    archive: tar.gz
+    binPath: "{{.OS}}-{{.Arch}}/helm"
+    checksum:
+      url: "{{.URL}}.sha256sum"
+    versionArgs: [version, --short]
+
+  - name: k9s
+    description: Terminal UI for Kubernetes clusters
+    homepage: https://k9scli.io
+    repo: derailed/k9s
+    asset: k9s_{{.OS}}_{{.Arch}}.tar.gz
+    archive: tar.gz
+    binPath: k9s
+    osMap: {linux: Linux, darwin: Darwin}
+    checksum:
+      file: checksums.sha256
+    versionArgs: [version, --short]
+
+  - name: talosctl
+    description: Talos Linux command-line client
+    homepage: https://www.talos.dev
+    repo: siderolabs/talos
+    asset: talosctl-{{.OS}}-{{.Arch}}
+    archive: none
+    checksum:
+      file: sha256sum.txt
+    versionArgs: [version, --client, --short]
+
+  - name: kubectx
+    description: Switch between Kubernetes contexts
+    homepage: https://github.com/ahmetb/kubectx
+    repo: ahmetb/kubectx
+    asset: kubectx_{{.Tag}}_{{.OS}}_{{.Arch}}.tar.gz
+    archive: tar.gz
+    binPath: kubectx
+    archMap: {amd64: x86_64}
+    checksum:
+      file: checksums.txt
+    versionArgs: [--help]
+
+  - name: kubens
+    description: Switch between Kubernetes namespaces
+    homepage: https://github.com/ahmetb/kubectx
+    repo: ahmetb/kubectx
+    asset: kubens_{{.Tag}}_{{.OS}}_{{.Arch}}.tar.gz
+    archive: tar.gz
+    binPath: kubens
+    archMap: {amd64: x86_64}
+    checksum:
+      file: checksums.txt
+    versionArgs: [--help]
+
+  - name: kustomize
+    description: Customize Kubernetes manifests
+    homepage: https://kustomize.io
+    repo: kubernetes-sigs/kustomize
+    tagPrefix: kustomize/
+    asset: kustomize_v{{.Version}}_{{.OS}}_{{.Arch}}.tar.gz
+    url: https://github.com/{{.Repo}}/releases/download/{{pathescape .Tag}}/{{.Asset}}
+    archive: tar.gz
+    binPath: kustomize
+    checksum:
+      file: checksums.txt
+    versionArgs: [version]
+
+  - name: stern
+    description: Multi-pod log tailing for Kubernetes
+    homepage: https://github.com/stern/stern
+    repo: stern/stern
+    asset: stern_{{.Version}}_{{.OS}}_{{.Arch}}.tar.gz
+    archive: tar.gz
+    binPath: stern
+    checksum:
+      file: checksums.txt
+    versionArgs: [--version]
+
+  - name: flux
+    description: GitOps toolkit CLI
+    homepage: https://fluxcd.io
+    repo: fluxcd/flux2
+    asset: flux_{{.Version}}_{{.OS}}_{{.Arch}}.tar.gz
+    archive: tar.gz
+    binPath: flux
+    checksum:
+      file: flux_{{.Version}}_checksums.txt
+    versionArgs: [--version]
+
+  - name: argocd
+    description: Argo CD command-line client
+    homepage: https://argo-cd.readthedocs.io
+    repo: argoproj/argo-cd
+    asset: argocd-{{.OS}}-{{.Arch}}
+    archive: none
+    checksum:
+      file: cli_checksums.txt
+    versionArgs: [version, --client, --short]
+
+  - name: cilium
+    description: Cilium command-line client
+    homepage: https://cilium.io
+    repo: cilium/cilium-cli
+    asset: cilium-{{.OS}}-{{.Arch}}.tar.gz
+    archive: tar.gz
+    binPath: cilium
+    checksum:
+      url: "{{.URL}}.sha256sum"
+    versionArgs: [version, --client]
+
+  - name: velero
+    description: Backup and restore Kubernetes resources
+    homepage: https://velero.io
+    repo: vmware-tanzu/velero
+    asset: velero-{{.Tag}}-{{.OS}}-{{.Arch}}.tar.gz
+    archive: tar.gz
+    binPath: velero-{{.Tag}}-{{.OS}}-{{.Arch}}/velero
+    checksum:
+      file: CHECKSUM
+    versionArgs: [version, --client-only]
+
+  - name: kubeseal
+    description: Sealed Secrets client
+    homepage: https://github.com/bitnami-labs/sealed-secrets
+    repo: bitnami-labs/sealed-secrets
+    asset: kubeseal-{{.Version}}-{{.OS}}-{{.Arch}}.tar.gz
+    archive: tar.gz
+    binPath: kubeseal
+    checksum:
+      file: sealed-secrets_{{.Version}}_checksums.txt
+    versionArgs: [--version]
+
+  - name: cmctl
+    description: cert-manager command-line client
+    homepage: https://cert-manager.io
+    repo: cert-manager/cmctl
+    asset: cmctl_{{.OS}}_{{.Arch}}.tar.gz
+    archive: tar.gz
+    binPath: cmctl
+    checksum:
+      file: checksums.txt
+    versionArgs: [version, --client]
+
+  - name: kind
+    description: Kubernetes in Docker
+    homepage: https://kind.sigs.k8s.io
+    repo: kubernetes-sigs/kind
+    asset: kind-{{.OS}}-{{.Arch}}
+    archive: none
+    checksum:
+      url: "{{.URL}}.sha256sum"
+    versionArgs: [version]
+
+  - name: kubeconform
+    description: Kubernetes manifest validator
+    homepage: https://github.com/yannh/kubeconform
+    repo: yannh/kubeconform
+    asset: kubeconform-{{.OS}}-{{.Arch}}.tar.gz
+    archive: tar.gz
+    binPath: kubeconform
+    checksum:
+      file: CHECKSUMS
+    versionArgs: [-v]
+
+  - name: kyverno
+    description: Kyverno policy command-line client
+    homepage: https://kyverno.io
+    repo: kyverno/kyverno
+    binaries: [kyverno]
+    asset: kyverno-cli_{{.Tag}}_{{.OS}}_{{.Arch}}.tar.gz
+    archive: tar.gz
+    binPath: kyverno
+    archMap: {amd64: x86_64}
+    checksum:
+      file: checksums.txt
+    versionArgs: [version]

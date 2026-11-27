@@ -1,0 +1,287 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+type rel struct {
+	TagName    string `json:"tag_name"`
+	Prerelease bool   `json:"prerelease"`
+	Draft      bool   `json:"draft"`
+}
+
+func newClient(srv *httptest.Server, t *testing.T) *Client {
+	return &Client{BaseURL: srv.URL, HTTP: srv.Client(), CacheDir: t.TempDir()}
+}
+
+func TestReleasesPaginatesAndDropsDrafts(t *testing.T) {
+	var pages []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/o/r/releases" || r.URL.Query().Get("per_page") != "100" {
+			t.Errorf("bad request %s", r.URL)
+		}
+		p := r.URL.Query().Get("page")
+		pages = append(pages, p)
+		n := 100
+		if p == "3" {
+			n = 5
+		}
+		var out []rel
+		for i := 0; i < n; i++ {
+			out = append(out, rel{TagName: fmt.Sprintf("v%s.0.%d", p, i), Draft: i == 0, Prerelease: i == 1})
+		}
+		json.NewEncoder(w).Encode(out)
+	}))
+	defer srv.Close()
+	got, err := newClient(srv, t).Releases(context.Background(), "o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(pages, []string{"1", "2", "3"}) {
+		t.Errorf("pages = %v", pages)
+	}
+	if want := 99 + 99 + 4; len(got) != want {
+		t.Errorf("len = %d, want %d", len(got), want)
+	}
+	for _, r := range got {
+		if r.Draft || strings.HasSuffix(r.Tag, ".0") {
+			t.Errorf("draft %s not dropped", r.Tag)
+		}
+	}
+	if got[0] != (Release{Tag: "v1.0.1", Prerelease: true}) {
+		t.Errorf("first = %+v", got[0])
+	}
+}
+
+func TestReleasesStopsEarlyAndCapsAtThreePages(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var out []rel
+		for i := 0; i < 100; i++ {
+			out = append(out, rel{TagName: "v1.0." + strconv.Itoa(calls*1000+i)})
+		}
+		json.NewEncoder(w).Encode(out)
+	}))
+	defer srv.Close()
+	got, err := newClient(srv, t).Releases(context.Background(), "o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 3 || len(got) != 300 {
+		t.Errorf("calls = %d, len = %d; want 3, 300", calls, len(got))
+	}
+
+	calls = 0
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		json.NewEncoder(w).Encode([]rel{{TagName: "v1.0.0"}})
+	}))
+	defer srv2.Close()
+	if _, err := newClient(srv2, t).Releases(context.Background(), "o/r"); err != nil || calls != 1 {
+		t.Errorf("short page: err = %v, calls = %d", err, calls)
+	}
+}
+
+func TestReleasesUsesETag(t *testing.T) {
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inm := r.Header.Get("If-None-Match")
+		seen = append(seen, inm)
+		if inm == `W/"abc"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `W/"abc"`)
+		json.NewEncoder(w).Encode([]rel{{TagName: "v1.2.3"}, {TagName: "v1.3.0-rc.1", Prerelease: true}})
+	}))
+	defer srv.Close()
+	c := newClient(srv, t)
+	first, err := c.Releases(context.Background(), "o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := c.Releases(context.Background(), "o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(first, second) || len(first) != 2 {
+		t.Errorf("first = %+v, second = %+v", first, second)
+	}
+	if !reflect.DeepEqual(seen, []string{"", `W/"abc"`}) {
+		t.Errorf("If-None-Match seen = %q", seen)
+	}
+	p := filepath.Join(c.CacheDir, "releases", "o_r.json")
+	st, err := os.Stat(p)
+	if err != nil {
+		t.Fatalf("cache file: %v", err)
+	}
+	if st.Mode().Perm() != 0o600 {
+		t.Errorf("cache file perm = %v", st.Mode().Perm())
+	}
+	dst, _ := os.Stat(filepath.Dir(p))
+	if dst.Mode().Perm() != 0o700 {
+		t.Errorf("cache dir perm = %v", dst.Mode().Perm())
+	}
+	ents, _ := os.ReadDir(filepath.Dir(p))
+	if len(ents) != 1 {
+		t.Errorf("leftover temp files: %v", ents)
+	}
+}
+
+func TestNotModifiedWithoutCacheIsError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotModified)
+	}))
+	defer srv.Close()
+	got, err := newClient(srv, t).Releases(context.Background(), "o/r")
+	if err == nil {
+		t.Fatalf("want error, got %v", got)
+	}
+}
+
+func TestRateLimited(t *testing.T) {
+	for _, code := range []int{403, 429} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.WriteHeader(code)
+		}))
+		_, err := newClient(srv, t).Releases(context.Background(), "o/r")
+		srv.Close()
+		if !errors.Is(err, ErrRateLimited) {
+			t.Errorf("%d: err = %v, want ErrRateLimited", code, err)
+		}
+	}
+	if got := ErrRateLimited.Error(); got != "GitHub rate limit hit; set GITHUB_TOKEN or log in with gh" {
+		t.Errorf("message = %q", got)
+	}
+}
+
+func TestForbiddenWithoutRateLimitHeaderIsPlainError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-RateLimit-Remaining", "42")
+		w.WriteHeader(403)
+	}))
+	defer srv.Close()
+	_, err := newClient(srv, t).Releases(context.Background(), "o/r")
+	if err == nil || errors.Is(err, ErrRateLimited) || !strings.Contains(err.Error(), "403") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestServerErrorIsError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", 500)
+	}))
+	defer srv.Close()
+	got, err := newClient(srv, t).Releases(context.Background(), "owner/repo")
+	if err == nil {
+		t.Fatalf("want error, got %v", got)
+	}
+	if !strings.Contains(err.Error(), "500") || !strings.Contains(err.Error(), "owner/repo") {
+		t.Errorf("error lacks status or repo: %v", err)
+	}
+}
+
+func TestBadJSONIsError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("<html>"))
+	}))
+	defer srv.Close()
+	if _, err := newClient(srv, t).Releases(context.Background(), "o/r"); err == nil {
+		t.Error("want error")
+	}
+}
+
+func TestBadRepoRejected(t *testing.T) {
+	c := &Client{BaseURL: "http://127.0.0.1:1", CacheDir: t.TempDir()}
+	for _, repo := range []string{"", "x", "../a/b", "a/b/c", "a/..", "a b/c"} {
+		if _, err := c.Releases(context.Background(), repo); err == nil || !strings.Contains(err.Error(), "invalid repo") {
+			t.Errorf("repo %q: err = %v", repo, err)
+		}
+	}
+}
+
+func TestAuthHeader(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("Authorization")
+		json.NewEncoder(w).Encode([]rel{})
+	}))
+	defer srv.Close()
+	c := newClient(srv, t)
+	c.Token = "tok123"
+	if _, err := c.Releases(context.Background(), "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	if got != "Bearer tok123" {
+		t.Errorf("Authorization = %q", got)
+	}
+	c.Token = ""
+	c.Releases(context.Background(), "o/r")
+	if got != "" {
+		t.Errorf("Authorization without token = %q", got)
+	}
+}
+
+func TestLatestSkipsPrereleasesAndErrorsWhenNone(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode([]rel{{TagName: "v2.0.0-rc.1", Prerelease: true}, {TagName: "v1.9.0"}})
+	}))
+	defer srv.Close()
+	got, err := newClient(srv, t).Latest(context.Background(), "o/r")
+	if err != nil || got.Tag != "v1.9.0" {
+		t.Errorf("Latest = %+v, %v", got, err)
+	}
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode([]rel{{TagName: "v2.0.0-rc.1", Prerelease: true}})
+	}))
+	defer srv2.Close()
+	if _, err := newClient(srv2, t).Latest(context.Background(), "o/r"); err == nil {
+		t.Error("want error when only prereleases")
+	}
+}
+
+func TestTokenFromOrder(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	ghCalls := 0
+	run := func(out string, err error) CmdRunner {
+		return func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			ghCalls++
+			if name != "gh" || !reflect.DeepEqual(args, []string{"auth", "token"}) {
+				t.Errorf("ran %s %v", name, args)
+			}
+			return []byte(out), err
+		}
+	}
+	ctx := context.Background()
+	if got := TokenFrom(ctx, env(map[string]string{"GITHUB_TOKEN": "a", "GH_TOKEN": "b"}), run("c\n", nil)); got != "a" {
+		t.Errorf("GITHUB_TOKEN first: %q", got)
+	}
+	if got := TokenFrom(ctx, env(map[string]string{"GH_TOKEN": "b"}), run("c\n", nil)); got != "b" {
+		t.Errorf("GH_TOKEN second: %q", got)
+	}
+	if ghCalls != 0 {
+		t.Errorf("gh called despite env token")
+	}
+	if got := TokenFrom(ctx, env(nil), run("c\n", nil)); got != "c" {
+		t.Errorf("gh third: %q", got)
+	}
+	if got := TokenFrom(ctx, env(nil), run("", errors.New("exec: gh not found"))); got != "" {
+		t.Errorf("gh failing: %q", got)
+	}
+	if got := TokenFrom(ctx, env(nil), nil); got != "" {
+		t.Errorf("nil runner: %q", got)
+	}
+}
