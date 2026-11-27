@@ -36,3 +36,18 @@ func TestRenderChecksColour(t *testing.T) {
 		t.Fatalf("got %q", b.String())
 	}
 }
+
+func TestRenderChecksMultilineAndTabDetail(t *testing.T) {
+	checks := []doctor.Check{
+		{Name: "a", Status: doctor.UNREACHABLE, Detail: "kubectl: exit 1:\nline two\n\tindented", Fix: "do\nthis"},
+		{Name: "b", Status: doctor.OK, Detail: "fine"},
+	}
+	var b bytes.Buffer
+	renderChecks(&b, checks, false)
+	want := "UNREACHABLE  a  kubectl: exit 1: line two indented\n" +
+		"  fix: do this\n" +
+		"OK           b  fine\n"
+	if b.String() != want {
+		t.Fatalf("got %q want %q", b.String(), want)
+	}
+}

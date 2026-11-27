@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -15,8 +16,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Andr0id88/dittybag/internal/apply"
+	"github.com/Andr0id88/dittybag/internal/catalog"
 	"github.com/Andr0id88/dittybag/internal/cron"
 	"github.com/Andr0id88/dittybag/internal/doctor"
+	"github.com/Andr0id88/dittybag/internal/runner"
+	"github.com/Andr0id88/dittybag/internal/store"
 )
 
 func newDoctorCmd() *cobra.Command {
@@ -34,11 +38,7 @@ func newDoctorCmd() *cobra.Command {
 				fmt.Fprintln(cmd.ErrOrStderr(), "dittybag:", err)
 				return exitError{1}
 			}
-			if d.CfgErr != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "dittybag: %v\n", d.CfgErr)
-				return exitError{exitConfig}
-			}
-			checks := doctor.Run(ctx, doctorDeps(d, os.Getenv))
+			checks := doctor.Run(ctx, doctorDeps(ctx, d, os.Getenv))
 			renderChecks(cmd.OutOrStdout(), checks, stdoutIsTTY())
 			for _, c := range checks {
 				if c.Status == doctor.FAIL {
@@ -51,23 +51,39 @@ func newDoctorCmd() *cobra.Command {
 }
 
 // doctorDeps wires the production dependencies of the checks.
-func doctorDeps(d *Deps, getenv func(string) string) doctor.Deps {
+func doctorDeps(ctx context.Context, d *Deps, getenv func(string) string) doctor.Deps {
 	r := d.runner()
+	if d.CfgErr != nil {
+		// No usable config: run the checks that do not need it.
+		cat, _ := catalog.Load()
+		kubectl, _ := exec.LookPath("kubectl")
+		return doctor.Deps{
+			P: d.Paths, Getenv: getenv, Store: store.Store{P: d.Paths}, Catalog: cat, R: r,
+			ConfigErr: d.CfgErr, Cron: cronLine(ctx, r),
+			Summary: func() (*apply.Summary, error) { return apply.ReadSummary(d.Paths) },
+			Now:     time.Now, Kubectl: kubectl,
+		}
+	}
 	return doctor.Deps{
 		P: d.Paths, Getenv: getenv, Store: d.Store, Catalog: d.Catalog, Config: d.Cfg, R: r,
-		Cron: func() (string, error) {
-			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-			defer cancel()
-			tab, err := cron.Read(ctx, r)
-			if err != nil {
-				return "", err
-			}
-			line, _ := cron.Find(tab)
-			return line, nil
-		},
+		Cron:    cronLine(ctx, r),
 		Summary: func() (*apply.Summary, error) { return apply.ReadSummary(d.Paths) },
 		Now:     time.Now,
 		Kubectl: d.existingBin("kubectl"), Talosctl: d.existingBin("talosctl"),
+	}
+}
+
+// cronLine reads dittybag's crontab line using the command's context.
+func cronLine(ctx context.Context, r runner.Runner) func() (string, error) {
+	return func() (string, error) {
+		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		tab, err := cron.Read(ctx, r)
+		if err != nil {
+			return "", err
+		}
+		line, _ := cron.Find(tab)
+		return line, nil
 	}
 }
 
@@ -93,6 +109,12 @@ func stdoutIsTTY() bool {
 func renderChecks(w io.Writer, checks []doctor.Check, colour bool) {
 	var buf bytes.Buffer
 	tw := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
+	oneLine := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	checks = append([]doctor.Check(nil), checks...)
+	for i := range checks {
+		checks[i].Detail = oneLine(checks[i].Detail)
+		checks[i].Fix = oneLine(checks[i].Fix)
+	}
 	for _, c := range checks {
 		fmt.Fprintf(tw, "%s\t%s\t%s\n", c.Status, c.Name, c.Detail)
 	}

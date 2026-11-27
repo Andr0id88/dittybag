@@ -10,12 +10,14 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Andr0id88/dittybag/internal/apply"
@@ -58,6 +60,9 @@ type Deps struct {
 	Now     func() time.Time
 	// Kubectl and Talosctl are the binaries to query; "" omits the check.
 	Kubectl, Talosctl string
+	// ConfigErr is why the config could not be loaded; Config is then nil
+	// and the checks that need it are skipped.
+	ConfigErr error
 }
 
 const (
@@ -82,10 +87,35 @@ func Run(ctx context.Context, d Deps) []Check {
 		{"talos-skew", talosSkew},
 	}
 	var out []Check
+	if d.ConfigErr != nil || d.Config == nil {
+		out = append(out, configCheck(d))
+	} else {
+		out = append(out, Check{Name: "config", Status: OK, Detail: "config loaded"})
+	}
+	needsConfig := map[string]bool{
+		"shadowed": true, "old-versioned": true, "completions": true, "unmanaged": true, "talos-skew": true,
+	}
 	for _, s := range steps {
+		if d.Config == nil && needsConfig[s.name] {
+			continue
+		}
 		out = append(out, safely(ctx, d, s.name, s.fn)...)
 	}
 	return out
+}
+
+func configCheck(d Deps) Check {
+	err := d.ConfigErr
+	if err == nil {
+		err = errors.New("no config loaded")
+	}
+	c := Check{Name: "config", Status: FAIL, Detail: err.Error()}
+	if errors.Is(err, fs.ErrNotExist) {
+		c.Fix = "run dittybag to choose your tools"
+	} else {
+		c.Fix = "fix the config file named above"
+	}
+	return c
 }
 
 func safely(ctx context.Context, d Deps, name string, fn func(context.Context, Deps) []Check) (res []Check) {
@@ -164,11 +194,14 @@ func isExec(p string) bool {
 }
 
 func shadowed(_ context.Context, d Deps) []Check {
-	var found []string
+	var found, problems []string
 	if onPath(d, d.P.Bin) {
 		for _, t := range configured(d) {
 			for _, b := range t.Binaries {
 				if _, err := os.Lstat(filepath.Join(d.P.Bin, b)); err != nil {
+					if !errors.Is(err, fs.ErrNotExist) {
+						problems = append(problems, err.Error())
+					}
 					continue
 				}
 				for _, dir := range pathDirs(d) {
@@ -178,13 +211,24 @@ func shadowed(_ context.Context, d Deps) []Check {
 					if filepath.Clean(dir) == filepath.Clean(d.P.Bin) {
 						break
 					}
-					if p := filepath.Join(dir, b); isExec(p) && !d.Store.Owned(p) {
+					p := filepath.Join(dir, b)
+					fi, err := os.Stat(p)
+					if err != nil {
+						if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+							problems = append(problems, err.Error())
+						}
+						continue
+					}
+					if fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 && !d.Store.Owned(p) {
 						found = append(found, p)
 						break
 					}
 				}
 			}
 		}
+	}
+	if len(problems) > 0 {
+		return []Check{{Name: "shadowed", Status: UNREACHABLE, Detail: strings.Join(problems, "; ")}}
 	}
 	if len(found) == 0 {
 		return []Check{{Name: "shadowed", Status: OK, Detail: "no managed binary is shadowed"}}
@@ -202,7 +246,7 @@ func oldVersioned(_ context.Context, d Deps) []Check {
 			res = append(res, regexp.MustCompile(`^`+regexp.QuoteMeta(b)+`-\d+-\d+-\d+`))
 		}
 	}
-	var found []string
+	var found, problems []string
 	seen := map[string]bool{}
 	for _, dir := range pathDirs(d) {
 		if dir == "" || seen[filepath.Clean(dir)] {
@@ -211,6 +255,9 @@ func oldVersioned(_ context.Context, d Deps) []Check {
 		seen[filepath.Clean(dir)] = true
 		ents, err := os.ReadDir(dir)
 		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+				problems = append(problems, err.Error())
+			}
 			continue // a PATH entry that does not exist holds no files
 		}
 		for _, e := range ents {
@@ -221,6 +268,9 @@ func oldVersioned(_ context.Context, d Deps) []Check {
 				}
 			}
 		}
+	}
+	if len(problems) > 0 {
+		return []Check{{Name: "old-versioned", Status: UNREACHABLE, Detail: strings.Join(problems, "; ")}}
 	}
 	if len(found) == 0 {
 		return []Check{{Name: "old-versioned", Status: OK, Detail: "no stray versioned binaries"}}
@@ -293,7 +343,7 @@ func completions(_ context.Context, d Deps) []Check {
 func cronCheck(_ context.Context, d Deps) []Check {
 	line, err := d.Cron()
 	switch {
-	case err != nil && strings.Contains(err.Error(), "executable file not found"):
+	case err != nil && errors.Is(err, exec.ErrNotFound):
 		return []Check{{Name: "cron", Status: WARN, Detail: "crontab not available"}}
 	case err != nil:
 		return []Check{{Name: "cron", Status: UNREACHABLE, Detail: err.Error()}}

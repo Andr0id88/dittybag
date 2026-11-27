@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -145,5 +146,12 @@ func TestExecCapturesAndWrapsError(t *testing.T) {
 	_, _, err = Exec{}.Run(ctx, nil, "sh", "-c", long)
 	if err == nil || len(err.Error()) > 700 || !strings.Contains(err.Error(), "END") {
 		t.Fatalf("stderr not tail-trimmed: len=%d", len(err.Error()))
+	}
+}
+
+func TestExecMissingBinaryWrapsNotFound(t *testing.T) {
+	_, _, err := Exec{}.Run(context.Background(), nil, "dittybag-no-such-binary-xyz")
+	if !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("got %v", err)
 	}
 }

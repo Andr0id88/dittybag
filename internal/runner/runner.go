@@ -41,10 +41,20 @@ func (Exec) Run(ctx context.Context, env []string, name string, args ...string) 
 		if len(tail) > 0 {
 			msg += ": " + string(tail)
 		}
-		return so.Bytes(), se.Bytes(), errors.New(msg)
+		return so.Bytes(), se.Bytes(), &cmdError{msg: msg, err: err}
 	}
 	return so.Bytes(), se.Bytes(), nil
 }
+
+// cmdError keeps the message format of a failed command while exposing the
+// underlying error (exec.ErrNotFound, *exec.ExitError) to errors.Is/As.
+type cmdError struct {
+	msg string
+	err error
+}
+
+func (e *cmdError) Error() string { return e.msg }
+func (e *cmdError) Unwrap() error { return e.err }
 
 // ErrForbidden is returned by Guarded for any command that could write to a cluster.
 var ErrForbidden = errors.New("forbidden: dittybag never runs this against a cluster")

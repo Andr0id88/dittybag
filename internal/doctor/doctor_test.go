@@ -3,7 +3,10 @@ package doctor
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -225,7 +228,7 @@ func TestCronOK(t *testing.T) {
 func TestCronUnavailableAndError(t *testing.T) {
 	e := newEnv(t)
 	e.d.Cron = func() (string, error) {
-		return "", errors.New(`crontab: exec: "crontab": executable file not found in $PATH`)
+		return "", &exec.Error{Name: "crontab", Err: exec.ErrNotFound}
 	}
 	want(t, e.check("cron"), WARN)
 	e.d.Cron = func() (string, error) { return "", errors.New("boom") }
@@ -362,4 +365,51 @@ func TestChecksAreIndependent(t *testing.T) {
 	}
 	want(t, ls, UNREACHABLE)
 	want(t, pb, OK)
+}
+
+func TestOldVersionedUnreadableDirIsUnreachable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read everything")
+	}
+	e := newEnv(t, "talosctl")
+	dir := filepath.Join(e.home, "locked")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	e.vars["PATH"] += ":" + dir
+	want(t, e.check("old-versioned"), UNREACHABLE)
+}
+
+func TestConfigMissingStillRunsOthers(t *testing.T) {
+	e := newEnv(t)
+	e.d.Config = nil
+	e.d.ConfigErr = fmt.Errorf("load: %w", fs.ErrNotExist)
+	c := e.check("config")
+	want(t, c, FAIL)
+	if c.Fix != "run dittybag to choose your tools" {
+		t.Fatalf("fix %q", c.Fix)
+	}
+	want(t, e.check("path-bin"), OK)
+	want(t, e.check("last-sync"), OK)
+	for _, n := range []string{"shadowed", "old-versioned", "completions", "unmanaged", "talos-skew"} {
+		if e.has(n) {
+			t.Fatalf("%s needs the config and must be skipped", n)
+		}
+	}
+}
+
+func TestConfigInvalidFails(t *testing.T) {
+	e := newEnv(t)
+	e.d.Config = nil
+	e.d.ConfigErr = errors.New("config.yaml:3: bad policy")
+	c := e.check("config")
+	want(t, c, FAIL)
+	if !strings.Contains(c.Detail, "bad policy") || strings.Contains(c.Fix, "choose your tools") {
+		t.Fatalf("%+v", c)
+	}
+	want(t, e.check("path-krew"), OK)
 }
