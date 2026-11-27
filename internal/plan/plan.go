@@ -320,6 +320,9 @@ func buildHelm(p *Plan, cfg *config.Config, st State, mode Mode, rm Removals) {
 			}
 		} else if h.Plugins[n] != "" {
 			p.Actions = append(p.Actions, Action{Kind: HelmPluginInstall, Name: n, Detail: h.Plugins[n]})
+		} else if !slices.Contains(rm.HelmPlugins, n) {
+			// Adopted without a URL and since uninstalled: nothing to install from.
+			p.Notices = append(p.Notices, fmt.Sprintf("helm plugin %s has no source URL; reinstall it once with its URL to manage it", n))
 		}
 	}
 	if mode == Apply {

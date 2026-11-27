@@ -306,6 +306,24 @@ func TestApplyRemoveReadErrorIsReported(t *testing.T) {
 	}
 }
 
+// An adopted helm plugin has no URL; once it is gone it cannot be reinstalled.
+func TestHelmPluginWithoutURLMissingIsNotice(t *testing.T) {
+	cfg := &config.Config{Version: 1, Helm: config.HelmConfig{Plugins: map[string]string{"diff": "", "kept": ""}}}
+	st := State{HaveHelm: true, HelmPlugins: map[string]string{"kept": "1.0.0"}, CLIs: map[string]CLIState{}}
+	want := "helm plugin diff has no source URL; reinstall it once with its URL to manage it"
+	for _, mode := range []Mode{Apply, Sync} {
+		p := Build(cfg, st, mode, Removals{})
+		if len(p.Notices) != 1 || p.Notices[0] != want {
+			t.Errorf("mode %v: notices %q", mode, p.Notices)
+		}
+		for _, a := range p.Actions {
+			if a.Name == "diff" {
+				t.Errorf("mode %v: action %v", mode, a)
+			}
+		}
+	}
+}
+
 func TestApplyVersionedConflictMovesAside(t *testing.T) {
 	cfg := cfgWith(map[string]config.Policy{"talosctl": latest})
 	st := State{CLIs: map[string]CLIState{"talosctl": {
