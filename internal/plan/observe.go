@@ -23,7 +23,7 @@ const maxProbes = 8
 
 // SystemProbe finds the copies of catalog tools on PATH that dittybag does
 // not own. LookPath should skip owned links itself so that a system copy
-// later on PATH is still found; Observe skips owned paths regardless. R must
+// later on PATH is still found; Observe skips managed paths regardless. R must
 // be the guarded runner in production.
 type SystemProbe struct {
 	R        runner.Runner
@@ -128,11 +128,11 @@ func Observe(ctx context.Context, cfg *config.Config, cat *catalog.Catalog, s st
 	return st
 }
 
-// systemCopy is t's first binary as found by sys.LookPath, unless dittybag
-// owns it, with its version when the version command reports one.
+// systemCopy is t's first binary as found by sys.LookPath, unless it is
+// dittybag's (store.Managed), with its version when the version command reports one.
 func systemCopy(ctx context.Context, s store.Store, sys *SystemProbe, t catalog.Tool) *SystemCopy {
 	p, err := sys.LookPath(t.Binaries[0])
-	if err != nil || s.Owned(p) {
+	if err != nil || s.Managed(p) {
 		return nil
 	}
 	sc := &SystemCopy{Path: p}

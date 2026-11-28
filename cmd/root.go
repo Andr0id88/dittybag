@@ -79,7 +79,7 @@ type Deps struct {
 	Target    catalog.Target
 	LookPath  func(string) (string, error) // defaults to exec.LookPath
 	// SysLookPath finds a tool's copy on PATH that dittybag does not own;
-	// it defaults to walking $PATH past the store's links.
+	// it defaults to walking $PATH past paths that resolve into the store.
 	SysLookPath func(string) (string, error)
 	Runner      runner.Runner // defaults to runner.New()
 }

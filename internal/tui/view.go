@@ -41,10 +41,11 @@ func ago(d time.Duration) string {
 // applyCounts is what apply would do now, counted from the planner's
 // actions: CLIs to install (nothing managed yet) or update (a managed version
 // exists), CLIs removed (once per tool), and krew plugins, helm repos and
-// helm plugins installed or removed. ok is false until the state is known.
-func (m Model) applyCounts() (install, update, remove int, ok bool) {
+// helm plugins installed or removed, and the plan's errors (the confirm
+// screen opens for those too). ok is false until the state is known.
+func (m Model) applyCounts() (install, update, remove, errs int, ok bool) {
 	if m.st == nil {
-		return 0, 0, 0, false
+		return 0, 0, 0, 0, false
 	}
 	p := plan.Build(m.draft, *m.st, plan.Apply, m.Removals())
 	changed, removed := map[string]bool{}, map[string]bool{}
@@ -77,7 +78,7 @@ func (m Model) applyCounts() (install, update, remove int, ok bool) {
 			remove++
 		}
 	}
-	return install, update, remove, true
+	return install, update, remove, len(p.Errors), true
 }
 
 func (m Model) tabCount(tab int) int {
@@ -303,12 +304,13 @@ func (m Model) statusLine() string {
 }
 
 // footer counts what apply would do, then the apply key and the last sync.
-// With nothing to apply and nothing to save the apply key is left out.
+// With nothing to apply, no errors and nothing to save the apply key is left
+// out.
 func (m Model) footer() string {
 	s := m.sty
 	var parts []string
-	inst, upd, rm, known := m.applyCounts()
-	nothing := known && inst+upd+rm == 0
+	inst, upd, rm, errs, known := m.applyCounts()
+	nothing := known && inst+upd+rm+errs == 0
 	if nothing {
 		parts = append(parts, s.dim.Render("nothing to apply"))
 	}
@@ -320,6 +322,9 @@ func (m Model) footer() string {
 		if c.n > 0 {
 			parts = append(parts, s.tone(c.t).Render(fmt.Sprintf("%d to %s", c.n, c.verb)))
 		}
+	}
+	if errs > 0 {
+		parts = append(parts, s.err.Render(count(errs, "error", "errors")))
 	}
 	switch {
 	case m.dirty():

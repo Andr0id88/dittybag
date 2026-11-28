@@ -251,3 +251,37 @@ func TestObserveSystemLookupErrorIsNotAnError(t *testing.T) {
 		t.Fatalf("%+v", cs)
 	}
 }
+
+func TestObserveIgnoresLinkToManagedLink(t *testing.T) {
+	cat, _ := catalog.Load()
+	s := testStore(t)
+	tool, _ := cat.Get("k9s")
+	ver := v("0.50.6")
+	dir := s.P.ToolDir("k9s", ver.String())
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "k9s"), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(s.P.Bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Activate(tool, ver); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(s.P.Home, "usrbin")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(s.P.Bin, "k9s"), filepath.Join(other, "k9s")); err != nil {
+		t.Fatal(err)
+	}
+	f := &runner.Fake{Results: map[string]runner.Result{}}
+	sys := &SystemProbe{R: f, LookPath: sysLook(other, "k9s")}
+	cfg := &config.Config{Version: 1, CLIs: map[string]config.Policy{"k9s": {Kind: config.Pin, Pin: ver}}}
+	st := Observe(context.Background(), cfg, cat, s, &fakeSrc{called: map[string]bool{}}, nil, nil, noPath, sys)
+	if cs := st.CLIs["k9s"]; cs.System != nil {
+		t.Fatalf("link to the managed link reported as system copy: %+v", cs.System)
+	}
+}

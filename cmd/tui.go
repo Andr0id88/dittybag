@@ -95,12 +95,12 @@ func (d *Deps) lookPath() func(string) (string, error) {
 }
 
 // sysLookPath returns the configured SysLookPath, or a walk of $PATH that
-// skips links dittybag owns, so a system copy behind the bin dir is found.
+// skips paths resolving into dittybag's tools dir, so a system copy behind the bin dir is found.
 func (d *Deps) sysLookPath() func(string) (string, error) {
 	if d.SysLookPath != nil {
 		return d.SysLookPath
 	}
-	return probe.LookPath(os.Getenv("PATH"), d.Store.Owned)
+	return probe.LookPath(os.Getenv("PATH"), d.Store.Managed)
 }
 
 // tildePath shows p with a leading home dir as "~".

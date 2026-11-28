@@ -551,6 +551,22 @@ func TestViewFitsWindow(t *testing.T) {
 			m = press(t, m, "tab")
 		}
 	}
+
+	// First run with an adopted system copy: fits, and "adopted" stays visible.
+	sd, sst := systemState(t)
+	v := plain(view(newTestModel(t, sd, sst)))
+	lines := strings.Split(v, "\n")
+	if len(lines) > 24 {
+		t.Fatalf("first run: %d lines", len(lines))
+	}
+	for _, l := range lines {
+		if w := lipgloss.Width(l); w > 80 {
+			t.Fatalf("first run: line width %d: %q", w, l)
+		}
+	}
+	if !strings.Contains(v, "adopted") {
+		t.Fatalf("first run: adopted label clipped at 80x24:\n%s", v)
+	}
 }
 
 func TestTickNewCLIChecksVersions(t *testing.T) {
@@ -727,7 +743,7 @@ func TestSystemCopyStatuses(t *testing.T) {
 		t.Errorf("k9s tone %v, want dim", c.tone)
 	}
 	v := plain(view(m))
-	for _, want := range []string{"3.19.0 (system)", "will install 3.19.2 to ~/.local/bin", "on PATH, not managed", "1 to install"} {
+	for _, want := range []string{"3.19.0 (system)", "will install 3.19.2", "on PATH, not managed", "1 to install"} {
 		if !strings.Contains(v, want) {
 			t.Fatalf("missing %q:\n%s", want, v)
 		}
@@ -771,6 +787,18 @@ func TestFooterCounts(t *testing.T) {
 	if v := plain(view(newTestModel(t, d, st))); !strings.Contains(v, " 2 to install · 1 to update · ") {
 		t.Fatalf("update:\n%s", v)
 	}
+	// Plan errors are counted and keep the apply hint; never "nothing to apply".
+	d, st = kubectlInstalled(t)
+	delete(d.Config.CLIs, "k9s")
+	d.Config.Helm.Repos = map[string]string{"x": "https://x.example"}
+	if v := plain(view(newTestModel(t, d, st))); !strings.Contains(v, " 1 error · s apply · last sync never") || strings.Contains(v, "nothing to apply") {
+		t.Fatalf("one error:\n%s", v)
+	}
+	st.CLIs["k9s"] = plan.CLIState{Err: errors.New("rate limited")}
+	d.Config.CLIs["k9s"] = config.Policy{Kind: config.TrackLatest}
+	if v := plain(view(newTestModel(t, d, st))); !strings.Contains(v, " 2 errors · s apply · last sync never") {
+		t.Fatalf("two errors:\n%s", v)
+	}
 	// Nothing to do.
 	d, st = kubectlInstalled(t)
 	delete(d.Config.CLIs, "k9s")
@@ -782,4 +810,24 @@ func TestFooterCounts(t *testing.T) {
 func kubectlState(t *testing.T) plan.CLIState {
 	v := mustV(t, "1.34.2")
 	return plan.CLIState{Installed: []version.V{v}, Active: &v}
+}
+
+// At 80 columns a long "will install" status gives up the bin dir so the
+// adopted label stays visible.
+func TestAdoptedVisibleAt80(t *testing.T) {
+	d, st := systemState(t)
+	m := newTestModel(t, d, st)
+	var line string
+	for _, l := range strings.Split(plain(view(m)), "\n") {
+		if strings.Contains(l, " helm ") {
+			line = l
+		}
+	}
+	if !strings.Contains(line, "will install 3.19.2") || !strings.Contains(line, "adopted") {
+		t.Fatalf("helm row at 80 cols: %q", line)
+	}
+	m = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 30})
+	if v := plain(view(m)); !strings.Contains(v, "will install 3.19.2 to ~/.local/bin  adopted") {
+		t.Fatalf("wide:\n%s", v)
+	}
 }

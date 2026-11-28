@@ -212,6 +212,19 @@ func (s Store) Owned(path string) bool {
 	return ok
 }
 
+// Managed reports whether path is dittybag's: an owned link, or any path
+// that resolves into the tools dir (a user's symlink to a managed link).
+func (s Store) Managed(path string) bool {
+	if s.Owned(path) {
+		return true
+	}
+	rp, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	return within(rp, filepath.Clean(s.toolsDir())) || within(rp, s.evalToolsDir())
+}
+
 // ownedTarget returns the tools root and the link target of path, in matching
 // forms, when path is a symlink into the tools dir. The target is compared
 // lexically against the tools dir and its resolved form, then with its parent

@@ -491,3 +491,32 @@ func TestVersionedConflicts(t *testing.T) {
 		t.Fatalf("owned links reported: %v", got)
 	}
 }
+
+func TestManagedFollowsLinksToManagedLinks(t *testing.T) {
+	s := newStore(t)
+	v := install(t, s, talos, "1.11.3")
+	if err := s.Activate(talos, v); err != nil {
+		t.Fatal(err)
+	}
+	managed := filepath.Join(s.P.Bin, "talosctl")
+	userLink := filepath.Join(s.P.Home, "other", "talosctl")
+	if err := os.MkdirAll(filepath.Dir(userLink), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(managed, userLink); err != nil {
+		t.Fatal(err)
+	}
+	foreign := filepath.Join(s.P.Home, "other", "kubectl")
+	if err := os.WriteFile(foreign, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Managed(managed) || !s.Managed(userLink) {
+		t.Fatalf("Managed: bin link %v, user link %v", s.Managed(managed), s.Managed(userLink))
+	}
+	if s.Owned(userLink) {
+		t.Fatal("a user's link to a managed link is not owned")
+	}
+	if s.Managed(foreign) || s.Managed(filepath.Join(s.P.Home, "missing")) {
+		t.Fatal("foreign or missing file reported as managed")
+	}
+}

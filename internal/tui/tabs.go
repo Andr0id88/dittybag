@@ -70,11 +70,13 @@ func (s styles) tone(t tone) lipgloss.Style {
 	return s.text
 }
 
-// cell is one column of a row. suffix is drawn dim after text.
+// cell is one column of a row. suffix is drawn dim after text. short, if
+// set, replaces text when text and suffix do not both fit but short does.
 type cell struct {
 	text   string
 	tone   tone
 	suffix string
+	short  string
 }
 
 // row is one line of a tab.
@@ -243,7 +245,7 @@ func (m Model) cliStatus(k itemKey, pol config.Policy, ticked bool, cs plan.CLIS
 	case !ok:
 		return cell{text: "no release matches " + policyLabel(pol), tone: toneErr}
 	case !installed:
-		return cell{text: m.willInstall(target), tone: toneText}
+		return cell{text: m.willInstall(target), short: "will install " + target.String(), tone: toneText}
 	case cs.Active == nil:
 		return cell{text: "inactive, " + target.String() + " on apply", tone: toneAccent}
 	case *cs.Active == target && newer != nil:
@@ -607,7 +609,12 @@ func (m Model) renderRow(r row, selected bool, nameW int, widths []int) string {
 			continue
 		}
 		b.WriteString(strings.Repeat(" ", colGap))
-		text := truncate(c.text, w)
+		full := c.text
+		if c.short != "" && c.suffix != "" && cellWidth(c) > w &&
+			lipgloss.Width(c.short)+2+lipgloss.Width(c.suffix) <= w {
+			full = c.short
+		}
+		text := truncate(full, w)
 		out := s.tone(c.tone).Render(text)
 		used := lipgloss.Width(text)
 		if c.suffix != "" && used+2+lipgloss.Width(c.suffix) <= w {
