@@ -9,6 +9,8 @@ import (
 	"github.com/Andr0id88/dittybag/internal/config"
 	"github.com/Andr0id88/dittybag/internal/helm"
 	"github.com/Andr0id88/dittybag/internal/krew"
+	"github.com/Andr0id88/dittybag/internal/probe"
+	"github.com/Andr0id88/dittybag/internal/runner"
 	"github.com/Andr0id88/dittybag/internal/source"
 	"github.com/Andr0id88/dittybag/internal/store"
 )
@@ -16,21 +18,45 @@ import (
 // maxFetches bounds the concurrent release lookups in Observe.
 const maxFetches = 4
 
+// maxProbes bounds the concurrent version commands for system copies.
+const maxProbes = 8
+
+// SystemProbe finds the copies of catalog tools on PATH that dittybag does
+// not own. LookPath should skip owned links itself so that a system copy
+// later on PATH is still found; Observe skips owned paths regardless. R must
+// be the guarded runner in production.
+type SystemProbe struct {
+	R        runner.Runner
+	LookPath func(string) (string, error)
+}
+
 // Observe reads the machine. Installed, active and conflict data is read for
 // every catalog tool (so a tool just removed from the config can still be
 // removed); available versions are fetched only for CLIs in cfg, up to
 // maxFetches at a time. Failures are recorded per section, never swallowed.
 // k and h are nil when their binaries are absent. lookPath reports whether
-// kubectl/helm are on PATH.
+// kubectl/helm are on PATH. With sys set, every catalog tool's system copy
+// is recorded in CLIState.System; not finding or not reading one is not an
+// error.
 func Observe(ctx context.Context, cfg *config.Config, cat *catalog.Catalog, s store.Store, src source.Source,
-	k *krew.Krew, h *helm.Helm, lookPath func(string) (string, error)) State {
+	k *krew.Krew, h *helm.Helm, lookPath func(string) (string, error), sys *SystemProbe) State {
 	st := State{CLIs: map[string]CLIState{}}
 	tools := cat.Tools()
 	states := make([]CLIState, len(tools))
 	sem := make(chan struct{}, maxFetches)
+	probes := make(chan struct{}, maxProbes)
 	var wg sync.WaitGroup
 	for i, t := range tools {
 		cs := &states[i]
+		if sys != nil && len(t.Binaries) > 0 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				probes <- struct{}{}
+				defer func() { <-probes }()
+				cs.System = systemCopy(ctx, s, sys, t)
+			}()
+		}
 		if inst, err := s.Installed(t.Name); err != nil {
 			cs.Err = err
 		} else {
@@ -56,7 +82,7 @@ func Observe(ctx context.Context, cfg *config.Config, cat *catalog.Catalog, s st
 	wg.Wait()
 	for i, t := range tools {
 		cs := states[i]
-		if _, wanted := cfg.CLIs[t.Name]; wanted || cs.Err != nil || len(cs.Installed) > 0 {
+		if _, wanted := cfg.CLIs[t.Name]; wanted || cs.Err != nil || len(cs.Installed) > 0 || cs.System != nil {
 			st.CLIs[t.Name] = cs
 		}
 	}
@@ -100,4 +126,18 @@ func Observe(ctx context.Context, cfg *config.Config, cat *catalog.Catalog, s st
 		st.HelmRepos, st.HelmPlugins = repos, plugins
 	}
 	return st
+}
+
+// systemCopy is t's first binary as found by sys.LookPath, unless dittybag
+// owns it, with its version when the version command reports one.
+func systemCopy(ctx context.Context, s store.Store, sys *SystemProbe, t catalog.Tool) *SystemCopy {
+	p, err := sys.LookPath(t.Binaries[0])
+	if err != nil || s.Owned(p) {
+		return nil
+	}
+	sc := &SystemCopy{Path: p}
+	if v, ok := probe.Version(ctx, sys.R, p, t.VersionArgs); ok {
+		sc.Version = &v
+	}
+	return sc
 }

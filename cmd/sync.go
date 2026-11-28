@@ -89,8 +89,9 @@ func runSync(ctx context.Context, d *Deps, stdout, stderr io.Writer) int {
 		look = exec.LookPath
 	}
 	// Observe runs krew and helm now, so it needs binaries that exist; the
-	// managed ones may only be installed by this run.
-	st := plan.Observe(ctx, d.Cfg, d.Catalog, d.Store, d.Source, observableKrew(d), observableHelm(d), look)
+	// managed ones may only be installed by this run. System copies are not
+	// probed: only the TUI shows them, and cron should not run every tool.
+	st := plan.Observe(ctx, d.Cfg, d.Catalog, d.Store, d.Source, observableKrew(d), observableHelm(d), look, nil)
 	p := plan.Build(d.Cfg, st, plan.Sync, plan.Removals{})
 
 	var errs []string

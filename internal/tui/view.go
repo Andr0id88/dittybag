@@ -7,6 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/Andr0id88/dittybag/internal/plan"
 )
 
 // lastSyncText is the footer's "last sync" part.
@@ -36,22 +38,46 @@ func ago(d time.Duration) string {
 	return fmt.Sprintf("%dd ago", int(d.Hours()/24))
 }
 
-// counts returns how many items are ticked and how many CLIs show an update.
-func (m Model) counts() (selected, updates int) {
-	selected = len(m.draft.CLIs) + len(m.draft.Krew.Plugins) + len(m.draft.Helm.Repos) + len(m.draft.Helm.Plugins)
+// applyCounts is what apply would do now, counted from the planner's
+// actions: CLIs to install (nothing managed yet) or update (a managed version
+// exists), CLIs removed (once per tool), and krew plugins, helm repos and
+// helm plugins installed or removed. ok is false until the state is known.
+func (m Model) applyCounts() (install, update, remove int, ok bool) {
 	if m.st == nil {
-		return selected, 0
+		return 0, 0, 0, false
 	}
-	for name, pol := range m.draft.CLIs {
-		cs := m.st.CLIs[name]
-		if cs.Err != nil || cs.Active == nil {
-			continue
-		}
-		if target, _, ok := pol.Resolve(cs.Available, cs.Active); ok && cs.Active.Less(target) {
-			updates++
+	p := plan.Build(m.draft, *m.st, plan.Apply, m.Removals())
+	changed, removed := map[string]bool{}, map[string]bool{}
+	for _, a := range p.Actions {
+		switch a.Kind {
+		case plan.InstallCLI, plan.SwitchCLI:
+			if changed[a.Name] {
+				continue
+			}
+			changed[a.Name] = true
+			if cs := m.st.CLIs[a.Name]; len(cs.Installed) > 0 || cs.Active != nil {
+				update++
+			} else {
+				install++
+			}
+		case plan.RemoveCLI:
+			if !removed[a.Name] {
+				removed[a.Name] = true
+				remove++
+			}
+		case plan.KrewInstall, plan.HelmPluginInstall:
+			install++
+		case plan.HelmRepoAdd:
+			if _, have := m.st.HelmRepos[a.Name]; have {
+				update++ // URL changed
+			} else {
+				install++
+			}
+		case plan.KrewUninstall, plan.HelmRepoRemove, plan.HelmPluginUninstall:
+			remove++
 		}
 	}
-	return selected, updates
+	return install, update, remove, true
 }
 
 func (m Model) tabCount(tab int) int {
@@ -74,16 +100,9 @@ func (m Model) bannerLines() []string {
 	if !m.d.FirstRun || m.mode == modeHelp { // help needs the room
 		return nil
 	}
-	n := len(m.d.Adopted)
-	var text string
-	if n == 0 {
-		text = "First run: nothing found on this machine, so a starter set is ticked. Review and press s to apply."
-	} else {
-		noun := "tools"
-		if n == 1 {
-			noun = "tool"
-		}
-		text = fmt.Sprintf("First run: found %d %s already on this machine and ticked them. Review and press s to apply.", n, noun)
+	text := "First run: nothing found on this machine, so a starter set is ticked. Review and press s to apply."
+	if found := adoptedSummary(m.d.Adopted); found != "" {
+		text = "First run: found " + found + " on this machine. Nothing changes until you press s."
 	}
 	w := max(10, m.width-2)
 	wrapped := lipgloss.Wrap(text, w, " ")
@@ -92,6 +111,46 @@ func (m Model) bannerLines() []string {
 		out = append(out, " "+m.sty.banner.Render(strings.TrimRight(l, " ")))
 	}
 	return out
+}
+
+// adoptedSummary counts adopted items by kind: "2 CLIs, 1 krew plugin and
+// 3 helm repos". Kinds with none are left out; "" when nothing was adopted.
+func adoptedSummary(adopted []string) string {
+	kinds := []struct{ prefix, one, many string }{
+		{"cli:", "CLI", "CLIs"},
+		{"krew:", "krew plugin", "krew plugins"},
+		{"helm-repo:", "helm repo", "helm repos"},
+		{"helm-plugin:", "helm plugin", "helm plugins"},
+	}
+	var parts []string
+	for _, k := range kinds {
+		n := 0
+		for _, a := range adopted {
+			if strings.HasPrefix(a, k.prefix) {
+				n++
+			}
+		}
+		if n > 0 {
+			parts = append(parts, count(n, k.one, k.many))
+		}
+	}
+	return joinAnd(parts)
+}
+
+// count is "1 thing" or "n things".
+func count(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+// joinAnd joins "a, b and c".
+func joinAnd(parts []string) string {
+	if len(parts) <= 1 {
+		return strings.Join(parts, "")
+	}
+	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
 }
 
 // bodyHeight is what is left for the tab's content.
@@ -243,22 +302,34 @@ func (m Model) statusLine() string {
 	return ""
 }
 
+// footer counts what apply would do, then the apply key and the last sync.
+// With nothing to apply and nothing to save the apply key is left out.
 func (m Model) footer() string {
 	s := m.sty
-	sel, upd := m.counts()
-	noun := "updates"
-	if upd == 1 {
-		noun = "update"
+	var parts []string
+	inst, upd, rm, known := m.applyCounts()
+	nothing := known && inst+upd+rm == 0
+	if nothing {
+		parts = append(parts, s.dim.Render("nothing to apply"))
 	}
-	sep := s.faint.Render(" · ")
-	apply := s.key.Render("s") + s.dim.Render(" apply")
-	if m.dirty() {
-		apply = s.accentBold.Render("s apply")
+	for _, c := range []struct {
+		n    int
+		verb string
+		t    tone
+	}{{inst, "install", toneAccent}, {upd, "update", toneAccent}, {rm, "remove", toneErr}} {
+		if c.n > 0 {
+			parts = append(parts, s.tone(c.t).Render(fmt.Sprintf("%d to %s", c.n, c.verb)))
+		}
+	}
+	switch {
+	case m.dirty():
+		parts = append(parts, s.accentBold.Render("s apply"))
+	case !nothing:
+		parts = append(parts, s.key.Render("s")+s.dim.Render(" apply"))
 	}
 	last, lt := m.lastSyncText()
-	return " " + s.text.Render(fmt.Sprintf("%d selected", sel)) + sep +
-		s.tone(map[bool]tone{true: toneAccent, false: toneDim}[upd > 0]).Render(fmt.Sprintf("%d %s", upd, noun)) + sep +
-		apply + sep + s.tone(lt).Render(last)
+	parts = append(parts, s.tone(lt).Render(last))
+	return " " + strings.Join(parts, s.faint.Render(" · "))
 }
 
 // body is the tab content, help or the add dialog.

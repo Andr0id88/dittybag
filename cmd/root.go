@@ -78,7 +78,10 @@ type Deps struct {
 	Bootstrap func(ctx context.Context) error
 	Target    catalog.Target
 	LookPath  func(string) (string, error) // defaults to exec.LookPath
-	Runner    runner.Runner                // defaults to runner.New()
+	// SysLookPath finds a tool's copy on PATH that dittybag does not own;
+	// it defaults to walking $PATH past the store's links.
+	SysLookPath func(string) (string, error)
+	Runner      runner.Runner // defaults to runner.New()
 }
 
 // runner returns the configured Runner or the guarded production one.

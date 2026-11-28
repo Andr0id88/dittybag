@@ -89,7 +89,7 @@ go install github.com/Andr0id88/dittybag@latest
   [x] talosctl    1.11.x          1.11.3, 1.10.7     ↑ 1.11.5 available
   [ ] argocd      -                                  not installed
  ───────────────────────────────────────────────────────────────────────────────────────────
-  10 selected · 1 update · s apply · last sync 2h ago
+  1 to update · s apply · last sync 2h ago
 ```
 
 | Tab | What you manage |
@@ -101,7 +101,7 @@ go install github.com/Andr0id88/dittybag@latest
 
 Keys: `tab` or `1`-`4` switch tabs, `space` ticks, `/` filters, `enter` opens the version picker, `p` cycles the policy, `r` checks versions again, `s` reviews the plan, `?` shows help. Nothing changes until you press `s` and confirm. Unticking something that is installed removes it on apply, after a confirmation that lists exactly what goes.
 
-On the first run dittybag looks at what is already on the machine (CLIs on your PATH, krew plugins, helm repos and plugins) and ticks it, so the first screen shows your setup, not an empty list. On an empty machine it ticks a starter set: kubectl, helm, k9s and kubectx.
+On the first run dittybag looks at what is already on the machine (CLIs on your PATH, krew plugins, helm repos and plugins) and ticks it, so the first screen shows your setup, not an empty list. On an empty machine it ticks a starter set: kubectl, helm, k9s and kubectx. A CLI found outside dittybag shows as `3.19.0 (system)` under INSTALLED; ticked, its status says `will install 3.19.2 to ~/.local/bin`, and unticked it reads `on PATH, not managed`. The footer counts what apply would install, update and remove.
 
 ### Version picker and pinning
 

@@ -80,8 +80,9 @@ func testDeps(t *testing.T, cfgYAML string, src *fakeSrc) *Deps {
 	}
 	return &Deps{
 		Paths: p, Cfg: cfg, Catalog: cat, Store: store.Store{P: p}, Source: src,
-		Target:   catalog.Target{OS: "linux", Arch: "amd64"},
-		LookPath: func(string) (string, error) { return "", errors.New("not found") },
+		Target:      catalog.Target{OS: "linux", Arch: "amd64"},
+		LookPath:    func(string) (string, error) { return "", errors.New("not found") },
+		SysLookPath: func(string) (string, error) { return "", errors.New("not found") },
 	}
 }
 

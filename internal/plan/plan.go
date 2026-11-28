@@ -21,7 +21,27 @@ type CLIState struct {
 	// VersionedConflicts are unowned versioned names (talosctl-1-11-3) in the
 	// bin dir, keyed by dashed version; they block installing that version.
 	VersionedConflicts map[string][]string
-	Err                error
+	// System is the copy found on PATH outside dittybag's links, if any.
+	System *SystemCopy
+	Err    error
+}
+
+// SystemCopy is a tool binary on PATH that dittybag does not own.
+type SystemCopy struct {
+	Path    string
+	Version *version.V // nil when the version command gave no version
+}
+
+// Current is the version a policy resolves against: the active managed
+// version, else the system copy's, so track latest stays in its major.
+func (cs CLIState) Current() *version.V {
+	if cs.Active != nil {
+		return cs.Active
+	}
+	if cs.System != nil {
+		return cs.System.Version
+	}
+	return nil
 }
 
 // State is the observed machine. A section with an Err carries no data.
@@ -216,7 +236,7 @@ func buildCLIs(p *Plan, cfg *config.Config, st State, mode Mode, rm Removals) {
 			continue
 		}
 		pol := cfg.CLIs[name]
-		target, newer, ok := pol.Resolve(cs.Available, cs.Active)
+		target, newer, ok := pol.Resolve(cs.Available, cs.Current())
 		if !ok {
 			p.Errors = append(p.Errors, fmt.Errorf("%s: no release matches %s", name, describe(pol)))
 			continue

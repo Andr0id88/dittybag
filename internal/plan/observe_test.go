@@ -3,6 +3,8 @@ package plan
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -54,7 +56,7 @@ func TestObserveRecordsHelmError(t *testing.T) {
 		"helm repo list -o json": {Stderr: "Error: boom", Err: errors.New("exit 1")},
 	}}
 	cfg := &config.Config{Version: 1}
-	st := Observe(context.Background(), cfg, cat, testStore(t), &fakeSrc{called: map[string]bool{}}, nil, &helm.Helm{R: f, Bin: "/b/helm"}, noPath)
+	st := Observe(context.Background(), cfg, cat, testStore(t), &fakeSrc{called: map[string]bool{}}, nil, &helm.Helm{R: f, Bin: "/b/helm"}, noPath, nil)
 	if st.HelmErr == nil || st.HelmRepos != nil {
 		t.Fatalf("%v %v", st.HelmErr, st.HelmRepos)
 	}
@@ -68,7 +70,7 @@ func TestObserveOnlyFetchesConfiguredAndFlagsUnknown(t *testing.T) {
 	src := &fakeSrc{called: map[string]bool{}}
 	cfg := &config.Config{Version: 1, CLIs: map[string]config.Policy{
 		"k9s": {Kind: config.TrackLatest}, "nosuchtool": {Kind: config.TrackLatest}}}
-	st := Observe(context.Background(), cfg, cat, testStore(t), src, nil, nil, noPath)
+	st := Observe(context.Background(), cfg, cat, testStore(t), src, nil, nil, noPath, nil)
 	if len(src.called) != 1 || !src.called["k9s"] {
 		t.Fatalf("fetched %v", src.called)
 	}
@@ -90,7 +92,7 @@ func TestObserveSourceErrorAndLookPath(t *testing.T) {
 		}
 		return "", errors.New("no")
 	}
-	st := Observe(context.Background(), cfg, cat, testStore(t), src, nil, nil, lp)
+	st := Observe(context.Background(), cfg, cat, testStore(t), src, nil, nil, lp, nil)
 	if st.CLIs["k9s"].Err == nil || !st.HaveHelm || st.HaveKubectl {
 		t.Fatalf("%+v", st)
 	}
@@ -100,7 +102,7 @@ func TestObservePinnedSkipsVersionFetch(t *testing.T) {
 	cat, _ := catalog.Load()
 	src := &fakeSrc{called: map[string]bool{}, err: errors.New("rate limited")}
 	cfg := &config.Config{Version: 1, CLIs: map[string]config.Policy{"k9s": {Kind: config.Pin, Pin: v("0.50.6")}}}
-	st := Observe(context.Background(), cfg, cat, testStore(t), src, nil, nil, noPath)
+	st := Observe(context.Background(), cfg, cat, testStore(t), src, nil, nil, noPath, nil)
 	if st.CLIs["k9s"].Err != nil || src.called["k9s"] {
 		t.Fatalf("%+v called=%v", st.CLIs["k9s"], src.called)
 	}
@@ -146,7 +148,7 @@ func TestObserveFetchesConcurrently(t *testing.T) {
 		cfg.CLIs[n] = config.Policy{Kind: config.TrackLatest}
 	}
 	start := time.Now()
-	st := Observe(context.Background(), cfg, cat, testStore(t), src, nil, nil, noPath)
+	st := Observe(context.Background(), cfg, cat, testStore(t), src, nil, nil, noPath, nil)
 	if el := time.Since(start); el >= 3*delay {
 		t.Fatalf("4 fetches took %v, want about one delay (%v)", el, delay)
 	}
@@ -164,8 +166,88 @@ func TestObserveFetchesConcurrently(t *testing.T) {
 		cfg.CLIs[n] = config.Policy{Kind: config.TrackLatest}
 	}
 	src = &slowSrc{delay: 50 * time.Millisecond}
-	Observe(context.Background(), cfg, cat, testStore(t), src, nil, nil, noPath)
+	Observe(context.Background(), cfg, cat, testStore(t), src, nil, nil, noPath, nil)
 	if got := src.max.Load(); got != 4 {
 		t.Fatalf("max concurrent fetches = %d, want 4", got)
+	}
+}
+
+// sysLook finds the named binaries under dir.
+func sysLook(dir string, names ...string) func(string) (string, error) {
+	return func(n string) (string, error) {
+		for _, x := range names {
+			if x == n {
+				return dir + "/" + n, nil
+			}
+		}
+		return "", errors.New("not found")
+	}
+}
+
+func TestObserveDetectsSystemCopy(t *testing.T) {
+	cat, _ := catalog.Load()
+	f := &runner.Fake{Results: map[string]runner.Result{
+		"helm version --short":     {Stdout: "v3.19.0+g3d8990f\n"},
+		"k9s version --short":      {Stdout: "garbage\n"},
+		"kubectl version --client": {Err: errors.New("exit 1")},
+	}}
+	cfg := &config.Config{Version: 1, CLIs: map[string]config.Policy{"helm": {Kind: config.TrackMinor, Major: 3, Minor: 19}}}
+	sys := &SystemProbe{R: f, LookPath: sysLook("/usr/local/bin", "helm", "k9s", "kubectl")}
+	st := Observe(context.Background(), cfg, cat, testStore(t), &fakeSrc{called: map[string]bool{}}, nil, nil, noPath, sys)
+	helm := st.CLIs["helm"]
+	if helm.Err != nil || helm.System == nil || helm.System.Path != "/usr/local/bin/helm" ||
+		helm.System.Version == nil || helm.System.Version.String() != "3.19.0" {
+		t.Fatalf("helm: %+v sys=%+v", helm, helm.System)
+	}
+	// Unticked tools with a system copy are reported too; an unreadable
+	// version leaves Version nil and is not an error.
+	for _, n := range []string{"k9s", "kubectl"} {
+		cs, ok := st.CLIs[n]
+		if !ok || cs.Err != nil || cs.System == nil || cs.System.Version != nil {
+			t.Fatalf("%s: %+v present=%v", n, cs, ok)
+		}
+	}
+	if _, ok := st.CLIs["stern"]; ok {
+		t.Fatal("stern reported without a system copy")
+	}
+}
+
+func TestObserveIgnoresOwnedSystemCopy(t *testing.T) {
+	cat, _ := catalog.Load()
+	s := testStore(t)
+	tool, _ := cat.Get("k9s")
+	ver := v("0.50.6")
+	dir := s.P.ToolDir("k9s", ver.String())
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "k9s"), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(s.P.Bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Activate(tool, ver); err != nil {
+		t.Fatal(err)
+	}
+	f := &runner.Fake{Results: map[string]runner.Result{}}
+	sys := &SystemProbe{R: f, LookPath: sysLook(s.P.Bin, "k9s")}
+	cfg := &config.Config{Version: 1, CLIs: map[string]config.Policy{"k9s": {Kind: config.Pin, Pin: ver}}}
+	st := Observe(context.Background(), cfg, cat, s, &fakeSrc{called: map[string]bool{}}, nil, nil, noPath, sys)
+	if cs := st.CLIs["k9s"]; cs.System != nil || cs.Err != nil {
+		t.Fatalf("owned link reported as system copy: %+v", cs)
+	}
+	if len(f.Calls) != 0 {
+		t.Fatalf("ran %v", f.Calls)
+	}
+}
+
+func TestObserveSystemLookupErrorIsNotAnError(t *testing.T) {
+	cat, _ := catalog.Load()
+	sys := &SystemProbe{R: &runner.Fake{}, LookPath: func(string) (string, error) { return "", errors.New("permission denied") }}
+	cfg := &config.Config{Version: 1, CLIs: map[string]config.Policy{"k9s": {Kind: config.Pin, Pin: v("0.50.6")}}}
+	st := Observe(context.Background(), cfg, cat, testStore(t), &fakeSrc{called: map[string]bool{}}, nil, nil, noPath, sys)
+	if cs := st.CLIs["k9s"]; cs.System != nil || cs.Err != nil {
+		t.Fatalf("%+v", cs)
 	}
 }

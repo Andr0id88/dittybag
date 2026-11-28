@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/Andr0id88/dittybag/internal/helm"
 	"github.com/Andr0id88/dittybag/internal/krew"
 	"github.com/Andr0id88/dittybag/internal/plan"
+	"github.com/Andr0id88/dittybag/internal/probe"
 	"github.com/Andr0id88/dittybag/internal/tui"
 	"github.com/Andr0id88/dittybag/internal/version"
 )
@@ -90,6 +92,29 @@ func (d *Deps) lookPath() func(string) (string, error) {
 		return d.LookPath
 	}
 	return exec.LookPath
+}
+
+// sysLookPath returns the configured SysLookPath, or a walk of $PATH that
+// skips links dittybag owns, so a system copy behind the bin dir is found.
+func (d *Deps) sysLookPath() func(string) (string, error) {
+	if d.SysLookPath != nil {
+		return d.SysLookPath
+	}
+	return probe.LookPath(os.Getenv("PATH"), d.Store.Owned)
+}
+
+// tildePath shows p with a leading home dir as "~".
+func tildePath(p, home string) string {
+	if home == "" {
+		return p
+	}
+	if p == home {
+		return "~"
+	}
+	if rel, ok := strings.CutPrefix(p, strings.TrimSuffix(home, string(filepath.Separator))+string(filepath.Separator)); ok {
+		return "~" + string(filepath.Separator) + rel
+	}
+	return p
 }
 
 // observableBin is bin when it exists, else name found on PATH, else "". A
@@ -164,9 +189,11 @@ func tuiDeps(ctx context.Context, d *Deps, firstRun bool, adopted []string) tui.
 	return tui.Deps{
 		Context: ctx,
 		Config:  d.Cfg, FirstRun: firstRun, Adopted: adopted, Catalog: d.Catalog,
+		BinDir: tildePath(d.Paths.Bin, d.Paths.Home),
 		Observe: func(ctx context.Context, cfg *config.Config) plan.State {
 			dd := d.withConfig(cfg)
-			return plan.Observe(ctx, cfg, dd.Catalog, dd.Store, dd.Source, observableKrew(dd), observableHelm(dd), dd.lookPath())
+			sys := &plan.SystemProbe{R: dd.runner(), LookPath: dd.sysLookPath()}
+			return plan.Observe(ctx, cfg, dd.Catalog, dd.Store, dd.Source, observableKrew(dd), observableHelm(dd), dd.lookPath(), sys)
 		},
 		KrewIndex: func(ctx context.Context) ([]krew.IndexEntry, error) {
 			k := observableKrew(cur())

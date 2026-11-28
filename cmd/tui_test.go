@@ -10,6 +10,7 @@ import (
 	"github.com/Andr0id88/dittybag/internal/apply"
 	"github.com/Andr0id88/dittybag/internal/config"
 	"github.com/Andr0id88/dittybag/internal/plan"
+	"github.com/Andr0id88/dittybag/internal/runner"
 )
 
 func TestRootWithoutTerminal(t *testing.T) {
@@ -125,5 +126,37 @@ func TestTUIDepsVersions(t *testing.T) {
 	}
 	if _, err := td.Versions(context.Background(), "nosuchtool"); err == nil {
 		t.Fatal("unknown tool gave no error")
+	}
+}
+
+func TestTUIDepsObserveSystemCopy(t *testing.T) {
+	d := testDeps(t, k9sLatest, &fakeSrc{versions: map[string][]string{"k9s": {"0.50.6"}}})
+	d.SysLookPath = func(n string) (string, error) {
+		if n == "k9s" {
+			return "/usr/bin/k9s", nil
+		}
+		return "", errors.New("not found")
+	}
+	d.Runner = &runner.Fake{Results: map[string]runner.Result{"k9s version --short": {Stdout: "Version v0.50.3\n"}}}
+	td := tuiDeps(context.Background(), d, false, nil)
+	cs := td.Observe(context.Background(), td.Config).CLIs["k9s"]
+	if cs.System == nil || cs.System.Path != "/usr/bin/k9s" || cs.System.Version == nil || cs.System.Version.String() != "0.50.3" {
+		t.Fatalf("k9s state = %+v", cs)
+	}
+	if td.BinDir != "~/bin" {
+		t.Fatalf("BinDir = %q", td.BinDir)
+	}
+}
+
+func TestTildePath(t *testing.T) {
+	for _, c := range [][3]string{
+		{"/home/u/.local/bin", "/home/u", "~/.local/bin"},
+		{"/home/u", "/home/u", "~"},
+		{"/home/user2/bin", "/home/u", "/home/user2/bin"},
+		{"/opt/bin", "", "/opt/bin"},
+	} {
+		if got := tildePath(c[0], c[1]); got != c[2] {
+			t.Errorf("tildePath(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
+		}
 	}
 }

@@ -354,3 +354,21 @@ func TestVersionedConflictIgnoredWhenNotInstalling(t *testing.T) {
 	}}}
 	eq(t, lines(Build(cfg, st, Sync, Removals{})), "activated talosctl 1.11.3")
 }
+
+// A first install under track latest stays in the system copy's major, as
+// the TUI's "will install" status promises.
+func TestBuildLatestStaysInSystemMajor(t *testing.T) {
+	sv := v("3.19.0")
+	cfg := &config.Config{Version: 1, CLIs: map[string]config.Policy{"helm": {Kind: config.TrackLatest}}}
+	st := State{CLIs: map[string]CLIState{"helm": {
+		Available: vs("4.0.1", "3.19.2", "3.19.0"),
+		System:    &SystemCopy{Path: "/usr/local/bin/helm", Version: &sv},
+	}}}
+	p := Build(cfg, st, Apply, Removals{})
+	if len(p.Errors) != 0 || len(p.Actions) != 2 || p.Actions[0].Kind != InstallCLI || p.Actions[0].To != "3.19.2" {
+		t.Fatalf("%+v", p)
+	}
+	if len(p.Notices) != 1 || !strings.Contains(p.Notices[0], "4.0.1") {
+		t.Fatalf("notices %v", p.Notices)
+	}
+}

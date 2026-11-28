@@ -446,7 +446,7 @@ func TestFirstRunBanner(t *testing.T) {
 	d.Config.Krew.Plugins = []string{"neat"}
 	m := newTestModel(t, d, st)
 	v := strings.Join(strings.Fields(plain(view(m))), " ")
-	if !strings.Contains(v, "First run: found 2 tools already on this machine and ticked them. Review and press s to apply.") {
+	if !strings.Contains(v, "First run: found 1 CLI and 1 krew plugin on this machine. Nothing changes until you press s.") {
 		t.Fatalf("no first-run banner:\n%s", view(m))
 	}
 	if !strings.Contains(view(m), "adopted") {
@@ -471,8 +471,8 @@ func TestFilter(t *testing.T) {
 
 func TestFooter(t *testing.T) {
 	d, st := kubectlInstalled(t)
-	v := view(newTestModel(t, d, st))
-	if !strings.Contains(v, "2 selected") || !strings.Contains(v, "s apply") || !strings.Contains(v, "last sync never") {
+	v := plain(view(newTestModel(t, d, st)))
+	if !strings.Contains(v, "1 to install · s apply · last sync never") {
 		t.Fatalf("footer:\n%s", v)
 	}
 }
@@ -490,7 +490,7 @@ func TestStatuses(t *testing.T) {
 		"kubectl": {Conflicts: []string{"/home/u/.local/bin/kubectl"}},
 	}}
 	v := view(newTestModel(t, Deps{Config: cfg}, st))
-	for _, want := range []string{"↑ 3.19.2 available", "✓ up to date", "not managed: /home/u/.local/bin/kube", "1 update"} {
+	for _, want := range []string{"↑ 3.19.2 available", "✓ up to date", "not managed: /home/u/.local/bin/kube", "1 to update"} {
 		if !strings.Contains(v, want) {
 			t.Fatalf("missing %q:\n%s", want, v)
 		}
@@ -655,4 +655,131 @@ func TestInstalledColumnNewestFirst(t *testing.T) {
 	if got := r.cells[1].text; got != "1.34.2, 1.35.0, 1.33.1" {
 		t.Fatalf("installed = %q, want active then newest first", got)
 	}
+}
+
+func TestFirstRunBannerCounts(t *testing.T) {
+	for _, c := range []struct {
+		adopted []string
+		want    string
+	}{
+		{[]string{"cli:kubectl"}, "First run: found 1 CLI on this machine. Nothing changes until you press s."},
+		{[]string{"cli:helm", "cli:kubectl", "krew:neat", "helm-repo:a", "helm-repo:b"},
+			"First run: found 2 CLIs, 1 krew plugin and 2 helm repos on this machine. Nothing changes until you press s."},
+		{[]string{"cli:helm", "krew:a", "krew:b", "helm-repo:a", "helm-plugin:diff"},
+			"First run: found 1 CLI, 2 krew plugins, 1 helm repo and 1 helm plugin on this machine. Nothing changes until you press s."},
+		{[]string{"helm-repo:a", "helm-repo:b"}, "First run: found 2 helm repos on this machine. Nothing changes until you press s."},
+		{nil, "First run: nothing found on this machine, so a starter set is ticked. Review and press s to apply."},
+	} {
+		d, st := kubectlInstalled(t)
+		d.FirstRun = true
+		d.Adopted = c.adopted
+		v := strings.Join(strings.Fields(plain(view(newTestModel(t, d, st)))), " ")
+		if !strings.Contains(v, c.want) {
+			t.Fatalf("%v: want %q in\n%s", c.adopted, c.want, v)
+		}
+	}
+}
+
+// systemState: helm and kubectl adopted from system copies, nothing managed
+// yet; k9s on PATH but not ticked; stern managed with a system copy too.
+func systemState(t *testing.T) (Deps, plan.State) {
+	h0, h2 := mustV(t, "3.19.0"), mustV(t, "3.19.2")
+	s1 := mustV(t, "1.31.0")
+	cfg := &config.Config{Version: 1, CLIs: map[string]config.Policy{
+		"helm":  {Kind: config.TrackMinor, Major: 3, Minor: 19},
+		"stern": {Kind: config.TrackMinor, Major: 1, Minor: 31},
+	}}
+	st := plan.State{CLIs: map[string]plan.CLIState{
+		"helm": {Available: []version.V{h2, h0}, System: &plan.SystemCopy{Path: "/usr/local/bin/helm", Version: &h0}},
+		"k9s":  {System: &plan.SystemCopy{Path: "/usr/bin/k9s"}},
+		"stern": {Installed: []version.V{s1}, Active: &s1, Available: []version.V{s1},
+			System: &plan.SystemCopy{Path: "/usr/bin/stern", Version: &s1}},
+	}, HaveHelm: true}
+	return Deps{Config: cfg, BinDir: "~/.local/bin", Adopted: []string{"cli:helm"}, FirstRun: true}, st
+}
+
+func rowCells(t *testing.T, m Model, name string) []cell {
+	t.Helper()
+	for _, r := range m.cliRows() {
+		if r.name == name {
+			return r.cells
+		}
+	}
+	t.Fatalf("no row %s", name)
+	return nil
+}
+
+func TestSystemCopyStatuses(t *testing.T) {
+	d, st := systemState(t)
+	m := newTestModel(t, d, st)
+	for _, c := range []struct{ name, installed, status string }{
+		{"helm", "3.19.0 (system)", "will install 3.19.2 to ~/.local/bin"},
+		{"k9s", "(system)", "on PATH, not managed"},
+		{"stern", "1.31.0 + system", "✓ up to date"},
+		{"argocd", "", "not installed"},
+	} {
+		cells := rowCells(t, m, c.name)
+		if cells[1].text != c.installed || cells[2].text != c.status {
+			t.Errorf("%s: INSTALLED %q STATUS %q, want %q %q", c.name, cells[1].text, cells[2].text, c.installed, c.status)
+		}
+	}
+	if c := rowCells(t, m, "k9s")[2]; c.tone != toneDim {
+		t.Errorf("k9s tone %v, want dim", c.tone)
+	}
+	v := plain(view(m))
+	for _, want := range []string{"3.19.0 (system)", "will install 3.19.2 to ~/.local/bin", "on PATH, not managed", "1 to install"} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("missing %q:\n%s", want, v)
+		}
+	}
+
+	// While versions load the target is unknown.
+	loading := plan.State{CLIs: map[string]plan.CLIState{"helm": {System: st.CLIs["helm"].System}}}
+	m = newTestModel(t, d, loading)
+	m.loading = true
+	if c := rowCells(t, m, "helm")[2]; c.text != "checking..." {
+		t.Fatalf("loading: %q", c.text)
+	}
+
+	// No matching release keeps the existing error text.
+	st.CLIs["helm"] = plan.CLIState{Available: []version.V{mustV(t, "3.18.0")}, System: st.CLIs["helm"].System}
+	if c := rowCells(t, newTestModel(t, d, st), "helm")[2]; c.text != "no release matches 3.19.x" {
+		t.Fatalf("no match: %q", c.text)
+	}
+}
+
+func TestFooterCounts(t *testing.T) {
+	// kubectl installed and current, k9s to install.
+	d, st := kubectlInstalled(t)
+	m := newTestModel(t, d, st)
+	if v := plain(view(m)); !strings.Contains(v, " 1 to install · s apply · last sync never") {
+		t.Fatalf("install:\n%s", v)
+	}
+	// Unticking kubectl removes it (one tool, however many actions).
+	st.CLIs["kubectl"] = plan.CLIState{Installed: []version.V{mustV(t, "1.34.2"), mustV(t, "1.33.0")}, Active: st.CLIs["kubectl"].Active}
+	m = press(t, moveTo(t, newTestModel(t, d, st), "kubectl"), "space")
+	if v := plain(view(m)); !strings.Contains(v, " 1 to install · 1 to remove · ") {
+		t.Fatalf("remove:\n%s", v)
+	}
+	// An update of a managed tool, a krew plugin and a helm repo to install.
+	a, b := mustV(t, "0.50.5"), mustV(t, "0.50.6")
+	st.CLIs["k9s"] = plan.CLIState{Installed: []version.V{a}, Active: &a, Available: []version.V{b, a}}
+	st.CLIs["kubectl"] = kubectlState(t)
+	st.KrewPresent, st.HaveHelm = true, true
+	d.Config.Krew.Plugins = []string{"neat"}
+	d.Config.Helm.Repos = map[string]string{"x": "https://x.example"}
+	if v := plain(view(newTestModel(t, d, st))); !strings.Contains(v, " 2 to install · 1 to update · ") {
+		t.Fatalf("update:\n%s", v)
+	}
+	// Nothing to do.
+	d, st = kubectlInstalled(t)
+	delete(d.Config.CLIs, "k9s")
+	if v := plain(view(newTestModel(t, d, st))); !strings.Contains(v, " nothing to apply · last sync never") {
+		t.Fatalf("nothing:\n%s", v)
+	}
+}
+
+func kubectlState(t *testing.T) plan.CLIState {
+	v := mustV(t, "1.34.2")
+	return plan.CLIState{Installed: []version.V{v}, Active: &v}
 }

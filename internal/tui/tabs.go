@@ -146,6 +146,21 @@ func versionsLabel(cs plan.CLIState) string {
 	return strings.Join(out, ", ")
 }
 
+// installedLabel is the INSTALLED cell: managed versions, then the system
+// copy as "<version> (system)" alone or "+ system" after managed ones.
+func installedLabel(cs plan.CLIState) string {
+	label := versionsLabel(cs)
+	switch {
+	case cs.System == nil:
+		return label
+	case label != "":
+		return label + " + system"
+	case cs.System.Version != nil:
+		return cs.System.Version.String() + " (system)"
+	}
+	return "(system)"
+}
+
 func (m Model) rows(tab int) []row {
 	switch tab {
 	case tabCLIs:
@@ -188,7 +203,7 @@ func (m Model) cliRows() []row {
 		st.suffix = m.adoptedSuffix(k)
 		out = append(out, row{
 			key: k, name: name, ticked: ticked, desc: desc[name],
-			cells: []cell{policy, {text: versionsLabel(cs), tone: toneDim}, st},
+			cells: []cell{policy, {text: installedLabel(cs), tone: toneDim}, st},
 		})
 	}
 	return out
@@ -210,6 +225,8 @@ func (m Model) cliStatus(k itemKey, pol config.Policy, ticked bool, cs plan.CLIS
 			return cell{text: "installed, not in config", tone: toneDim}
 		case len(cs.Conflicts) > 0:
 			return cell{text: "not managed: " + cs.Conflicts[0], tone: toneFaint}
+		case cs.System != nil:
+			return cell{text: "on PATH, not managed", tone: toneDim}
 		}
 		return cell{text: "not installed", tone: toneFaint}
 	}
@@ -219,15 +236,14 @@ func (m Model) cliStatus(k itemKey, pol config.Policy, ticked bool, cs plan.CLIS
 	if len(cs.Conflicts) > 0 {
 		return cell{text: "not managed: " + cs.Conflicts[0], tone: toneWarn}
 	}
-	if !installed {
-		return cell{text: "not installed", tone: toneText}
-	}
-	target, newer, ok := pol.Resolve(cs.Available, cs.Active)
+	target, newer, ok := pol.Resolve(cs.Available, cs.Current())
 	switch {
 	case !ok && len(cs.Available) == 0:
 		return cell{text: "versions not checked, press r", tone: toneDim}
 	case !ok:
 		return cell{text: "no release matches " + policyLabel(pol), tone: toneErr}
+	case !installed:
+		return cell{text: m.willInstall(target), tone: toneText}
 	case cs.Active == nil:
 		return cell{text: "inactive, " + target.String() + " on apply", tone: toneAccent}
 	case *cs.Active == target && newer != nil:
@@ -238,6 +254,14 @@ func (m Model) cliStatus(k itemKey, pol config.Policy, ticked bool, cs plan.CLIS
 		return cell{text: "↑ " + target.String() + " available", tone: toneAccent}
 	}
 	return cell{text: "→ " + target.String() + " on apply", tone: toneAccent}
+}
+
+// willInstall is the status of a ticked CLI with nothing managed yet.
+func (m Model) willInstall(target version.V) string {
+	if m.d.BinDir == "" {
+		return "will install " + target.String()
+	}
+	return "will install " + target.String() + " to " + m.d.BinDir
 }
 
 // untickedStatus is the status of an unticked row: removal when it was unticked

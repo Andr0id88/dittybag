@@ -30,6 +30,8 @@ type Deps struct {
 	Observe   func(ctx context.Context, cfg *config.Config) plan.State
 	KrewIndex func(ctx context.Context) ([]krew.IndexEntry, error)
 	Catalog   *catalog.Catalog
+	// BinDir is where dittybag installs CLIs, as shown to the user (~ for $HOME).
+	BinDir string
 	// Apply runs a plan under the sync lock. The error is apply.ErrLocked or
 	// a setup failure; per-action failures are in the Result. Call it only
 	// after SaveConfig: it resolves helm and krew from the last saved config.
