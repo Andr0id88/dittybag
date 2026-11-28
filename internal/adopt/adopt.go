@@ -5,47 +5,15 @@ package adopt
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"sort"
-	"strconv"
-	"time"
 
 	"github.com/Andr0id88/dittybag/internal/catalog"
 	"github.com/Andr0id88/dittybag/internal/config"
 	"github.com/Andr0id88/dittybag/internal/helm"
 	"github.com/Andr0id88/dittybag/internal/krew"
+	"github.com/Andr0id88/dittybag/internal/probe"
 	"github.com/Andr0id88/dittybag/internal/runner"
 )
-
-// versionTimeout bounds each tool's version command so a hung tool cannot
-// hang first run.
-var versionTimeout = 5 * time.Second
-
-var versionRe = regexp.MustCompile(`v?(\d+)\.(\d+)\.(\d+)`)
-
-// detect runs the tool's version command and returns major and minor of the
-// first version found in stdout, then stderr.
-func detect(ctx context.Context, r runner.Runner, path string, args []string) (major, minor int, ok bool) {
-	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
-	defer cancel()
-	stdout, stderr, err := r.Run(ctx, nil, path, args...)
-	if err != nil {
-		return 0, 0, false
-	}
-	for _, out := range [][]byte{stdout, stderr} {
-		if m := versionRe.FindSubmatch(out); m != nil {
-			major, _ = strconv.Atoi(string(m[1]))
-			minor, _ = strconv.Atoi(string(m[2]))
-			if major == 0 && minor == 0 {
-				// Source builds print v0.0.0+unknown; no 0.0.x release exists,
-				// so tracking it would fail every sync.
-				return 0, 0, false
-			}
-			return major, minor, true
-		}
-	}
-	return 0, 0, false
-}
 
 // Adopt returns a config describing the machine and the sorted list of what
 // was adopted ("cli:kubectl", "krew:neat", "helm-repo:x", "helm-plugin:y").
@@ -65,11 +33,11 @@ func Adopt(ctx context.Context, cat *catalog.Catalog, r runner.Runner, lookPath 
 		if err != nil {
 			continue
 		}
-		major, minor, ok := detect(ctx, r, path, t.VersionArgs)
+		v, ok := probe.Version(ctx, r, path, t.VersionArgs)
 		if !ok {
 			continue
 		}
-		cfg.CLIs[t.Name] = config.Policy{Kind: config.TrackMinor, Major: major, Minor: minor}
+		cfg.CLIs[t.Name] = config.Policy{Kind: config.TrackMinor, Major: v.Major, Minor: v.Minor}
 		adopted = append(adopted, "cli:"+t.Name)
 	}
 

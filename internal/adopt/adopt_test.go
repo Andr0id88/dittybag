@@ -11,6 +11,7 @@ import (
 	"github.com/Andr0id88/dittybag/internal/config"
 	"github.com/Andr0id88/dittybag/internal/helm"
 	"github.com/Andr0id88/dittybag/internal/krew"
+	"github.com/Andr0id88/dittybag/internal/probe"
 	"github.com/Andr0id88/dittybag/internal/runner"
 )
 
@@ -162,9 +163,9 @@ func (hangRunner) Run(ctx context.Context, _ []string, _ string, _ ...string) ([
 }
 
 func TestAdoptHungToolTimesOut(t *testing.T) {
-	old := versionTimeout
-	versionTimeout = 50 * time.Millisecond
-	defer func() { versionTimeout = old }()
+	old := probe.Timeout
+	probe.Timeout = 50 * time.Millisecond
+	defer func() { probe.Timeout = old }()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

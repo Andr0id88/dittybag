@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // Runner runs one command. env entries are appended to os.Environ(); name
@@ -203,7 +204,10 @@ type Result struct {
 // Fake is a test Runner. Results is keyed by filepath.Base(name) + " " +
 // strings.Join(args, " "); Calls records every key. OnRun, if set, is
 // called before the lookup so tests can inspect env and the real name.
+// Run and RunStdin are safe for concurrent use; OnRun is called under the
+// same lock.
 type Fake struct {
+	mu      sync.Mutex
 	Results map[string]Result
 	Calls   []string
 	Stdin   map[string][]byte // what RunStdin was given, keyed like Results
@@ -216,6 +220,12 @@ func keyOf(name string, args []string) string {
 
 // Run implements Runner.
 func (f *Fake) Run(ctx context.Context, env []string, name string, args ...string) ([]byte, []byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.run(env, name, args)
+}
+
+func (f *Fake) run(env []string, name string, args []string) ([]byte, []byte, error) {
 	key := keyOf(name, args)
 	f.Calls = append(f.Calls, key)
 	if f.OnRun != nil {
@@ -230,10 +240,12 @@ func (f *Fake) Run(ctx context.Context, env []string, name string, args ...strin
 
 // RunStdin implements StdinRunner and records stdin in Stdin.
 func (f *Fake) RunStdin(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, []byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	key := keyOf(name, args)
 	if f.Stdin == nil {
 		f.Stdin = map[string][]byte{}
 	}
 	f.Stdin[key] = append([]byte(nil), stdin...)
-	return f.Run(ctx, nil, name, args...)
+	return f.run(nil, name, args)
 }
