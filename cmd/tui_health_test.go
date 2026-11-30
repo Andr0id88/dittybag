@@ -146,15 +146,18 @@ func TestTUIDepsTakeoverPlan(t *testing.T) {
 	d, old, env := shadowFixture(t)
 	td := tuiDepsEnv(context.Background(), d, false, nil, func(k string) string { return env[k] })
 	text, err := td.TakeoverPlan(context.Background())
-	if err != nil || !strings.Contains(text, "# 1. Manual installs\nrm "+old+"\n") {
-		t.Fatalf("err %v text:\n%s", err, text)
+	if err != nil || !strings.Contains(text.Text, "# 1. Manual installs\nrm "+old+"\n") {
+		t.Fatalf("err %v text:\n%v", err, text)
+	}
+	if text.Commands != "rm "+old+"\n" {
+		t.Fatalf("commands: %q", text.Commands)
 	}
 	if _, err := os.Stat(old); err != nil {
 		t.Fatalf("takeover touched %s", old)
 	}
 	env["PATH"] = d.Paths.Bin
-	if text, err = td.TakeoverPlan(context.Background()); err != nil || !strings.HasPrefix(text, "Nothing to take over") {
-		t.Fatalf("err %v text %q", err, text)
+	if text, err = td.TakeoverPlan(context.Background()); err != nil || !strings.HasPrefix(text.Text, "Nothing to take over") {
+		t.Fatalf("err %v text %v", err, text)
 	}
 }
 

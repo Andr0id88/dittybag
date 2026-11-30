@@ -34,6 +34,8 @@ type Config struct {
 
 // KrewConfig lists wanted krew plugins.
 type KrewConfig struct {
+	// Enabled allows installing the manager before selecting any plugins.
+	Enabled bool     `yaml:"enabled,omitempty"`
 	Plugins []string `yaml:"plugins,omitempty"`
 }
 
@@ -144,6 +146,15 @@ func Load(path string) (*Config, error) {
 	dec.KnownFields(true)
 	if err := dec.Decode(&raw); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("%s: %v: %w", path, err, ErrInvalid)
+	}
+	// A config is exactly one YAML document. Silently ignoring a second
+	// document would turn an import or hand edit into a partial selection.
+	var extra yaml.Node
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return nil, fmt.Errorf("%s: trailing YAML: %v: %w", path, err, ErrInvalid)
+		}
+		return nil, fmt.Errorf("%s: expected one YAML document: %w", path, ErrInvalid)
 	}
 	c := &Config{Version: raw.Version, BinDir: raw.BinDir, Krew: raw.Krew, Helm: raw.Helm}
 	if raw.MinAge.Kind != 0 {

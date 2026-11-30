@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -13,13 +12,15 @@ import (
 // takeoverView is the screen showing `kgear takeover`'s commands. It
 // only shows and copies them: kgear never runs them.
 type takeoverView struct {
-	back    mode // where esc returns
-	loading bool
-	text    string // the takeover.Render block
-	err     error
-	offset  int
-	seq     int
-	cancel  context.CancelFunc // stops the owner probes of the open screen
+	back     mode // where esc returns
+	loading  bool
+	text     string // annotated display
+	commands string // runnable commands only
+	complete bool
+	err      error
+	offset   int
+	seq      int
+	cancel   context.CancelFunc // stops the owner probes of the open screen
 }
 
 // stop cancels the owner probes still running.
@@ -32,9 +33,11 @@ func (v *takeoverView) stop() {
 
 // takeoverMsg is the outcome of the owner probes.
 type takeoverMsg struct {
-	seq  int
-	text string
-	err  error
+	seq      int
+	text     string
+	commands string
+	complete bool
+	err      error
 }
 
 // errNoBlock is a plan that came back empty: an error, never an empty block.
@@ -55,8 +58,8 @@ func (m Model) openTakeover(back mode) (tea.Model, tea.Cmd) {
 	m.status = ""
 	seq := m.tk.seq
 	return m, tea.Batch(m.spin.Tick, func() tea.Msg {
-		text, err := tp(ctx)
-		return takeoverMsg{seq: seq, text: text, err: err}
+		block, err := tp(ctx)
+		return takeoverMsg{seq: seq, text: block.Text, commands: block.Commands, complete: block.Complete, err: err}
 	})
 }
 
@@ -66,12 +69,19 @@ func (m Model) gotTakeover(msg takeoverMsg) (tea.Model, tea.Cmd) {
 	}
 	m.tk.stop() // release the context
 	m.tk.loading = false
-	m.tk.text, m.tk.err = msg.text, msg.err
+	m.tk.text, m.tk.commands, m.tk.err = msg.text, msg.commands, msg.err
 	if msg.err == nil && strings.TrimSpace(msg.text) == "" {
 		m.tk.err = errNoBlock
 	}
+	m.tk.complete = m.tk.err == nil && msg.complete
 	if m.tk.err != nil {
-		m.tk.text = ""
+		m.tk.text, m.tk.commands = "", ""
+	}
+	if m.tk.complete {
+		m.run.takeover = hint{}
+		m.tkHint, m.tkHintKnown = hint{}, true
+		m.tkHintSeq++
+		return m.runDoctor(false)
 	}
 	return m, nil
 }
@@ -86,13 +96,14 @@ func (m Model) updateTakeover(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.tk.loading = false
 		m.mode = m.tk.back
 		m.status = ""
+	case "r":
+		return m.openTakeover(m.tk.back)
 	case "c":
-		if m.tk.text == "" {
+		if m.tk.commands == "" {
 			return m, nil
 		}
-		lines := strings.Count(strings.TrimRight(m.tk.text, "\n"), "\n") + 1
-		m.setStatus(fmt.Sprintf("copied %s; paste them in a shell", count(lines, "line", "lines")), toneAccent)
-		return m, tea.SetClipboard(m.tk.text)
+		m.setStatus("commands copied; review, then paste in a shell", toneAccent)
+		return m, tea.SetClipboard(m.tk.commands)
 	case "home", "g":
 		m.tk.offset = 0
 	case "end", "G":
@@ -111,7 +122,7 @@ func (m Model) updateTakeover(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 func (m Model) takeoverLines() []string {
 	s := m.sty
 	w := m.inner().w
-	out := []string{"  " + s.bold.Render("Remove the old copies"), ""}
+	out := []string{"  " + s.bold.Render("Finish handover to kgear"), ""}
 	switch {
 	case m.tk.loading:
 		return append(out, "  "+m.spin.View()+" "+s.dim.Render("checking who installed each copy..."))
@@ -120,7 +131,10 @@ func (m Model) takeoverLines() []string {
 		out = append(out, noteLinesN(s.err, oneLine(m.tk.err.Error()), w, 6)...)
 		return append(out, "", "  "+s.dim.Render("kgear takeover prints the same after quitting; esc goes back"))
 	}
-	out = append(out, noteLinesN(s.dim, "kgear never runs these. c copies them all; paste them in a shell.", w, 3)...)
+	if m.tk.complete {
+		return append(out, noteLinesN(s.ok, "Handover complete. "+strings.TrimSpace(m.tk.text), w, 4)...)
+	}
+	out = append(out, noteLinesN(s.dim, "Replacements are installed. kgear never runs these commands. Copy, review and run them in your shell, then press r to recheck.", w, 3)...)
 	out = append(out, "")
 	cw := max(10, w-4)
 	for _, l := range strings.Split(strings.TrimRight(m.tk.text, "\n"), "\n") {

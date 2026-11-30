@@ -22,6 +22,7 @@ import (
 	"github.com/Andr0id88/kgear/internal/doctor"
 	"github.com/Andr0id88/kgear/internal/krew"
 	"github.com/Andr0id88/kgear/internal/plan"
+	"github.com/Andr0id88/kgear/internal/takeover"
 	"github.com/Andr0id88/kgear/internal/version"
 )
 
@@ -98,7 +99,7 @@ type Deps struct {
 	Doctor func(ctx context.Context, scope doctor.Scope) ([]doctor.Check, error)
 	// TakeoverPlan renders `kgear takeover`'s block, probing who owns
 	// each old copy. The TUI only shows and copies it.
-	TakeoverPlan func(ctx context.Context) (string, error)
+	TakeoverPlan func(ctx context.Context) (takeover.Block, error)
 	// Open opens a URL in the browser through the guarded runner; an error
 	// (no opener, no display) makes the TUI show and copy the URL instead.
 	// nil always falls back.
@@ -366,7 +367,7 @@ func (m Model) Saved() *config.Config { return cloneConfig(m.saved) }
 func cloneConfig(c *config.Config) *config.Config {
 	out := &config.Config{Version: c.Version, BinDir: c.BinDir, MinAge: c.MinAge,
 		CLIs: map[string]config.Policy{},
-		Krew: config.KrewConfig{Plugins: slices.Clone(c.Krew.Plugins)},
+		Krew: config.KrewConfig{Enabled: c.Krew.Enabled, Plugins: slices.Clone(c.Krew.Plugins)},
 		Helm: config.HelmConfig{Repos: map[string]string{}, Plugins: map[string]string{}},
 	}
 	for k, v := range c.CLIs {
@@ -925,6 +926,10 @@ func (m Model) updateBrowse(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.startApply()
 	case "enter", "v":
 		switch m.tab {
+		case tabKrew:
+			if msg.String() == "enter" {
+				return m.setupKrew()
+			}
 		case tabCLIs:
 			return m.openPicker()
 		case tabHealth:
@@ -1068,7 +1073,7 @@ func (m *Model) untick(k itemKey) {
 		if k.name == "helm" && len(d.Helm.Repos)+len(d.Helm.Plugins) > 0 {
 			m.setStatus("helm repos and plugins need helm; they will fail on apply without it", toneWarn)
 		}
-		if k.name == "kubectl" && len(d.Krew.Plugins) > 0 {
+		if k.name == "kubectl" && (d.Krew.Enabled || len(d.Krew.Plugins) > 0) {
 			m.setStatus("krew plugins need kubectl; they will fail on apply without it", toneWarn)
 		}
 	case kindKrew:

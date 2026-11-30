@@ -197,6 +197,13 @@ func Build(cfg *config.Config, st State, mode Mode, rm Removals) Plan {
 	if mode == Sync {
 		rm = Removals{}
 	}
+	// A newly selected dependency may not be in the last observation yet.
+	if _, ok := cfg.CLIs["kubectl"]; ok {
+		st.HaveKubectl = true
+	}
+	if _, ok := cfg.CLIs["helm"]; ok {
+		st.HaveHelm = true
+	}
 	buildCLIs(&p, cfg, st, mode, rm)
 	buildKrew(&p, cfg, st, mode, rm)
 	buildHelm(&p, cfg, st, mode, rm)
@@ -289,10 +296,11 @@ func buildKrew(p *Plan, cfg *config.Config, st State, mode Mode, rm Removals) {
 	wanted := slices.Sorted(slices.Values(cfg.Krew.Plugins))
 	wanted = slices.Compact(wanted)
 	removing := mode == Apply && len(rm.KrewPlugins) > 0
-	if len(wanted) == 0 && !removing {
+	needed := cfg.Krew.Enabled || len(wanted) > 0
+	if !needed && !removing {
 		return
 	}
-	if len(wanted) > 0 && !st.HaveKubectl {
+	if needed && !st.HaveKubectl {
 		p.Errors = append(p.Errors, fmt.Errorf("krew needs kubectl"))
 		return
 	}
@@ -301,7 +309,7 @@ func buildKrew(p *Plan, cfg *config.Config, st State, mode Mode, rm Removals) {
 		return
 	}
 	if !st.KrewPresent {
-		if len(wanted) == 0 {
+		if !needed {
 			return
 		}
 		p.Actions = append(p.Actions, Action{Kind: BootstrapKrew})

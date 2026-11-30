@@ -105,7 +105,7 @@ func (m Model) computeCounts() applyCount {
 				removed[a.Name] = true
 				remove++
 			}
-		case plan.KrewInstall, plan.HelmPluginInstall:
+		case plan.BootstrapKrew, plan.KrewInstall, plan.HelmPluginInstall:
 			install++
 		case plan.HelmRepoAdd:
 			if _, have := m.st.HelmRepos[a.Name]; have {
@@ -738,7 +738,7 @@ func (m Model) listLines(l layout) []string {
 var emptyHints = [numTabs]struct{ what, key, after string }{
 	tabCLIs:    {"The CLIs kgear can install show up here.", "r", "to check this machine again"},
 	tabKrew:    {"Krew plugins add commands to kubectl.", "r", "to check again once the krew index is in"},
-	tabRepos:   {"Helm chart repos you add are kept on every apply.", "a", "to add one"},
+	tabRepos:   {"No Helm repositories yet. Add a name and chart repository URL.", "a", "to add a repository"},
 	tabPlugins: {"Helm plugins you add are kept on every apply.", "a", "to add one"},
 	tabHealth:  {"Health checks show up here.", "r", "to run them"},
 }
@@ -749,7 +749,7 @@ var emptyHints = [numTabs]struct{ what, key, after string }{
 func (m Model) emptyHintFits() bool {
 	switch m.tab {
 	case tabKrew:
-		return m.st.KrewErr == nil && m.krewIdxErr == nil && len(m.notes(m.tab, nil, m.inner().w)) == 0
+		return m.st.KrewErr == nil && (!m.st.KrewPresent || (m.krewIdxErr == nil && len(m.notes(m.tab, nil, m.inner().w)) == 0))
 	case tabRepos, tabPlugins:
 		return m.st.HelmErr == nil
 	}
@@ -760,6 +760,16 @@ func (m Model) emptyHintFits() bool {
 func (m Model) emptyState(w, h int) []string {
 	s := m.sty
 	e := emptyHints[m.tab]
+	if m.tab == tabKrew && m.st != nil && !m.st.KrewPresent {
+		e.what = "Set up krew to browse and install kubectl plugins."
+		if m.draft.Krew.Enabled || len(m.draft.Krew.Plugins) > 0 {
+			e.key, e.after = "s", "to review setup and install"
+		} else if m.canSetupKrew() {
+			e.key, e.after = "enter", "to select krew and its kubectl dependency"
+		} else {
+			e.key, e.after = "r", "to check setup again"
+		}
+	}
 	lines := []string{
 		s.dim.Render(truncate(e.what, w)),
 		s.dim.Render("press ") + s.keyBadge(e.key, false) + " " + s.dim.Render(e.after),
@@ -850,6 +860,8 @@ func (m Model) keyItems() []keyItem {
 		}
 		out := []keyItem{{"enter", "continue", true}}
 		if m.offersTakeover() {
+			out[0].label = "finish handover"
+			out = append(out, keyItem{"esc", "later", false})
 			out = append(out, keyItem{"t", "old copies", false})
 		}
 		return append(out, keyItem{"q", "quit", false}, keyItem{"j/k", "scroll", false})
@@ -862,10 +874,10 @@ func (m Model) keyItems() []keyItem {
 		}
 		return []keyItem{{"y", "remove", true}, {"n", "back", false}}
 	case modeTakeover:
-		if m.tk.text == "" {
-			return []keyItem{{"esc", "back", false}}
+		if m.tk.commands == "" {
+			return []keyItem{{"r", "recheck", true}, {"esc", "back", false}}
 		}
-		return []keyItem{{"c", "copy all", true}, {"j/k", "scroll", false}, {"g/G", "top, end", false}, {"esc", "back", false}}
+		return []keyItem{{"c", "copy commands", true}, {"r", "recheck", false}, {"j/k", "scroll", false}, {"g/G", "top, end", false}, {"esc", "back", false}}
 	case modeWelcome:
 		return []keyItem{{"any key", "continue", true}, {"q", "quit", false}}
 	}
@@ -895,8 +907,14 @@ func (m Model) keyItems() []keyItem {
 				out = append(out, keyItem{"u", "update", false})
 			}
 		}
-	case tabRepos, tabPlugins:
-		out = append(out, keyItem{"a", "add", false})
+	case tabKrew:
+		if m.canSetupKrew() {
+			out = append(out, keyItem{"enter", "set up krew", true})
+		}
+	case tabRepos:
+		out = append(out, keyItem{"a", "add repository", true})
+	case tabPlugins:
+		out = append(out, keyItem{"a", "add plugin", true})
 	}
 	inst, upd, rm, errs, known := m.applyCounts()
 	switch {

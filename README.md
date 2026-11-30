@@ -14,7 +14,7 @@ Install, pin and switch CLI versions. Keep krew plugins, Helm repositories and H
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-linux%20%7C%20macOS-lightgrey)](#install)
 
-[Install](#install) · [Quick start](#quick-start) · [Commands](#quick-commands) · [Supported tools](#supported-tools) · [Configuration](#config-file) · [Documentation](#documentation)
+[Install](#install) · [Quick start](#quick-start) · [Commands](#quick-commands) · [Supported tools](#supported-tools) · [Configuration](#config-file) · [Move to a new machine](#move-to-a-new-machine) · [Documentation](#documentation)
 
 ![kgear demo: selecting tools, pinning a version, applying changes and exploring the Home tab and themes](docs/demo.gif)
 
@@ -108,6 +108,10 @@ kgear
 
 The six tabs cover **Home**, **CLIs**, **Krew plugins**, **Helm repos**, **Helm plugins** and **Health**. Switch with `tab`, filter with `/`, and press `?` for help. `T` cycles through the built-in themes.
 
+After installation, **enter** continues to handover if old copies still take precedence on PATH. Review the commands, press `c` to copy only the commands, run them in your shell, then press `r` to recheck. `esc` lets you finish later.
+
+To add a Helm repository, open **Helm repos** and press `a`, enter its name and URL, then press `s` to review and apply. Helm is selected automatically if needed. On a machine without krew, the **Krew plugins** tab offers `enter` to select setup; `s` reviews installation before plugins are listed.
+
 See the [TUI guide](docs/tui-guide.md) for the full walkthrough, status meanings and key bindings.
 
 ## Quick commands
@@ -136,10 +140,37 @@ kgear outdated                # show pending policy updates
 | `kgear cleanup` | Review and remove unused versions |
 | `kgear cron install` / `kgear cron remove` | Add or remove the scheduled sync |
 | `kgear self-update` | Update kgear itself |
+| `kgear export` | Write a portable setup file to stdout |
+| `kgear import <file>` | Review and merge a setup file without installing tools |
 | `kgear version` | Print version and build information |
 | `kgear completion <shell>` | Generate shell completions |
 
 See the [command reference](docs/reference.md) for options, examples, exit codes and recovery behavior. Use `kgear <command> --help` for command-specific help.
+
+## Move to a new machine
+
+Export your saved selection:
+
+```sh
+kgear export > setup.yaml
+```
+
+Install kgear on the new machine, copy the file over, then import and review:
+
+```sh
+kgear import setup.yaml
+kgear
+```
+
+Press `s` in the TUI to review installation. Import keeps existing tools and the destination's install path; matching tool policies and URLs use the imported values. It does not install or remove anything. `--dry-run` previews the merge without saving.
+
+For an unattended restore after reviewing the file:
+
+```sh
+kgear import setup.yaml --yes && kgear sync
+```
+
+The file carries saved version policies, krew selections and Helm repositories and plugins. It does not contain binaries, Kubernetes credentials, shell settings or cron entries. Tracking policies resolve against the destination machine; pin exact versions when you want the same releases. See [export and import](docs/reference.md#export-and-import) for details.
 
 ## Keeping tools current
 
@@ -204,6 +235,7 @@ clis:
   k9s:      { track: latest }
   helm:     { track: latest }
 krew:
+  # enabled: true                # optional; set up krew before choosing plugins
   plugins: [cnpg, neat, stern, tree, view-cert, virt, who-can]
 helm:
   repos:

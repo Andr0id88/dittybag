@@ -4,9 +4,13 @@ All notable changes to kgear are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and kgear uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.0] - Unreleased
+## [0.1.0-rc3] - 2026-11-30
 
 ### Added
+
+- Portable setup files with `kgear export` and a reviewed, additive `kgear import` (`--dry-run`, `--yes`).
+- Krew setup from an empty plugin tab, with explicit review and automatic index refresh.
+- A handover step after apply, commands-only copying and a recheck action.
 
 - A TUI with Home, CLIs, Krew plugins, Helm repos, Helm plugins and Health tabs, a details pane that follows the cursor, a review screen before anything changes, and three colour themes: `kgear`, `terminal` and `mono` (`--theme`, `KGEAR_THEME`, `T` in the TUI; `NO_COLOR` is honoured).
 - CLI versions side by side, each callable by name (`talosctl-1-11-3`), with three policies per tool: pin an exact version, track a minor line, or track the latest release without crossing a major.
@@ -19,6 +23,12 @@ All notable changes to kgear are documented here. The format follows
 - An optional minimum release age for `kgear sync` (`minAge: 3d` in the config, off by default): cron waits until a new CLI release is that old before installing it.
 - A first run that finds what is already on the machine and ticks it.
 - A one-line installer that verifies the release checksum, and prebuilt binaries for Linux and macOS on amd64 and arm64.
+
+### Fixed
+
+- Newly selected kubectl and Helm dependencies are recognized before observation refreshes.
+- Helm repository creation is explicit in the empty state and key bar.
+- Configuration loading rejects extra YAML documents instead of silently ignoring them.
 
 ### Security
 

@@ -279,7 +279,7 @@ func removeWarnings(d *Deps, cfg *config.Config, tools []string) []string {
 		_, err := d.sysLookPath()(name)
 		return err == nil
 	}
-	if slices.Contains(tools, "kubectl") && len(cfg.Krew.Plugins) > 0 && !other("kubectl") {
+	if slices.Contains(tools, "kubectl") && (cfg.Krew.Enabled || len(cfg.Krew.Plugins) > 0) && !other("kubectl") {
 		out = append(out, "krew plugins need kubectl; they will fail on apply without it")
 	}
 	if slices.Contains(tools, "helm") && len(cfg.Helm.Repos)+len(cfg.Helm.Plugins) > 0 && !other("helm") {

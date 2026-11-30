@@ -494,12 +494,12 @@ func tuiDepsEnv(ctx context.Context, d *Deps, firstRun bool, adopted []string, g
 		Takeover: func(context.Context) (int, bool) { return takeoverHint(cur(), getenv) },
 		// TakeoverPlan probes owners like `kgear takeover`; the TUI only
 		// shows and copies the block.
-		TakeoverPlan: func(ctx context.Context) (string, error) {
+		TakeoverPlan: func(ctx context.Context) (takeover.Block, error) {
 			p, err := buildTakeover(ctx, cur(), getenv)
 			if err != nil {
-				return "", err
+				return takeover.Block{}, err
 			}
-			return takeover.Render(p), nil
+			return takeover.RenderBlock(p), nil
 		},
 		// CronStatus reads the crontab through the guarded runner, as
 		// doctor does; a missing crontab command surfaces as exec.ErrNotFound.

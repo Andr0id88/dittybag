@@ -5,6 +5,7 @@
 Command behavior, automation, diagnostics and maintenance. For configuration and file locations, see the [README](../README.md#config-file).
 
 - [Quick commands](#quick-commands)
+- [Export and import](#export-and-import)
 - [Keeping tools current](#keeping-tools-current)
 - [Minimum release age](#minimum-release-age)
 - [Doctor](#kgear-doctor)
@@ -44,6 +45,19 @@ yq        latest      4.54.3   4.54.3           4.54.3
 `use`, `install` and `remove` take the same lock as `sync` and the TUI's apply, and read the config again once they hold it, so a change saved in the meantime (by the TUI, another command or an editor) is kept. A file in the bin dir that kgear does not own stops `use` and `install`: open `kgear` to take it over, or pass `--take-over` to move it aside to `<file>.pre-kgear`. The config is saved right before the change runs, so when a download fails or you press `ctrl+c` the new policy stays and the next run or sync finishes the job. These commands do not count as a sync.
 
 Exit codes: `0` ok, `1` a lookup or change failed, `2` a bad tool or version, or the config missing or invalid, `3` another kgear is running.
+
+## Export and import
+
+`kgear export > setup.yaml` writes the saved selection as YAML. It preserves exact pins, tracking policies, `minAge`, krew selections and Helm repository/plugin URLs. It omits `binDir`, so an old machine's path is not carried to a new one. Unsaved TUI changes are not exported; press `w` first.
+
+`kgear import setup.yaml` validates the file, shows the merged selection and asks before saving. Existing entries remain; imported policies and URLs replace entries with the same name. Krew selections are combined. A nonzero imported `minAge` replaces the local setting; otherwise the local setting stays. The destination's `binDir` always stays. Missing kubectl or Helm config entries are added when imported plugins or repositories need them.
+
+- `--dry-run` shows the merge without saving.
+- `--yes` saves without a prompt and is required without an interactive terminal.
+- Import never installs or removes tools. Run `kgear` and press `s` to review the installation plan, or use `kgear import setup.yaml --yes && kgear sync` for an unattended restore.
+- Import uses the same write lock as apply and sync. If another process changes the config during review, import stops and asks you to run it again.
+- A Helm plugin without a source URL cannot be restored. Export and import report its name so you can fill in its URL in `config.yaml`.
+- The file contains configuration, not a binary or credential backup. Tracking policies resolve on the destination, so pin releases when exact versions matter. Repository and plugin URLs are preserved as written; review the file before sharing it.
 
 ## Keeping tools current
 
@@ -140,7 +154,7 @@ sudo dnf remove k9s yq
 - Owners are found with `rpm -qf`, `dpkg -S` or the Homebrew prefix (`brew uninstall`, no sudo; `rpm-ostree uninstall` on rpm-ostree systems). A package line warns when the package holds more than the tool.
 - Files no package owns get `rm`, with `sudo` only when you cannot write to their directory. When the owner cannot be determined (snap and Nix paths among them), the commands are printed commented out with the reason.
 - Copies later on PATH than kgear's bin dir no longer shadow anything and are listed as optional. When the bin dir would still lose on PATH, a last step adds the PATH line for your shell.
-- In the TUI the same commands are one key away (`enter` on Health's shadowed or old-versioned row, or `t` after an apply), and quitting the TUI prints a one-line reminder while old copies remain.
+- In the TUI the same commands are one key away (`enter` on Health's shadowed or old-versioned row, or `enter` / `t` after an apply), `c` copies only runnable commands, excluding comments and unknown-owner suggestions. After running them, `r` checks again. `esc` lets you finish later, and quitting the TUI prints a one-line reminder while old copies remain.
 
 Exit codes: `0` printed or nothing to do, `1` a directory on PATH could not be read (the rest is still printed), `2` config missing or invalid.
 

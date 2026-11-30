@@ -433,7 +433,7 @@ func TestKrewNotInstalledLine(t *testing.T) {
 	d.Config.Krew.Plugins = []string{"neat"}
 	m := press(t, newTestModel(t, d, st), "tab")
 	v := view(m)
-	if !strings.Contains(v, "krew not installed; it will be installed when you apply") || !strings.Contains(v, "neat") {
+	if !strings.Contains(v, "krew setup selected; press s to review and install") || !strings.Contains(v, "neat") {
 		t.Fatalf("krew tab without krew:\n%s", v)
 	}
 }

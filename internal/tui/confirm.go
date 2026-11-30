@@ -234,7 +234,15 @@ func (m Model) applyDone(msg applyDoneMsg) (tea.Model, tea.Cmd) {
 	m.run.reobserved = true
 	m, observe := m.refresh()
 	m, doctor := m.runDoctor(false) // the Health tab shows the machine as it is now
-	return m, tea.Batch(observe, doctor, hintCmd)
+	var index tea.Cmd
+	for _, a := range msg.res.Done {
+		if a.Kind == plan.BootstrapKrew {
+			m.krewIdxErr, m.krewIdxDone = nil, false
+			index = m.loadKrewIndex()
+			break
+		}
+	}
+	return m, tea.Batch(observe, doctor, hintCmd, index)
 }
 
 // cancelRun handles ctrl+c while saving or applying: the first stops after
@@ -254,7 +262,11 @@ func (m Model) cancelRun() (tea.Model, tea.Cmd) {
 // baseline and the machine is observed again.
 func (m Model) updateResult(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
-	case "enter", "esc":
+	case "enter":
+		if m.offersTakeover() {
+			return m.openTakeover(modeResult)
+		}
+	case "esc":
 	case "q":
 		if m.run.saveErr == nil {
 			return m, tea.Quit

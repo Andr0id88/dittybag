@@ -48,7 +48,7 @@ func newRootCmd(v BuildInfo) *cobra.Command {
 	root.Flags().Bool("no-mouse", false, "leave the mouse to the terminal (also KGEAR_NO_MOUSE=1), so text can be selected as usual")
 	root.Flags().String("theme", "", "colour theme: kgear, terminal (the terminal's 16 colours) or mono (also KGEAR_THEME; NO_COLOR forces mono; T switches)")
 	root.AddCommand(newVersionCmd(v), newSyncCmd(), newDoctorCmd(), newCleanupCmd(), newCronCmd(), newTakeoverCmd(), newSelfUpdateCmd(v),
-		newUseCmd(os.Getenv), newInstallCmd(os.Getenv), newRemoveCmd(os.Getenv), newListCmd(os.Getenv), newOutdatedCmd(os.Getenv))
+		newExportCmd(os.Getenv), newImportCmd(os.Getenv), newUseCmd(os.Getenv), newInstallCmd(os.Getenv), newRemoveCmd(os.Getenv), newListCmd(os.Getenv), newOutdatedCmd(os.Getenv))
 	return root
 }
 

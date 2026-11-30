@@ -202,7 +202,7 @@ func pathBin(_ context.Context, d Deps) []Check { return pathCheck(d, "path-bin"
 
 func pathKrew(_ context.Context, d Deps) []Check {
 	bin := filepath.Join(d.P.KrewRoot, "bin")
-	if d.Config == nil || len(d.Config.Krew.Plugins) == 0 {
+	if d.Config == nil || (!d.Config.Krew.Enabled && len(d.Config.Krew.Plugins) == 0) {
 		_, err := os.Stat(filepath.Join(bin, "kubectl-krew"))
 		if errors.Is(err, fs.ErrNotExist) {
 			return []Check{{Name: "path-krew", Status: OK, Detail: "krew not used"}}

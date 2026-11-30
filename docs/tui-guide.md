@@ -9,6 +9,9 @@ A walkthrough of the screens, version picker, apply workflow and keyboard contro
 - [CLIs and the details pane](#clis-and-the-details-pane)
 - [Version picker and policies](#version-picker-and-policies)
 - [Applying changes](#applying-changes)
+- [Krew setup](#krew-setup)
+- [Adding Helm repositories and plugins](#adding-helm-repositories-and-plugins)
+- [Finishing handover](#finishing-handover)
 - [Health](#health)
 - [Keys](#keys)
 - [Themes](#themes)
@@ -164,6 +167,28 @@ Versions live in `~/.local/share/kgear/tools/<tool>/<version>/`; the bin dir onl
 
 Unticking something that is installed removes it on apply, after a review that lists exactly what goes. `w` saves the selection without installing anything; the next `s` or sync installs it.
 
+### Krew setup
+
+On a machine without krew, open **Krew plugins** and press `enter` to select setup. This also selects kubectl if needed. Press `s` to review the installation, then `y` to apply it. Nothing is installed merely by visiting the tab. After setup, the plugin list reloads automatically.
+
+Setup is saved as `krew.enabled: true`, so you can save it with `w` or carry it to another machine through export/import. Selecting a plugin also installs krew when needed, even without this setting.
+
+### Adding Helm repositories and plugins
+
+On **Helm repos**, press `a` (**add repository**), enter a short name, press `enter`, enter the chart repository URL, then press `enter` again. For example, use `example` and `https://charts.example.com`. On **Helm plugins**, `a` opens a plugin URL field instead. `esc` cancels the form.
+
+Adding an entry selects Helm if it is not already configured. Press `s` to review the dependency and the new entry together, then `y` to apply them. You can undo the selection with `ctrl+z` before applying.
+
+### Finishing handover
+
+After an apply, if old copies still take precedence on PATH, `enter` opens **Finish handover to kgear**. The managed replacements are already installed. The screen explains which copies need attention and shows the commands to retire them or adjust PATH.
+
+1. Review the commands and package warnings.
+2. Press `c` (**copy commands**), then paste and run them in your shell. Only live commands go to the clipboard; explanatory comments and unknown-owner suggestions stay out.
+3. Press `r` (**recheck**) to inspect the machine again. The screen reports completion when no copies, PATH steps or unreadable directories remain.
+
+`esc` returns without removing anything. The Home and Health tabs keep the remaining work accessible. If you changed your shell startup file, open a new shell and restart kgear before rechecking: a running process cannot inherit the new PATH.
+
 ### Health
 
 ```
@@ -195,7 +220,7 @@ Unticking something that is installed removes it on apply, after a review that l
 The same checks as [`kgear doctor`](reference.md#kgear-doctor), worst first, with the details and fix of the row under the cursor in the pane. The checks that only read this machine run when the TUI starts; `r` runs them again. The cluster checks (`kube-skew`, `talos-skew`) never run on their own: only after the Health tab has been open for half a second, or when you press `r` on it. Until then they are listed as NOT CHECKED.
 
 - **cron** is the first row. `enter` opens a confirm screen with the exact crontab line it adds or removes; only `y` changes the crontab, and every other line stays as it is.
-- **shadowed** and **old-versioned**: `enter` opens the commands that retire the old copies (the same as [`kgear takeover`](reference.md#moving-off-system-copies)). `c` copies them; paste them in a shell. kgear never runs them itself.
+- **shadowed** and **old-versioned**: `enter` opens the commands that retire the old copies (the same as [`kgear takeover`](reference.md#moving-off-system-copies)). `c` copies only the runnable commands; paste them in a shell. kgear never runs them itself.
 - **`c`** on any other check copies its fix, or its detail when there is no fix.
 
 ## Keys

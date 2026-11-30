@@ -21,6 +21,13 @@ archives:
     files:
       - README.md
       - LICENSE
+      - CHANGELOG.md
+      - CONTRIBUTING.md
+      - SECURITY.md
+      - docs/reference.md
+      - docs/tui-guide.md
+      - docs/kgear-logo.png
+      - docs/demo.gif
 
 checksum:
   name_template: checksums.txt

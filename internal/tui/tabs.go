@@ -632,7 +632,11 @@ func (m Model) notes(tab int, rows []row, w int) []string {
 		case st.KrewErr != nil:
 			add(s.err, "krew: "+oneLine(st.KrewErr.Error()))
 		case !st.KrewPresent && len(m.stale) == 0: // stale: an apply may have installed it
-			add(s.warn, "krew not installed; it will be installed when you apply")
+			if m.draft.Krew.Enabled || len(m.draft.Krew.Plugins) > 0 {
+				add(s.warn, "krew setup selected; press s to review and install, then browse plugins")
+			} else {
+				add(s.warn, "krew not installed; press enter to select setup, then s to review")
+			}
 		case m.krewIdxErr != nil:
 			add(s.err, "krew index: "+oneLine(m.krewIdxErr.Error()))
 		case !m.krewIdxDone:
@@ -640,12 +644,19 @@ func (m Model) notes(tab int, rows []row, w int) []string {
 		}
 	case tabRepos, tabPlugins:
 		_, wantHelm := m.draft.CLIs["helm"]
+		cs := plan.CLIState{}
+		if st != nil {
+			cs = st.CLIs["helm"]
+		}
+		installed := cs.Active != nil || cs.System != nil
 		switch {
 		case st == nil:
 		case st.HelmErr != nil:
 			add(s.err, "helm: "+oneLine(st.HelmErr.Error()))
-		case !st.HaveHelm && wantHelm && len(m.stale) == 0:
+		case !installed && wantHelm && len(m.stale) == 0:
 			add(s.warn, "helm not installed; it will be installed when you apply")
+		case !installed && !wantHelm && !m.loading && len(m.stale) == 0:
+			add(s.dim, "helm not installed; adding a repo or plugin also selects Helm for installation")
 		}
 	case tabHealth:
 		out = append(out, m.healthNotes(w)...)

@@ -408,8 +408,8 @@ func TestEmptyStates(t *testing.T) {
 	d, st := kubectlInstalled(t)
 	m := press(t, newTestModel(t, d, st), fmt.Sprint(tabRepos+1))
 	v := plain(view(m))
-	i := lineIndex(v, "press  a  to add one")
-	if i < 0 || lineIndex(v, "Helm chart repos") != i-1 {
+	i := lineIndex(v, "press  a  to add a repository")
+	if i < 0 || lineIndex(v, "No Helm repositories yet.") != i-1 {
 		t.Fatalf("no empty state:\n%s", v)
 	}
 	l := strings.Split(v, "\n")[i]
@@ -542,7 +542,7 @@ func TestNoEmptyStateUnderAnError(t *testing.T) {
 	m := newTestModel(t, d, st)
 	for _, tab := range []string{fmt.Sprint(tabKrew + 1), fmt.Sprint(tabRepos + 1), fmt.Sprint(tabPlugins + 1)} {
 		v := plain(view(press(t, m, tab)))
-		if !strings.Contains(v, "exit status 1") || strings.Contains(v, "press  a  to add one") || strings.Contains(v, "press  r ") {
+		if !strings.Contains(v, "exit status 1") || strings.Contains(v, "press  a  to add a repository") || strings.Contains(v, "press  r ") {
 			t.Fatalf("tab %s:\n%s", tab, v)
 		}
 	}

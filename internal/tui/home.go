@@ -79,6 +79,9 @@ func (m Model) sessionChanges() int {
 		}
 	}
 	n := 0
+	if m.saved.Krew.Enabled != m.draft.Krew.Enabled {
+		n++
+	}
 	for k := range keys {
 		if m.changed(k) {
 			n++

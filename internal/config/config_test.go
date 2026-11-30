@@ -336,3 +336,11 @@ func TestEqualIgnoresKrewOrder(t *testing.T) {
 		t.Error("Equal sorted its argument")
 	}
 }
+
+func TestLoadRejectsAdditionalYAMLDocuments(t *testing.T) {
+	for _, content := range []string{"version: 1\n---\nversion: 1\n", "version: 1\n---\n", "version: 1\n---\n[broken"} {
+		if _, err := Load(writeFile(t, content)); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("accepted trailing document: %q; err %v", content, err)
+		}
+	}
+}

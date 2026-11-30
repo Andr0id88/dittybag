@@ -17,6 +17,7 @@ import (
 	"github.com/Andr0id88/kgear/internal/config"
 	"github.com/Andr0id88/kgear/internal/doctor"
 	"github.com/Andr0id88/kgear/internal/plan"
+	"github.com/Andr0id88/kgear/internal/takeover"
 	"github.com/Andr0id88/kgear/internal/version"
 )
 
@@ -356,7 +357,10 @@ func TestHomeEnterTargets(t *testing.T) {
 	t.Run("copies open the takeover screen", func(t *testing.T) {
 		d, st := cleanHome(t)
 		calls := 0
-		d.TakeoverPlan = func(context.Context) (string, error) { calls++; return "sudo rm /usr/bin/kubectl\n", nil }
+		d.TakeoverPlan = func(context.Context) (takeover.Block, error) {
+			calls++
+			return takeover.Block{Text: "sudo rm /usr/bin/kubectl\n", Commands: "sudo rm /usr/bin/kubectl\n"}, nil
+		}
 		m := enterOn(t, homeAt(t, d, st, func(m *Model) { m.tkHint = hint{copies: 1} }), stepTakeover)
 		if m.mode != modeTakeover || calls != 1 {
 			t.Fatalf("mode %v calls %d", m.mode, calls)
@@ -413,7 +417,7 @@ func TestHomeAsksNothing(t *testing.T) {
 		return []doctor.Check{{Name: "config", Status: doctor.OK}}, nil
 	}
 	probes, hints := 0, 0
-	d.TakeoverPlan = func(context.Context) (string, error) { probes++; return "x", nil }
+	d.TakeoverPlan = func(context.Context) (takeover.Block, error) { probes++; return takeover.Block{Text: "x"}, nil }
 	d.Takeover = func(context.Context) (int, bool) { hints++; return 1, false }
 	d.Observe = func(context.Context, *config.Config) plan.State { return st }
 	d.Catalog = testCatalog(t)

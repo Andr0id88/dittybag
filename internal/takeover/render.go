@@ -87,6 +87,33 @@ func Render(p Plan) string {
 	return b.String()
 }
 
+// Block keeps the readable explanation separate from pasteable shell commands.
+type Block struct {
+	Text     string
+	Commands string
+	Complete bool // no copies, PATH work or failed reads remain
+}
+
+// RenderBlock copies only live commands from the renderer. Unknown owners stay
+// commented out; a no-op message is never offered as a shell command.
+func RenderBlock(p Plan) Block {
+	b := Block{Text: Render(p), Complete: p.Empty()}
+	if p.Empty() {
+		return b
+	}
+	var commands []string
+	for _, line := range strings.Split(b.Text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+			commands = append(commands, line)
+		}
+	}
+	if len(commands) > 0 {
+		b.Commands = strings.Join(commands, "\n") + "\n"
+	}
+	return b
+}
+
 // rmLines removes the copies no package manager owns: rm for files the
 // user may delete, sudo rm for the rest.
 func (p Plan) rmLines(copies []Copy) []string {

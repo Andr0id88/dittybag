@@ -16,6 +16,7 @@ import (
 	"github.com/Andr0id88/kgear/internal/config"
 	"github.com/Andr0id88/kgear/internal/doctor"
 	"github.com/Andr0id88/kgear/internal/plan"
+	"github.com/Andr0id88/kgear/internal/takeover"
 )
 
 // healthFakes stands in for doctor, the crontab and takeover.
@@ -38,6 +39,8 @@ type healthFakes struct {
 	removed    int
 	installErr error
 
+	complete  bool
+	commands  string
 	plan      string
 	planErr   error
 	planCalls int
@@ -96,13 +99,13 @@ func (f *healthFakes) deps(d Deps) Deps {
 		f.cron = nil
 		return nil
 	}
-	d.TakeoverPlan = func(ctx context.Context) (string, error) {
+	d.TakeoverPlan = func(ctx context.Context) (takeover.Block, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.planCalls++
 		f.planCtxs = append(f.planCtxs, ctx)
 		f.planLive = append(f.planLive, ctx.Err() == nil)
-		return f.plan, f.planErr
+		return takeover.Block{Text: f.plan, Commands: f.commands, Complete: f.complete}, f.planErr
 	}
 	d.Observe = nil
 	return d
@@ -355,7 +358,7 @@ func TestClusterChecksPendingRows(t *testing.T) {
 
 // A new run cancels the one it supersedes, so r never stacks probes.
 func TestSupersededRunsCancelled(t *testing.T) {
-	f := &healthFakes{checks: sampleChecks(), plan: sampleBlock}
+	f := &healthFakes{checks: sampleChecks(), commands: sampleCommands, plan: sampleBlock}
 	m := healthModel(t, f)
 	m, first := pressCmd(t, m, "r")
 	m, second := pressCmd(t, m, "r")
@@ -423,7 +426,7 @@ func TestTakeoverEnterOnOKRow(t *testing.T) {
 			checks[i] = doctor.Check{Name: "shadowed", Status: doctor.OK, Detail: "no managed binary is shadowed"}
 		}
 	}
-	f := &healthFakes{checks: checks, plan: sampleBlock}
+	f := &healthFakes{checks: checks, commands: sampleCommands, plan: sampleBlock}
 	m := press(t, moveTo(t, healthModel(t, f), "shadowed"), "enter")
 	if m.mode != modeBrowse || m.status != "nothing to take over" || f.planCalls != 0 {
 		t.Fatalf("mode %v status %q calls %d", m.mode, m.status, f.planCalls)
@@ -462,13 +465,13 @@ func TestShellWrap(t *testing.T) {
 		t.Fatalf("short: %q", got)
 	}
 	// On screen, c still copies the unwrapped block.
-	f := &healthFakes{checks: sampleChecks(), plan: "# head\n" + line + "\n"}
+	f := &healthFakes{checks: sampleChecks(), commands: line + "\n", plan: "# head\n" + line + "\n"}
 	m := pressDrive(t, moveTo(t, resize(t, healthModel(t, f), 60, 15), "shadowed"), "enter")
 	if v := plain(view(m)); !strings.Contains(v, " \\") {
 		t.Fatalf("no continuation on screen:\n%s", v)
 	}
-	if _, cmd := pressCmd(t, m, "c"); clipboardText(t, cmd) != f.plan {
-		t.Fatal("c did not copy the block as printed")
+	if _, cmd := pressCmd(t, m, "c"); clipboardText(t, cmd) != line+"\n" {
+		t.Fatal("c did not copy the unwrapped command")
 	}
 }
 
@@ -586,6 +589,8 @@ func TestCronInstallErrorShown(t *testing.T) {
 	}
 }
 
+const sampleCommands = "sudo rm /usr/local/bin/kubectl /usr/local/bin/helm\nsudo dnf remove kubernetes-client\n"
+
 const sampleBlock = `# kgear manages these now; remove the old copies so they stop shadowing it.
 
 # 1. Manual installs
@@ -611,7 +616,7 @@ func resultWithCopies(t *testing.T, f *healthFakes) Model {
 }
 
 func TestTakeoverScreenFromResult(t *testing.T) {
-	f := &healthFakes{checks: sampleChecks(), plan: sampleBlock}
+	f := &healthFakes{checks: sampleChecks(), commands: sampleCommands, plan: sampleBlock}
 	m := resultWithCopies(t, f)
 	v := plain(view(m))
 	if m.mode != modeResult || !strings.Contains(flat(v), "t shows how to remove them") || !strings.Contains(keyBar(m), "t ") {
@@ -630,7 +635,7 @@ func TestTakeoverScreenFromResult(t *testing.T) {
 		}
 	}
 	_, cmd = pressCmd(t, m, "c")
-	if got := clipboardText(t, cmd); got != sampleBlock {
+	if got := clipboardText(t, cmd); got != "sudo rm /usr/local/bin/kubectl /usr/local/bin/helm\nsudo dnf remove kubernetes-client\n" {
 		t.Fatalf("copied %q", got)
 	}
 	if m = press(t, m, "esc"); m.mode != modeResult {
@@ -649,6 +654,8 @@ func TestTakeoverScreenErrorAndEmpty(t *testing.T) {
 		t.Fatal("c copied an error")
 	}
 	f.planErr = nil
+	f.commands = ""
+	f.complete = true
 	f.plan = "Nothing to take over: every managed tool already resolves to /home/you/.local/bin.\n"
 	m = pressDrive(t, press(t, m, "esc"), "t")
 	if v := plain(view(m)); !strings.Contains(v, "Nothing to take over") {
@@ -656,14 +663,14 @@ func TestTakeoverScreenErrorAndEmpty(t *testing.T) {
 	}
 	// An empty answer is an error, never an empty block.
 	f.plan = ""
-	m = pressDrive(t, press(t, m, "esc"), "t")
+	m = pressDrive(t, m, "r")
 	if m.tk.err == nil {
 		t.Fatalf("empty block accepted:\n%s", plain(view(m)))
 	}
 }
 
 func TestTakeoverNotOfferedWithoutCopies(t *testing.T) {
-	f := &healthFakes{checks: sampleChecks(), plan: sampleBlock}
+	f := &healthFakes{checks: sampleChecks(), commands: sampleCommands, plan: sampleBlock}
 	d, st := removalState(t)
 	ff := &fakes{doneAll: true}
 	d = f.deps(ff.deps(d))
@@ -676,7 +683,7 @@ func TestTakeoverNotOfferedWithoutCopies(t *testing.T) {
 }
 
 func TestTakeoverScreenFromHealth(t *testing.T) {
-	f := &healthFakes{checks: sampleChecks(), plan: sampleBlock}
+	f := &healthFakes{checks: sampleChecks(), commands: sampleCommands, plan: sampleBlock}
 	m := healthModel(t, f)
 	for _, row := range []string{"shadowed", "old-versioned"} {
 		if row == "old-versioned" {
@@ -723,7 +730,7 @@ func TestTakeoverScreenScrolls(t *testing.T) {
 }
 
 func TestDoctorRerunsAfterApply(t *testing.T) {
-	f := &healthFakes{checks: sampleChecks(), plan: sampleBlock}
+	f := &healthFakes{checks: sampleChecks(), commands: sampleCommands, plan: sampleBlock}
 	m := resultWithCopies(t, f)
 	if m.mode != modeResult || f.doctorCalls != 2 || fmt.Sprint(f.scopes) != fmt.Sprint([]doctor.Scope{doctor.Local, doctor.Local}) {
 		t.Fatalf("mode %v doctor scopes %v, want a local run after the apply", m.mode, f.scopes)
@@ -750,7 +757,7 @@ func healthScreenModel(t *testing.T) Model {
 	t.Helper()
 	long := strings.Repeat("/a/very/long/path ", 8)
 	checks := append(sampleChecks(), doctor.Check{Name: "old-versioned", Status: doctor.WARN, Detail: "not managed: " + long, Fix: "sudo rm " + long})
-	f := &healthFakes{checks: checks, bin: "/opt/" + strings.Repeat("deep/", 15) + "kgear", plan: sampleBlock + "sudo rm " + long + "\n"}
+	f := &healthFakes{checks: checks, bin: "/opt/" + strings.Repeat("deep/", 15) + "kgear", commands: sampleCommands, plan: sampleBlock + "sudo rm " + long + "\n"}
 	return healthModel(t, f)
 }
 
@@ -909,5 +916,58 @@ func TestCronInstallNeedsASavedConfig(t *testing.T) {
 	f = &healthFakes{checks: sampleChecks(), cron: []string{cronTestLine}}
 	if m = press(t, moveTo(t, firstRun(f), "cron"), "enter"); m.mode != modeCron {
 		t.Fatalf("remove on a first run: mode %v status %q", m.mode, m.status)
+	}
+}
+
+func TestTakeoverDoesNotCopyNoOpMessage(t *testing.T) {
+	f := &healthFakes{checks: sampleChecks(), plan: "Nothing to take over: every managed tool already resolves to /home/you/.local/bin.\n"}
+	m := pressDrive(t, moveTo(t, healthModel(t, f), "shadowed"), "enter")
+	_, cmd := pressCmd(t, m, "c")
+	if cmd != nil {
+		t.Fatal("offered to copy prose as a shell command")
+	}
+}
+
+func TestResultContinuesToHandoverAndCanRecheck(t *testing.T) {
+	f := &healthFakes{checks: sampleChecks(), commands: sampleCommands, plan: sampleBlock}
+	m := resultWithCopies(t, f)
+	m = pressDrive(t, m, "enter")
+	if m.mode != modeTakeover {
+		t.Fatalf("continue skipped handover: %v", m.mode)
+	}
+	f.commands = ""
+	f.complete = true
+	f.plan = "Nothing to take over: every managed tool already resolves to /home/you/.local/bin.\n"
+	m = pressDrive(t, m, "r")
+	if !strings.Contains(plain(view(m)), "Nothing to take over") {
+		t.Fatal("recheck did not update handover")
+	}
+	if _, cmd := pressCmd(t, m, "c"); cmd != nil {
+		t.Fatal("recheck kept stale removal commands")
+	}
+	m = press(t, m, "esc")
+	if m.mode != modeResult {
+		t.Fatalf("return: %v", m.mode)
+	}
+	if m.offersTakeover() {
+		t.Fatal("completed handover still offered")
+	}
+}
+
+func TestHandoverRecheckRefreshesHealthAfterCompletion(t *testing.T) {
+	f := &healthFakes{checks: sampleChecks(), commands: sampleCommands, plan: sampleBlock}
+	m := pressDrive(t, moveTo(t, healthModel(t, f), "shadowed"), "enter")
+	f.commands, f.complete = "", true
+	f.plan = "Nothing to take over: every managed tool already resolves to /home/you/.local/bin.\n"
+	for i, c := range f.checks {
+		if c.Name == "shadowed" {
+			f.checks[i].Status = doctor.OK
+			f.checks[i].Detail = "no managed binary is shadowed"
+		}
+	}
+	m = pressDrive(t, m, "r")
+	c, ok := m.check(row{key: itemKey{kindCheck, "shadowed"}, name: "shadowed"})
+	if !ok || c.Status != doctor.OK {
+		t.Fatalf("Health kept stale handover warning: %+v", c)
 	}
 }
