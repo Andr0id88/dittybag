@@ -24,8 +24,8 @@ const (
 // tabNames and tabShort label the tabs; the short names are used when the
 // full ones do not fit. A new tab is one entry in each.
 var (
-	tabNames = [numTabs]string{"CLIs", "Krew plugins", "Helm repos", "Helm plugins"}
-	tabShort = [numTabs]string{"CLIs", "Krew", "Repos", "Plugins"}
+	tabNames = []string{"CLIs", "Krew plugins", "Helm repos", "Helm plugins"}
+	tabShort = []string{"CLIs", "Krew", "Repos", "Plugins"}
 )
 
 // kind is what a row manages; it matches the tab it lives on.
@@ -514,11 +514,16 @@ func (m Model) note(style lipgloss.Style, text string) []string {
 
 // noteLines wraps a message to width w, at most three lines, indented.
 func noteLines(style lipgloss.Style, text string, w int) []string {
+	return noteLinesN(style, text, w, 3)
+}
+
+// noteLinesN is noteLines with at most n lines.
+func noteLinesN(style lipgloss.Style, text string, w, n int) []string {
 	w = max(10, w-4)
 	lines := strings.Split(lipgloss.Wrap(text, w, " /:"), "\n")
-	if len(lines) > 3 {
-		lines = lines[:3]
-		lines[2] = truncate(lines[2]+" ...", w)
+	if len(lines) > n {
+		lines = lines[:n]
+		lines[n-1] = truncate(lines[n-1]+" ...", w)
 	}
 	for i, l := range lines {
 		lines[i] = "  " + style.Render(strings.TrimRight(l, " "))

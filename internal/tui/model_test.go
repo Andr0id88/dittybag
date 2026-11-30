@@ -473,7 +473,7 @@ func TestFooter(t *testing.T) {
 	d, st := kubectlInstalled(t)
 	m := newTestModel(t, d, st)
 	v := plain(view(m))
-	if head := strings.Split(v, "\n")[0]; !strings.Contains(head, "2 managed · 1 to install · last sync never") {
+	if head := strings.Split(v, "\n")[0]; !strings.Contains(head, "2 in config · 1 to install · last sync never") {
 		t.Fatalf("header summary:\n%s", v)
 	}
 	if !strings.Contains(keyBar(m), "s apply") {

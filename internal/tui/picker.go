@@ -147,18 +147,19 @@ func (m Model) pickArea() (w, h int) {
 // pickListHeight is the number of versions that fit under the title and
 // above the loading or error line.
 func (m Model) pickListHeight() int {
-	_, h := m.pickArea()
-	return max(1, h-3-len(m.pickStatusLines()))
+	w, h := m.pickArea()
+	return max(1, h-3-len(m.pickStatusLines(w)))
 }
 
-// pickStatusLines is the loading, error or empty line under the list.
-func (m Model) pickStatusLines() []string {
+// pickStatusLines is the loading, error or empty line under the list, w
+// cells wide.
+func (m Model) pickStatusLines(w int) []string {
 	s, p := m.sty, m.pick
 	switch {
 	case p.loading:
 		return []string{"  " + m.spin.View() + " " + s.dim.Render("loading versions...")}
 	case p.err != nil:
-		return m.note(s.err, "could not load releases: "+oneLine(p.err.Error()))
+		return noteLinesN(s.err, "could not load releases: "+oneLine(p.err.Error()), w, 6)
 	case len(p.items()) == 0:
 		return []string{"  " + s.dim.Render("no releases found")}
 	}
@@ -225,6 +226,7 @@ func (m Model) pin(tool string, v version.V) Model {
 		m.justTicked = nil // a pin needs no release lookup
 	}
 	m.draft.CLIs[tool] = config.Policy{Kind: config.Pin, Pin: v}
+	m.rowsOK = false
 	m.setStatus(fmt.Sprintf("%s pinned to %s", tool, v), toneAccent)
 	m.mode = modeBrowse
 	return m
@@ -253,7 +255,7 @@ func (m Model) pickerLines(w, h int) []string {
 	}
 	out := []string{" " + s.bold.Render(truncate("Pick a version of "+p.tool, w-1)), " " + s.dim.Render(truncate(sub, w-1)), ""}
 	items := p.items()
-	lh := max(1, h-3-len(m.pickStatusLines()))
+	lh := max(1, h-3-len(m.pickStatusLines(w)))
 	var pinned *version.V
 	if pol, ok := m.draft.CLIs[p.tool]; ok && pol.Kind == config.Pin {
 		pinned = &pol.Pin
@@ -295,5 +297,5 @@ func (m Model) pickerLines(w, h int) []string {
 			out = append(out, pt.b.String())
 		}
 	}
-	return append(out, m.pickStatusLines()...)
+	return append(out, m.pickStatusLines(w)...)
 }

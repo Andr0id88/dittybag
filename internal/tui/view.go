@@ -160,20 +160,18 @@ func (m Model) bodyHeight() int {
 
 // listHeight is the number of table lines (rows and section headers) that
 // fit.
-func (m Model) listHeight() int { return m.layout().rows.h }
+// It is the browse screen's height in every mode, so a resize or a state
+// message while another screen is open scrolls the table as browse would.
+func (m Model) listHeight() int {
+	b := m
+	b.mode = modeBrowse
+	return b.layout().rows.h
+}
 
 // View renders the screen.
 func (m Model) View() tea.View {
 	l := m.layout()
-	lines := make([]string, 0, l.height)
-	lines = append(lines, m.headerLine())
-	if l.framed {
-		lines = append(lines, m.topBorder(l))
-	} else {
-		lines = append(lines, m.tabsLine(), m.tabRule())
-	}
-	lines = append(lines, m.bodyLines(l)...)
-	lines = append(lines, m.bottomRule(l), m.messageLine(), m.keyBar())
+	lines := m.screenLines()
 	for i, ln := range lines {
 		if lipgloss.Width(ln) > l.width {
 			lines[i] = ansi.Truncate(ln, l.width, "")
@@ -186,6 +184,21 @@ func (m Model) View() tea.View {
 	v.AltScreen = true
 	v.WindowTitle = "dittybag"
 	return v
+}
+
+// screenLines are the screen's lines before View's safety clamp; tests
+// check them so a layout that does not fit fails instead of being cut.
+func (m Model) screenLines() []string {
+	l := m.layout()
+	lines := make([]string, 0, l.height)
+	lines = append(lines, m.headerLine())
+	if l.framed {
+		lines = append(lines, m.topBorder(l))
+	} else {
+		lines = append(lines, m.tabsLine(), m.tabRule())
+	}
+	lines = append(lines, m.bodyLines(l)...)
+	return append(lines, m.bottomRule(l), m.messageLine(), m.keyBar())
 }
 
 // sep joins styled parts with a faint middle dot.
@@ -207,7 +220,7 @@ func (m Model) summary() []summaryPart {
 	s := m.sty
 	d := m.draft
 	managed := len(d.CLIs) + len(d.Krew.Plugins) + len(d.Helm.Repos) + len(d.Helm.Plugins)
-	parts := []summaryPart{{fmt.Sprintf("%d managed", managed), s.dim, 2}}
+	parts := []summaryPart{{fmt.Sprintf("%d in config", managed), s.dim, 2}}
 	inst, upd, rm, errs, known := m.applyCounts()
 	if known && inst+upd+rm+errs == 0 {
 		parts = append(parts, summaryPart{"nothing to apply", s.dim, 3})
@@ -279,18 +292,24 @@ func (m Model) headerLine() string {
 }
 
 // tabLabel is a tab's name and count, styled for active or idle.
-func (m Model) tabLabel(i int, name string) string {
+func (m Model) tabLabel(i int, name string) string { return m.tabLabelN(i, name, true) }
+
+// tabLabelN is tabLabel with or without the count.
+func (m Model) tabLabelN(i int, name string, withCount bool) string {
 	s := m.sty
-	n := fmt.Sprint(m.tabCount(i))
+	st, cs := s.tabIdle, s.faint
 	if i == m.tab {
-		return " " + s.tabActive.Render(name) + " " + s.accent.Render(n) + " "
+		st, cs = s.tabActive, s.accent
 	}
-	return " " + s.tabIdle.Render(name) + " " + s.faint.Render(n) + " "
+	if !withCount {
+		return " " + st.Render(name) + " "
+	}
+	return " " + st.Render(name) + " " + cs.Render(fmt.Sprint(m.tabCount(i))) + " "
 }
 
 // tabNamesFor returns the tab names that fit in w cells with gap cells
 // between labels: the full names, else the short ones.
-func (m Model) tabNamesFor(w, gap int) [numTabs]string {
+func (m Model) tabNamesFor(w, gap int) []string {
 	total := 0
 	for i, n := range tabNames {
 		total += lipgloss.Width(n) + len(fmt.Sprint(m.tabCount(i))) + 3 + gap
@@ -322,12 +341,35 @@ func (l layout) sepX() int {
 func (m Model) topBorder(l layout) string {
 	s := m.sty
 	w := l.width
-	names := m.tabNamesFor(w-4, 2)
+	// The tabs end before the details separator so its tee is drawn: full
+	// names, else short ones, else short ones without counts.
+	limit := w - 2
+	if sx := l.sepX(); sx > 0 {
+		limit = sx
+	}
+	variants := []struct {
+		names []string
+		count bool
+	}{{tabNames, true}, {tabShort, true}, {tabShort, false}}
+	pick := variants[len(variants)-1]
+	for _, v := range variants {
+		total := 1
+		for i, n := range v.names {
+			total += lipgloss.Width(m.tabLabelN(i, n, v.count))
+			if i > 0 {
+				total += 2
+			}
+		}
+		if total <= limit {
+			pick = v
+			break
+		}
+	}
 	var b strings.Builder
 	b.WriteString(s.rule.Render("╭"))
 	x := 1
-	for i, name := range names {
-		label := m.tabLabel(i, name)
+	for i, name := range pick.names {
+		label := m.tabLabelN(i, name, pick.count)
 		lw := lipgloss.Width(label)
 		if i > 0 {
 			if x+2+lw > w-2 {
@@ -431,7 +473,9 @@ func (m Model) bodyLines(l layout) []string {
 	var left []string
 	switch m.mode {
 	case modeHelp:
-		left = m.helpLines(l.list.w)
+		left = m.helpPage(l.list.w, l.list.h)
+	case modeDetails:
+		left = paneLines(m.detailsLines(l.list.w-2), l.list.w, l.list.h)
 	case modePicker:
 		if l.details.w == 0 {
 			left = m.pickerLines(l.list.w, l.list.h)
@@ -457,16 +501,11 @@ func (m Model) bodyLines(l layout) []string {
 		left[i] = fit(left[i], l.list.w)
 	}
 	if o := l.overlay; o.w > 0 {
-		var box []string
-		switch m.mode {
-		case modeDetails:
-			box = m.boxLines("details", m.detailsLines(o.w-4), o.w, o.h)
-		case modeAdd:
-			box = m.boxLines(m.addTitle(), m.addLines(), o.w, o.h)
-		}
+		box := m.boxLines(m.addTitle(), m.addLines(), o.w, o.h)
+		blank := strings.Repeat(" ", l.list.w)
 		for i, bl := range box {
 			if y := o.y - l.list.y + i; y >= 0 && y < len(left) {
-				left[y] = splice(left[y], bl, o.x-l.list.x)
+				left[y] = splice(blank, bl, o.x-l.list.x) // no rows beside the box
 			}
 		}
 	}
@@ -538,7 +577,7 @@ func (m Model) messageLine() string {
 	case m.loading:
 		return " " + m.spin.View() + " " + s.dim.Render("checking versions...")
 	}
-	if r, ok := m.currentRow(); ok && r.desc != "" && m.mode == modeBrowse && !m.wide() {
+	if r, ok := m.currentRow(); ok && r.desc != "" && m.mode == modeBrowse {
 		return " " + s.dim.Render(truncate(r.desc, w-2))
 	}
 	return ""
@@ -555,13 +594,16 @@ type keyItem struct {
 func (m Model) keyItems() []keyItem {
 	switch m.mode {
 	case modeHelp:
+		if m.helpScrolls() {
+			return []keyItem{{"j/k", "scroll", false}, {"", "any other key closes", false}}
+		}
 		return []keyItem{{"", "press any key to close", false}}
 	case modeQuit:
 		return []keyItem{{"y", "discard and quit", false}, {"any key", "back", false}}
 	case modeFilter:
 		return []keyItem{{"enter", "keep filter", false}, {"esc", "clear", false}}
 	case modeDetails:
-		return []keyItem{{"j/k", "move", false}, {"esc", "close", false}}
+		return []keyItem{{"j/k", "previous, next", false}, {"esc", "back", false}}
 	case modeAdd:
 		return []keyItem{{"enter", "add", false}, {"tab", "next field", false}, {"esc", "cancel", false}}
 	case modePicker:
@@ -601,7 +643,7 @@ func (m Model) keyItems() []keyItem {
 	switch m.tab {
 	case tabCLIs:
 		if ok {
-			out = append(out, keyItem{"enter", "pin", false})
+			out = append(out, keyItem{"enter", "versions", false})
 			if r.ticked {
 				out = append(out, keyItem{"p", "policy", false})
 			}
@@ -616,12 +658,12 @@ func (m Model) keyItems() []keyItem {
 	case !known || inst+upd+rm+errs > 0:
 		out = append(out, keyItem{"s", "apply", false})
 	}
+	if ok && !m.wide() {
+		out = append(out, keyItem{"i", "details", false})
+	}
 	out = append(out, keyItem{"/", "filter", false})
 	if m.filter[m.tab] != "" {
 		out = append(out, keyItem{"esc", "clear filter", false})
-	}
-	if ok && !m.wide() {
-		out = append(out, keyItem{"i", "details", false})
 	}
 	out = append(out, keyItem{"r", "recheck", false}, keyItem{"tab", "next tab", false}, keyItem{"q", "quit", false})
 	return out
@@ -670,7 +712,7 @@ var helpGroups = []helpGroup{
 		{"j k  ↑ ↓", "move"},
 		{"g G", "first, last row"},
 		{"pgup pgdn", "page (ctrl+u, ctrl+d)"},
-		{"tab 1-4", "switch tab (h, l)"},
+		{fmt.Sprintf("tab 1-%d", numTabs), "switch tab (h, l)"},
 	}},
 	{"Select", [][2]string{
 		{"space", "tick or untick (x)"},
@@ -685,36 +727,38 @@ var helpGroups = []helpGroup{
 	}},
 	{"Apply", [][2]string{
 		{"s", "review and apply"},
+	}},
+	{"Other", [][2]string{
 		{"q", "quit"},
 		{"?", "this help"},
 	}},
 }
 
-// helpLines lays the key groups out in two columns where they fit.
+// helpColW is the width of one help column.
+const helpColW = 40
+
+// helpLines lays the key groups out in two columns where they fit, else
+// one.
 func (m Model) helpLines(w int) []string {
 	s := m.sty
 	const keyW = 11
 	group := func(g helpGroup) []string {
 		out := []string{" " + s.section.Render(g.title)}
 		for _, k := range g.keys {
-			out = append(out, "  "+s.key.Render(pad(k[0], keyW))+s.dim.Render(k[1]))
+			out = append(out, "  "+s.key.Render(pad(k[0], keyW))+s.dim.Render(truncate(k[1], max(1, w-keyW-2))))
 		}
-		return out
+		return append(out, "")
 	}
 	var leftCol, rightCol []string
-	half := len(helpGroups) / 2
 	for i, g := range helpGroups {
-		lines := append(group(g), "")
-		if i < half {
-			leftCol = append(leftCol, lines...)
+		if i < 2 {
+			leftCol = append(leftCol, group(g)...)
 		} else {
-			rightCol = append(rightCol, lines...)
+			rightCol = append(rightCol, group(g)...)
 		}
 	}
-	colW := 40
-	var out []string
-	out = append(out, "")
-	if w >= 2*colW-2 {
+	out := []string{""}
+	if w >= 2*helpColW-2 {
 		for i := 0; i < max(len(leftCol), len(rightCol)); i++ {
 			var a, b string
 			if i < len(leftCol) {
@@ -723,7 +767,7 @@ func (m Model) helpLines(w int) []string {
 			if i < len(rightCol) {
 				b = rightCol[i]
 			}
-			out = append(out, fit(a, colW)+b)
+			out = append(out, fit(a, helpColW)+b)
 		}
 	} else {
 		out = append(out, leftCol...)
@@ -734,4 +778,40 @@ func (m Model) helpLines(w int) []string {
 		out = append(out, " "+l)
 	}
 	return out
+}
+
+// helpScrolls reports whether the help is taller than the body.
+func (m Model) helpScrolls() bool {
+	l := m.layout()
+	return len(m.helpLines(l.list.w)) > l.list.h
+}
+
+// helpPage is the visible part of the help, h lines.
+func (m Model) helpPage(w, h int) []string {
+	lines := m.helpLines(w)
+	if len(lines) <= h {
+		return lines
+	}
+	off := max(0, min(m.helpOff, len(lines)-h))
+	out := slices.Clone(lines[off : off+h])
+	if rest := len(lines) - off - h; rest > 0 {
+		out[h-1] = "  " + m.sty.dim.Render(fmt.Sprintf("... %d more lines, j/k scroll", rest+1))
+	}
+	return out
+}
+
+// updateHelp scrolls a help taller than the window; any other key closes it.
+func (m Model) updateHelp(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	l := m.layout()
+	n := len(m.helpLines(l.list.w)) - l.list.h
+	if n > 0 {
+		step := map[string]int{"j": 1, "down": 1, "k": -1, "up": -1,
+			"pgdown": l.list.h - 1, "ctrl+d": l.list.h - 1, "pgup": 1 - l.list.h, "ctrl+u": 1 - l.list.h}
+		if d, ok := step[msg.String()]; ok {
+			m.helpOff = max(0, min(n, m.helpOff+d))
+			return m, nil
+		}
+	}
+	m.mode = modeBrowse
+	return m, nil
 }

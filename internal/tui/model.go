@@ -139,6 +139,13 @@ type Model struct {
 	cron        cronState
 	versions    map[string][]version.V // releases fetched for the picker
 
+	// rowsBuf caches the current tab's visible rows for one update and its
+	// render; rowsOK is false whenever something they depend on changed.
+	rowsBuf []row
+	rowsTab int
+	rowsOK  bool
+	helpOff int // help scroll
+
 	tab    int
 	cursor [numTabs]int
 	offset [numTabs]int
@@ -349,6 +356,7 @@ func (m Model) loadLastSync() tea.Cmd {
 
 // refresh re-observes the machine with the current draft.
 func (m Model) refresh() (Model, tea.Cmd) {
+	m.rowsOK = false
 	m.obsSeq++
 	m.loading = true
 	m.versions = map[string][]version.V{} // the picker fetches releases again
@@ -361,8 +369,52 @@ func (m *Model) applyStyles() {
 	m.add.setStyles(m.sty)
 }
 
-// Update handles a message.
+// Update handles a message. The visible rows are rebuilt once at the end
+// and reused by the view; within the update they are built fresh.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m.rowsOK = false
+	nm, cmd := m.update(msg)
+	out := nm.(Model)
+	out.cacheRows()
+	return out, cmd
+}
+
+// cacheRows stores the current tab's visible rows for the render.
+func (m *Model) cacheRows() {
+	m.rowsOK = false
+	m.rowsBuf, m.rowsTab, m.rowsOK = m.filtered(m.tab), m.tab, true
+}
+
+// holdCursor remembers the row under each tab's cursor; the returned
+// function puts the cursors back on those rows after the rows regrouped
+// (a refresh can move a tool to another section). A row that is gone
+// keeps its index.
+func (m *Model) holdCursor() func() {
+	var keys [numTabs]*itemKey
+	for t := range numTabs {
+		rows := m.filtered(t)
+		if c := m.cursor[t]; c >= 0 && c < len(rows) {
+			k := rows[c].key
+			keys[t] = &k
+		}
+	}
+	return func() {
+		m.rowsOK = false
+		for t := range numTabs {
+			if keys[t] == nil {
+				continue
+			}
+			for i, r := range m.filtered(t) {
+				if r.key == *keys[t] {
+					m.cursor[t] = i
+					break
+				}
+			}
+		}
+	}
+}
+
+func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -385,7 +437,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil // a newer observe is on its way
 		}
 		st := msg.st
+		restore := m.holdCursor()
 		m.st, m.loading = &st, false
+		restore()
 		m.scroll()
 		return m.checkTicked() // CLIs ticked while this observe ran
 	case versionsMsg:
@@ -398,7 +452,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case applyDoneMsg:
 		return m.applyDone(msg)
 	case krewIndexMsg:
+		restore := m.holdCursor()
 		m.krewIdx, m.krewIdxErr, m.krewIdxDone = msg.entries, msg.err, true
+		restore()
 		m.scroll()
 		return m, nil
 	case lastSyncMsg:
@@ -446,8 +502,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.mode = modeBrowse
 			return m, nil
 		case modeHelp:
-			m.mode = modeBrowse
-			return m, nil
+			return m.updateHelp(msg)
 		case modeDetails:
 			return m.updateDetails(msg)
 		case modeFilter:
@@ -511,10 +566,12 @@ func (m Model) updateBrowse(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.input.CursorEnd()
 		return m, m.input.Focus()
 	case "esc":
+		restore := m.holdCursor()
 		m.filter[m.tab] = ""
-		m.cursor[m.tab] = 0
+		restore()
 	case "?":
 		m.mode = modeHelp
+		m.helpOff = 0
 	case "i":
 		if !m.wide() {
 			m.mode = modeDetails
@@ -541,7 +598,9 @@ func (m Model) updateFilter(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		m.mode = modeBrowse
 		m.input.Blur()
+		restore := m.holdCursor()
 		m.filter[m.tab] = ""
+		restore()
 		m.scroll()
 		return m, nil
 	}
@@ -555,8 +614,14 @@ func (m Model) updateFilter(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 func (m *Model) setStatus(s string, t tone) { m.status, m.tone = s, t }
 
-// visibleRows are the current tab's rows after its filter.
-func (m Model) visibleRows() []row { return m.filtered(m.tab) }
+// visibleRows are the current tab's rows after its filter, from the cache
+// when it is current.
+func (m Model) visibleRows() []row {
+	if m.rowsOK && m.rowsTab == m.tab {
+		return m.rowsBuf
+	}
+	return m.filtered(m.tab)
+}
 
 func (m Model) filtered(tab int) []row {
 	rows := m.rows(tab)
@@ -591,8 +656,10 @@ func (m *Model) move(n int) {
 
 // scroll clamps the cursor and keeps it inside the visible window, with
 // the header of its section when the cursor is the section's first row.
-// The offset counts table lines, headers included.
+// The offset counts table lines, headers included. It caches the rows: it
+// runs after whatever changed them.
 func (m *Model) scroll() {
+	m.cacheRows()
 	rows := m.visibleRows()
 	c := max(0, min(len(rows)-1, m.cursor[m.tab]))
 	m.cursor[m.tab] = c
@@ -627,6 +694,7 @@ func (m *Model) toggle() {
 }
 
 func (m *Model) untick(k itemKey) {
+	m.rowsOK = false
 	d := m.draft
 	switch k.kind {
 	case kindCLI:
@@ -653,6 +721,7 @@ func (m *Model) untick(k itemKey) {
 // tick adds k to the draft, restoring its earlier entry if it had one, and
 // ticks what it depends on.
 func (m *Model) tick(k itemKey) {
+	m.rowsOK = false
 	d := m.draft
 	delete(m.unticked, k)
 	var note string
@@ -740,6 +809,7 @@ func (m Model) cyclePolicy() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.draft.CLIs[r.name] = next
+	m.rowsOK = false
 	// A pinned tool's releases were never fetched; look them up now.
 	if next.Kind != config.Pin && len(cs.Available) == 0 && m.st != nil && cs.Err == nil {
 		return m.refresh()

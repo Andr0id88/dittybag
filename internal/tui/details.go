@@ -124,6 +124,8 @@ func (m Model) cliDetails(r row, w int, field func(string, lipgloss.Style, strin
 				field("on apply", s.dim, "no change")
 			case slices.Contains(cs.Installed, target):
 				field("on apply", s.accent, "switch to "+target.String())
+			case cs.Active != nil && cs.Active.Less(target):
+				field("on apply", s.accent, "update to "+target.String())
 			default:
 				field("on apply", s.accent, "install "+target.String())
 			}

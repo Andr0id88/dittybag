@@ -189,8 +189,10 @@ func (m Model) updateResult(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.run.saveErr != nil {
 		return m, nil // the draft stays as it was
 	}
+	restore := m.holdCursor()
 	m.draft = cloneConfig(m.saved)
 	m.unticked = m.pendingRemovals()
+	restore()
 	m.scroll()
 	return m.refresh()
 }

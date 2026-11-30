@@ -38,7 +38,7 @@ type layout struct {
 // listMode reports whether the mode shows the tab's table.
 func (m Model) listMode() bool {
 	switch m.mode {
-	case modeBrowse, modeFilter, modeQuit, modeAdd, modeDetails:
+	case modeBrowse, modeFilter, modeQuit, modeAdd:
 		return true
 	case modePicker:
 		return m.width >= detailsMinWidth // the picker takes the pane
@@ -97,11 +97,7 @@ func (m Model) layout() layout {
 	}
 	y := l.list.y + len(l.banner) + len(l.notes) + l.titles
 	l.rows = rect{x: l.list.x, y: y, w: l.list.w, h: max(1, l.list.y+l.list.h-y)}
-	switch m.mode {
-	case modeDetails:
-		w := min(l.list.w-4, 60)
-		l.overlay = m.overlayRect(l, w)
-	case modeAdd:
+	if m.mode == modeAdd {
 		l.overlay = m.overlayRect(l, min(m.dialogWidth(), l.list.w))
 	}
 	return l
