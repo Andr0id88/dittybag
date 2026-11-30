@@ -49,7 +49,7 @@ func listDeps(t *testing.T) (*Deps, *fakeSrc) {
 	t.Helper()
 	src := &fakeSrc{versions: map[string][]string{
 		"k9s":      {"0.50.5", "0.50.6", "0.50.7", "1.0.0"},
-		"talosctl": {"1.11.3", "1.11.5", "1.12.0"},
+		"talosctl": {"1.11.3", "1.11.5", "1.12.0", "1.13.0-beta.1", "2.0.0"},
 		"yq":       {"4.44.1", "4.45.0"},
 		"kubectl":  {"1.34.2"},
 	}}
@@ -70,7 +70,8 @@ func TestListColumns(t *testing.T) {
 		{"TOOL", "POLICY", "ACTIVE", "INSTALLED", "LATEST"},
 		{"k9s", "latest", "0.50.6", "0.50.6, 0.50.5", "0.50.7"},
 		{"kubectl", "pin 1.34.2", "-", "-", "-"},
-		{"talosctl", "pin 1.11.3", "1.11.3", "1.11.3", "(1.11.5)"},
+		// A pin names the newest stable release of its major, as the TUI does.
+		{"talosctl", "pin 1.11.3", "1.11.3", "1.11.3", "(1.12.0)"},
 		{"yq", "4.44.x", "-", "-", "4.44.1"},
 	}
 	if got := rows(out); !slices.EqualFunc(got, want, slices.Equal) {

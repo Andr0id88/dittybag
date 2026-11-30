@@ -30,7 +30,7 @@ func newListCmd(getenv func(string) string) *cobra.Command {
 		Use:   "list",
 		Short: "Show the configured tools with their policy and versions",
 		Long: "Show each configured tool: its policy, the active and installed versions and the newest release " +
-			"its policy allows (for a pinned tool only a newer patch of the same minor, in parentheses). " +
+			"its policy allows (for a pinned tool the newest stable release of its major, in parentheses, when newer). " +
 			"--all adds every catalog tool and marks copies outside dittybag (system). --offline skips the " +
 			"release lookup and the LATEST column. Exit codes: 0 ok, 1 a lookup failed, 2 config missing or invalid.",
 		Args: cobra.NoArgs,
@@ -140,8 +140,10 @@ func runList(ctx context.Context, d *Deps, all, offline bool, stdout, stderr io.
 			switch {
 			case !configured, cs.Err != nil:
 			case pol.Kind == config.Pin:
-				minor := config.Policy{Kind: config.TrackMinor, Major: pol.Pin.Major, Minor: pol.Pin.Minor}
-				if v, _, ok := minor.Resolve(cs.Available, nil); ok && pol.Pin.Less(v) {
+				// The newest stable release of the pin's major, as the TUI
+				// names it (u moves the pin there).
+				inMajor := config.Policy{Kind: config.TrackLatest}
+				if v, _, ok := inMajor.Resolve(cs.Available, &pol.Pin); ok && pol.Pin.Less(v) {
 					latest = "(" + v.String() + ")"
 				}
 			default:
