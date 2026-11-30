@@ -465,7 +465,7 @@ func TestEveryModeFitsWindow(t *testing.T) {
 	k := st.CLIs["k9s"]
 	k.Conflicts = []string{"/a/very/long/path/that/goes/on/and/on/and/on/and/on/bin/k9s"}
 	st.CLIs["k9s"] = k
-	for _, size := range [][2]int{{60, 15}, {80, 24}, {120, 30}, {200, 50}} {
+	for _, size := range [][2]int{{60, 15}, {80, 24}, {120, 30}, {200, 50}, {330, 80}} {
 		for _, ms := range modeSetups {
 			m := resize(t, newTestModel(t, d, st), size[0], size[1])
 			m = ms.setup(t, m)
@@ -622,7 +622,11 @@ func TestFrameLinesExactBeforeClamp(t *testing.T) {
 	d.CronStatus = func(context.Context) ([]string, error) {
 		return []string{"10 11 * * 1-5 /opt/dittybag sync # dittybag"}, nil
 	}
-	for _, size := range [][2]int{{60, 15}, {70, 16}, {80, 24}, {110, 30}, {120, 30}, {200, 50}} {
+	for _, size := range [][2]int{{60, 15}, {70, 16}, {80, 24}, {110, 30}, {120, 30}, {200, 50}, {330, 80}} {
+		// Past maxFrameWidth the frame is capped and centred: framed lines
+		// are a margin of spaces and then exactly maxFrameWidth cells.
+		fw := min(size[0], maxFrameWidth)
+		margin := (size[0] - fw) / 2
 		for _, ms := range modeSetups {
 			m := ms.setup(t, resize(t, newTestModel(t, d, st), size[0], size[1]))
 			lines := m.screenLines()
@@ -638,9 +642,13 @@ func TestFrameLinesExactBeforeClamp(t *testing.T) {
 				if !framed || i == 0 || i >= size[1]-2 {
 					continue
 				}
-				p := []rune(plain(l))
+				pl := plain(l)
+				if !strings.HasPrefix(pl, strings.Repeat(" ", margin)) {
+					t.Fatalf("%v %s line %d: no %d-space margin: %q", size, ms.name, i, margin, pl)
+				}
+				p := []rune(pl[margin:])
 				first, last := string(p[0]), string(p[len(p)-1])
-				if w != size[0] || !strings.Contains("╭│╰", first) || !strings.Contains("╮│╯", last) {
+				if w != margin+fw || !strings.Contains("╭│╰", first) || !strings.Contains("╮│╯", last) {
 					t.Fatalf("%v %s line %d not a full framed line (width %d): %q", size, ms.name, i, w, plain(l))
 				}
 			}

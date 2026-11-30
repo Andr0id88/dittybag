@@ -214,8 +214,8 @@ func (m Model) View() tea.View {
 	l := m.layout()
 	lines := m.screenLines()
 	for i, ln := range lines {
-		if lipgloss.Width(ln) > l.width {
-			lines[i] = ansi.Truncate(ln, l.width, "")
+		if lipgloss.Width(ln) > l.x+l.width {
+			lines[i] = ansi.Truncate(ln, l.x+l.width, "")
 		}
 	}
 	if len(lines) > l.height {
@@ -232,6 +232,7 @@ func (m Model) View() tea.View {
 
 // screenLines are the screen's lines before View's safety clamp; tests
 // check them so a layout that does not fit fails instead of being cut.
+// The frame is drawn l.width wide and shifted right by the margin l.x.
 func (m Model) screenLines() []string {
 	l := m.layout()
 	lines := make([]string, 0, l.height)
@@ -242,7 +243,14 @@ func (m Model) screenLines() []string {
 		lines = append(lines, m.tabsLine(l), m.tabRule(l))
 	}
 	lines = append(lines, m.bodyLines(l)...)
-	return append(lines, m.bottomRule(l), m.messageLine(), m.keyBar())
+	lines = append(lines, m.bottomRule(l), m.messageLine(), m.keyBar())
+	if l.x > 0 {
+		pad := strings.Repeat(" ", l.x) // plain spaces: no background fill
+		for i := range lines {
+			lines[i] = pad + lines[i]
+		}
+	}
+	return lines
 }
 
 // sep joins styled parts with a faint middle dot.

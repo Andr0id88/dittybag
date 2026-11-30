@@ -240,7 +240,10 @@ type Model struct {
 	healthSeq   int
 	frameEvery  time.Duration // how often the applying screen takes in progress
 
+	// width is the frame's width: the terminal's, capped at
+	// maxFrameWidth. termWidth is the terminal's.
 	width, height int
+	termWidth     int
 	spin          spinner.Model
 	sty           styles
 }
@@ -260,7 +263,7 @@ func New(d Deps) Model {
 		versions: map[string][]version.V{},
 		stash:    stash{clis: map[string]config.Policy{}, repos: map[string]string{}, plugins: map[string]string{}},
 		loading:  true,
-		width:    80, height: 24,
+		width:    80, height: 24, termWidth: 80,
 		frameEvery:  frameEvery,
 		healthDelay: healthDelay,
 		sty:         newStyles(true),
@@ -520,7 +523,8 @@ func (m *Model) holdCursor() func() {
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width, m.height = msg.Width, msg.Height
+		m.termWidth, m.height = msg.Width, msg.Height
+		m.width = min(msg.Width, maxFrameWidth)
 		m.input.SetWidth(max(10, m.width-4))
 		m.add.setWidth(m.dialogWidth())
 		if m.mode == modeDetails && m.wide() {

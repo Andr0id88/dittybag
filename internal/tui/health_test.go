@@ -727,24 +727,33 @@ func TestDoctorRerunsAfterApply(t *testing.T) {
 }
 
 // Health, the cron confirm and the takeover screen fit every size.
-func TestHealthScreensFitWindow(t *testing.T) {
+// healthSetups put a Health tab model into each of its screens.
+var healthSetups = []struct {
+	name  string
+	setup func(t *testing.T, m Model) Model
+}{
+	{"health", func(t *testing.T, m Model) Model { return m }},
+	{"health end", func(t *testing.T, m Model) Model { return press(t, m, "G") }},
+	{"health details", func(t *testing.T, m Model) Model { return press(t, moveTo(t, m, "old-versioned"), "i") }},
+	{"cron confirm", func(t *testing.T, m Model) Model { return press(t, moveTo(t, m, "cron"), "enter") }},
+	{"takeover", func(t *testing.T, m Model) Model { return pressDrive(t, moveTo(t, m, "shadowed"), "enter") }},
+	{"help", func(t *testing.T, m Model) Model { return press(t, m, "?") }},
+}
+
+// healthScreenModel is a Health tab model with long checks that stress
+// wrapping.
+func healthScreenModel(t *testing.T) Model {
+	t.Helper()
 	long := strings.Repeat("/a/very/long/path ", 8)
 	checks := append(sampleChecks(), doctor.Check{Name: "old-versioned", Status: doctor.WARN, Detail: "not managed: " + long, Fix: "sudo rm " + long})
-	setups := []struct {
-		name  string
-		setup func(t *testing.T, m Model) Model
-	}{
-		{"health", func(t *testing.T, m Model) Model { return m }},
-		{"health end", func(t *testing.T, m Model) Model { return press(t, m, "G") }},
-		{"health details", func(t *testing.T, m Model) Model { return press(t, moveTo(t, m, "old-versioned"), "i") }},
-		{"cron confirm", func(t *testing.T, m Model) Model { return press(t, moveTo(t, m, "cron"), "enter") }},
-		{"takeover", func(t *testing.T, m Model) Model { return pressDrive(t, moveTo(t, m, "shadowed"), "enter") }},
-		{"help", func(t *testing.T, m Model) Model { return press(t, m, "?") }},
-	}
-	for _, size := range [][2]int{{60, 15}, {80, 24}, {120, 30}} {
-		for _, s := range setups {
-			f := &healthFakes{checks: checks, bin: "/opt/" + strings.Repeat("deep/", 15) + "dittybag", plan: sampleBlock + "sudo rm " + long + "\n"}
-			m := resize(t, healthModel(t, f), size[0], size[1])
+	f := &healthFakes{checks: checks, bin: "/opt/" + strings.Repeat("deep/", 15) + "dittybag", plan: sampleBlock + "sudo rm " + long + "\n"}
+	return healthModel(t, f)
+}
+
+func TestHealthScreensFitWindow(t *testing.T) {
+	for _, size := range [][2]int{{60, 15}, {80, 24}, {120, 30}, {200, 50}, {330, 80}} {
+		for _, s := range healthSetups {
+			m := resize(t, healthScreenModel(t), size[0], size[1])
 			m = s.setup(t, m)
 			lines := m.screenLines()
 			if len(lines) != size[1] {

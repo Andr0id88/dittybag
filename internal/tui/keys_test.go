@@ -433,7 +433,7 @@ func screenPos(t *testing.T, m Model, name string) (x, y int) {
 }
 
 func TestMouse(t *testing.T) {
-	for _, size := range [][2]int{{80, 24}, {120, 30}, {60, 15}} {
+	for _, size := range [][2]int{{80, 24}, {120, 30}, {60, 15}, {330, 80}} {
 		d, st := systemState(t)
 		m := resize(t, newTestModel(t, d, st), size[0], size[1])
 		// Wheel moves three rows.

@@ -369,6 +369,11 @@ func (m Model) click(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	l := m.layout()
+	// Hit-test in frame columns; the margins beside the frame do nothing.
+	msg.X -= l.x
+	if msg.X < 0 || msg.X >= l.width {
+		return m, nil
+	}
 	if msg.Y == l.tabsY {
 		for i, t := range l.tabs {
 			if msg.X >= t.x && msg.X < t.x+t.w {

@@ -14,12 +14,22 @@ const (
 	detailsMinWidth = 110 // narrower: the details pane is an overlay on i
 )
 
-// rect is a screen area in cells; x and y are absolute.
+// maxFrameWidth caps the frame on wide terminals. Past it the frame keeps
+// this width and is centred, so the table and the details pane stay side
+// by side instead of drifting to opposite edges with empty space between.
+const maxFrameWidth = 150
+
+// rect is a screen area in cells; x is relative to the frame's left edge
+// (layout.x on screen) and y is absolute.
 type rect struct{ x, y, w, h int }
 
 // layout is the geometry of one render, computed once from the window size,
 // mode and tab. The view draws from it and mouse hit-testing reads it.
 type layout struct {
+	// x is the frame's left margin on screen: 0 up to maxFrameWidth
+	// columns, else half the columns the frame does not use. width is the
+	// frame's width.
+	x             int
 	width, height int
 	framed        bool // rounded panel around the body
 	body          rect // between the tab line and the bottom rule
@@ -39,6 +49,12 @@ type layout struct {
 	tabsY     int
 	tabs      []rect
 	tabLabels []string
+}
+
+// frameX is the frame's left margin: the columns the capped frame leaves
+// free, split evenly with any odd one on the right.
+func (m Model) frameX() int {
+	return max(0, (m.termWidth-max(1, m.width))/2)
 }
 
 // listMode reports whether the mode shows the tab's table.
@@ -82,7 +98,7 @@ func (m Model) frame() (framed bool, body rect) {
 
 // layout computes the geometry of the current screen.
 func (m Model) layout() layout {
-	l := layout{width: max(1, m.width), height: max(1, m.height)}
+	l := layout{x: m.frameX(), width: max(1, m.width), height: max(1, m.height)}
 	l.framed, l.body = m.frame()
 	l.msgY, l.keysY = l.height-2, l.height-1
 	l.list = l.body
