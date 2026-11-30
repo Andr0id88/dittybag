@@ -8,7 +8,7 @@ All notable changes to kgear are documented here. The format follows
 
 ### Added
 
-- A TUI with Home, CLIs, Krew plugins, Helm repos, Helm plugins and Health tabs, a details pane that follows the cursor, a review screen before anything changes, and a choice of colour themes.
+- A TUI with Home, CLIs, Krew plugins, Helm repos, Helm plugins and Health tabs, a details pane that follows the cursor, a review screen before anything changes, and three colour themes: `kgear`, `terminal` and `mono` (`--theme`, `KGEAR_THEME`, `T` in the TUI; `NO_COLOR` is honoured).
 - CLI versions side by side, each callable by name (`talosctl-1-11-3`), with three policies per tool: pin an exact version, track a minor line, or track the latest release without crossing a major.
 - Parallel, checksum-verified downloads with a live progress bar per tool and clean cancellation.
 - `kgear sync`, a headless update for cron: installs what is missing, moves tracked tools forward, upgrades krew plugins, refreshes helm repos and updates helm plugins. It never moves a pinned tool and never removes anything.
@@ -21,7 +21,7 @@ All notable changes to kgear are documented here. The format follows
 ### Security
 
 - Every CLI download is checked against the sha256 published by its upstream project before it is used.
-- kgear never runs `sudo` and only writes under the home directory.
+- kgear never runs `sudo`. It writes only to its own config, data, cache and state directories, the bin directory, and krew's and helm's own directories; it edits the crontab only after you confirm.
 - Cluster access is limited to `kubectl version` and `talosctl version`.
 
 kgear was developed under the name dittybag before its first release.
