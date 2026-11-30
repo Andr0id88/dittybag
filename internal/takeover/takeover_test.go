@@ -648,3 +648,32 @@ func TestFindDoesNotProbeOwners(t *testing.T) {
 		t.Fatalf("plan %+v err %v", p, err)
 	}
 }
+
+// Unknown-owner commands are commented out, so the copy may stay: if it
+// would still win on PATH, the PATH step says so.
+func TestUnknownOwnerCopyKeepsPathStep(t *testing.T) {
+	for _, known := range []bool{false, true} {
+		f := newFixture(t)
+		f.managed("kubectl", "1.34.2")
+		usr := f.dir("usr/bin")
+		p := f.exe(filepath.Join(usr, "kubectl"))
+		ow := Owner{Package: "ERR"}
+		if known {
+			ow = Owner{Remove: "sudo dnf remove", Package: "kubectl"}
+		}
+		f.env.Owner = owners{p: ow}.probe
+		f.path(usr, f.env.Bin)
+		plan := f.build()
+		got := f.render()
+		if known {
+			if plan.PathStep != nil {
+				t.Fatalf("known owner: unexpected PATH step:\n%s", got)
+			}
+			continue
+		}
+		want := "# kubectl would still resolve to " + p + " (owner unknown, so not removed above).\n"
+		if plan.PathStep == nil || !strings.Contains(got, "Put "+f.env.Bin+" first on PATH\n") || !strings.Contains(got, want) {
+			t.Fatalf("unknown owner: missing PATH step %q:\n%s", want, got)
+		}
+	}
+}

@@ -81,8 +81,13 @@ type PathStep struct {
 	Missing []string
 }
 
-// Resolved is a binary and the file PATH resolves it to.
-type Resolved struct{ Bin, Path string }
+// Resolved is a binary and the file PATH resolves it to. Unknown is set
+// when that file is a copy whose owner could not be determined, which the
+// plan does not remove.
+type Resolved struct {
+	Bin, Path string
+	Unknown   bool
+}
 
 // Plan is what the user has to run.
 type Plan struct {
@@ -190,6 +195,21 @@ func Build(ctx context.Context, env Env) (Plan, error) {
 			continue
 		}
 		c.Owner = o
+	}
+	// Unknown-owner copies only get commented commands, so they may stay.
+	removed, unknown := map[string]bool{}, map[string]bool{}
+	for _, c := range p.Copies {
+		if c.Unknown {
+			unknown[c.Path] = true
+		} else {
+			removed[c.Path] = true
+		}
+	}
+	p.PathStep = pathStep(env, uniqueDirs(dirsOf(env.Path)), removed)
+	if p.PathStep != nil {
+		for i := range p.PathStep.Elsewhere {
+			p.PathStep.Elsewhere[i].Unknown = unknown[p.PathStep.Elsewhere[i].Path]
+		}
 	}
 	return p, nil
 }

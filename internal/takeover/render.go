@@ -202,7 +202,11 @@ func (p Plan) pathLines() []string {
 		out = append(out, fmt.Sprintf("# %s would not be found.", strings.Join(st.Missing, ", ")))
 	}
 	for _, e := range st.Elsewhere {
-		out = append(out, fmt.Sprintf("# %s would still resolve to %s.", e.Bin, safe(e.Path)))
+		why := ""
+		if e.Unknown {
+			why = " (owner unknown, so not removed above)"
+		}
+		out = append(out, fmt.Sprintf("# %s would still resolve to %s%s.", e.Bin, safe(e.Path), why))
 	}
 	if hasControl(p.Bin) {
 		return append(out, "# the bin dir name holds control characters; add it to PATH by hand")
