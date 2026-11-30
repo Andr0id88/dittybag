@@ -23,8 +23,9 @@ type (
 		err error
 	}
 	applyDoneMsg struct {
-		res apply.Result
-		err error
+		res      apply.Result
+		err      error
+		takeover hint
 	}
 )
 
@@ -41,6 +42,13 @@ type run struct {
 	saveErr   error
 	err       error // setup failure from Apply
 	res       apply.Result
+	takeover  hint // what `dittybag takeover` would still do
+}
+
+// hint is the takeover plan in brief.
+type hint struct {
+	copies int
+	path   bool
 }
 
 // startApply builds the plan and opens the confirm screen.
@@ -111,7 +119,7 @@ func (m Model) gotSaved(msg savedMsg) (tea.Model, tea.Cmd) {
 	ctx, cancel := context.WithCancel(m.ctx)
 	ch := make(chan tea.Msg, 16)
 	m.run.ch, m.run.cancel = ch, cancel
-	ap, p := m.d.Apply, m.run.plan
+	ap, p, tk := m.d.Apply, m.run.plan, m.d.Takeover
 	return m, func() tea.Msg {
 		go func() {
 			defer cancel()
@@ -120,7 +128,11 @@ func (m Model) gotSaved(msg savedMsg) (tea.Model, tea.Cmd) {
 				return
 			}
 			res, err := ap(ctx, p, func(a plan.Action, err error) { ch <- progressMsg{a: a, err: err} })
-			ch <- applyDoneMsg{res: res, err: err}
+			done := applyDoneMsg{res: res, err: err}
+			if err == nil && tk != nil {
+				done.takeover.copies, done.takeover.path = tk(ctx)
+			}
+			ch <- done
 		}()
 		return <-ch
 	}
@@ -140,7 +152,7 @@ func (m Model) applyDone(msg applyDoneMsg) (tea.Model, tea.Cmd) {
 		m.setStatus("a sync is running, try again shortly; your selection is saved", toneWarn)
 		return m, nil
 	}
-	m.run.res, m.run.err = msg.res, msg.err
+	m.run.res, m.run.err, m.run.takeover = msg.res, msg.err, msg.takeover
 	m.run.offset = 0
 	m.mode = modeResult
 	return m, nil
@@ -461,7 +473,30 @@ func (m Model) resultLines() []string {
 			out = append(out, m.note(s.warn, "  "+oneLine(e.Error()))...)
 		}
 	}
+	if t := r.takeover.text(); t != "" && r.err == nil && !r.skipped {
+		out = append(out, "")
+		if 2+len(t) <= m.width {
+			out = append(out, "  "+s.warn.Render(t)) // one line where it fits
+		} else {
+			out = append(out, m.note(s.warn, t)...)
+		}
+	}
 	return out
+}
+
+// text is the result screen's one line about takeover, "" when there is
+// nothing to take over.
+func (h hint) text() string {
+	const run = ": run dittybag takeover after quitting"
+	switch {
+	case h.copies == 1:
+		return "1 old copy still shadows managed tools" + run
+	case h.copies > 1:
+		return fmt.Sprintf("%d old copies still shadow managed tools", h.copies) + run
+	case h.path:
+		return "managed tools are not first on PATH" + run
+	}
+	return ""
 }
 
 // page shows lines from the scroll offset, marking what is cut off.

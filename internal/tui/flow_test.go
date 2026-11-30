@@ -622,3 +622,60 @@ func TestRefreshClearsPickerVersionCache(t *testing.T) {
 		t.Fatalf("picker did not fetch again: mode %v loading %v", m.mode, m.pick.loading)
 	}
 }
+
+func TestResultMentionsTakeoverOnlyWhenNeeded(t *testing.T) {
+	cases := []struct {
+		name   string
+		copies int
+		path   bool
+		want   string
+	}{
+		{"none", 0, false, ""},
+		{"one", 1, false, "1 old copy still shadows managed tools: run dittybag takeover after quitting"},
+		{"many", 3, false, "3 old copies still shadow managed tools: run dittybag takeover after quitting"},
+		{"path only", 0, true, "managed tools are not first on PATH: run dittybag takeover after quitting"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d, st := removalState(t)
+			f := &fakes{doneAll: true}
+			d = f.deps(d)
+			calls := 0
+			d.Takeover = func(context.Context) (int, bool) { calls++; return c.copies, c.path }
+			m := pressDrive(t, press(t, moveTo(t, newTestModel(t, d, st), "k9s"), "space", "s"), "y")
+			if m.mode != modeResult || calls != 1 {
+				t.Fatalf("mode %v, takeover called %d times", m.mode, calls)
+			}
+			v := plain(view(m))
+			if c.want == "" {
+				if strings.Contains(v, "takeover") {
+					t.Fatalf("unexpected takeover line:\n%s", v)
+				}
+				return
+			}
+			if !strings.Contains(v, c.want) {
+				t.Fatalf("missing %q:\n%s", c.want, v)
+			}
+			lines := strings.Split(v, "\n")
+			if len(lines) > 24 {
+				t.Fatalf("%d lines, want at most 24", len(lines))
+			}
+			for _, l := range lines {
+				if lipgloss.Width(l) > 80 {
+					t.Fatalf("line wider than 80: %q", l)
+				}
+			}
+		})
+	}
+}
+
+func TestTakeoverNotAskedWhenApplyFails(t *testing.T) {
+	d, st := removalState(t)
+	f := &fakes{err: errors.New("bootstrap: no target")}
+	d = f.deps(d)
+	d.Takeover = func(context.Context) (int, bool) { t.Fatal("takeover asked after a failed apply"); return 0, false }
+	m := pressDrive(t, press(t, moveTo(t, newTestModel(t, d, st), "k9s"), "space", "s"), "y")
+	if strings.Contains(plain(view(m)), "takeover") {
+		t.Fatalf("takeover line after a failed apply:\n%s", plain(view(m)))
+	}
+}

@@ -41,6 +41,10 @@ type Deps struct {
 	// Versions fetches a tool's releases for the version picker when
 	// Observe did not (pinned or unticked tools).
 	Versions func(ctx context.Context, tool string) ([]version.V, error)
+	// Takeover counts, after an apply, the old copies that still shadow
+	// managed tools and whether PATH would still miss the bin dir; nil
+	// skips the hint.
+	Takeover func(ctx context.Context) (copies int, path bool)
 	// Context bounds the async loads (the command's signal context); nil
 	// means context.Background().
 	Context context.Context
