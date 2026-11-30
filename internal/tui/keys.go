@@ -336,6 +336,13 @@ func (m Model) wheel(msg tea.MouseWheelMsg) (tea.Model, tea.Cmd) {
 	default:
 		return m, nil
 	}
+	if m.mode == modeBrowse && m.tab == tabHome {
+		// One step per notch: there are at most five.
+		n := len(m.homeSteps())
+		m.homeCursor = max(0, min(n-1, m.homeCursor+d/wheelStep))
+		m.homeArmed = false
+		return m, nil
+	}
 	switch m.mode {
 	case modeBrowse, modeDetails:
 		m.move(d)
@@ -375,6 +382,7 @@ func (m Model) click(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if msg.Y == l.tabsY {
+		m.homeArmed = false
 		for i, t := range l.tabs {
 			if msg.X >= t.x && msg.X < t.x+t.w {
 				m.tab = i

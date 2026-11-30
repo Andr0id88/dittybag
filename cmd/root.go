@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -109,14 +110,33 @@ func loadDeps(ctx context.Context, getenv func(string) string) (*Deps, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := config.Load(p.ConfigFile())
-	if err == nil {
-		err = cfg.Validate(func(n string) bool { _, ok := cat.Get(n); return ok })
-	}
+	cfg, err := loadConfig(p, cat)
 	if err != nil {
 		return &Deps{Paths: p, CfgErr: err}, nil
 	}
 	return deps(ctx, p, cfg, getenv)
+}
+
+// loadConfig reads and validates the config; a missing file is an error
+// wrapping fs.ErrNotExist.
+func loadConfig(p paths.Paths, cat *catalog.Catalog) (*config.Config, error) {
+	cfg, err := config.Load(p.ConfigFile())
+	if err == nil {
+		err = cfg.Validate(func(n string) bool { _, ok := cat.Get(n); return ok })
+	}
+	return cfg, err
+}
+
+// isFirstRun judges loadConfig's error: no config at all is a first run
+// (the TUI adopts the machine and welcomes); any other error stays one.
+func isFirstRun(cfgErr error) (bool, error) {
+	switch {
+	case cfgErr == nil:
+		return false, nil
+	case errors.Is(cfgErr, fs.ErrNotExist):
+		return true, nil
+	}
+	return false, cfgErr
 }
 
 // deps wires the production dependencies. The runner is always runner.New().

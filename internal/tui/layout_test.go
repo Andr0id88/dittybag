@@ -735,7 +735,7 @@ func TestTopBorderJunction(t *testing.T) {
 		if !strings.Contains(lines[1], "Health") || len(l.tabs) != numTabs {
 			t.Fatalf("loaded %v: sixth tab missing: %q", loaded, lines[1])
 		}
-		home := press(t, m, "1").layout()
+		home := press(t, m, fmt.Sprint(tabHome+1)).layout()
 		for i := range l.tabs {
 			if home.tabs[i].w != l.tabs[i].w {
 				t.Fatalf("loaded %v: tab %d is %d wide on Home, %d on CLIs", loaded, i, home.tabs[i].w, l.tabs[i].w)
@@ -753,6 +753,11 @@ func TestRowsCacheInvalidated(t *testing.T) {
 		if !m.rowsOK || m.rowsTab != m.tab {
 			t.Fatalf("%s: rows not cached", what)
 		}
+		// Empty rows would compare equal to anything stale: the check
+		// would prove nothing.
+		if len(m.rowsBuf) == 0 {
+			t.Fatalf("%s: no rows on tab %d; the check proves nothing", what, m.tab)
+		}
 		if got, want := m.visibleRows(), m.filtered(m.tab); !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: cached rows stale:\n%v\nwant\n%v", what, got, want)
 		}
@@ -768,10 +773,13 @@ func TestRowsCacheInvalidated(t *testing.T) {
 	check("policy", m)
 	m = typeText(t, press(t, m, "/"), "ku")
 	check("filter", m)
-	m = press(t, m, "esc", "tab")
-	check("tab", m)
 	m = update(t, m, krewIndexMsg{entries: []krew.IndexEntry{{Name: "neat"}}})
 	check("index", m)
+	m = press(t, m, "esc", "tab")
+	if m.tab != tabKrew {
+		t.Fatalf("tab: tab %d", m.tab)
+	}
+	check("tab", m)
 	st.CLIs["argocd"] = plan.CLIState{System: &plan.SystemCopy{Path: "/usr/bin/argocd"}}
 	m = update(t, press(t, m, "shift+tab"), stateMsg{seq: m.obsSeq, st: st})
 	check("state", m)
@@ -800,17 +808,30 @@ func TestRowsCacheInvalidated(t *testing.T) {
 	check("save", m)
 	m = press(t, moveTo(t, m, "kubectl"), "enter", "enter")
 	check("picker pin", m)
-	m = press(t, m, "3")
+	m = press(t, m, fmt.Sprint(tabKrew+1))
+	if m.tab != tabKrew {
+		t.Fatalf("number key: tab %d", m.tab)
+	}
 	check("number key", m)
-	m = typeText(t, press(t, m, "a"), "x")
+	m = press(t, m, fmt.Sprint(tabRepos+1), "a")
+	if m.tab != tabRepos || m.mode != modeAdd {
+		t.Fatalf("a on Helm repos: tab %d mode %v", m.tab, m.mode)
+	}
+	m = typeText(t, m, "x")
 	m = typeText(t, press(t, m, "tab"), "https://x.example")
 	m = press(t, m, "enter")
+	if m.mode != modeBrowse || m.draft.Helm.Repos["x"] != "https://x.example" {
+		t.Fatalf("add: mode %v repos %v", m.mode, m.draft.Helm.Repos)
+	}
 	check("add", m)
 	// The apply flow and the observe that follows it.
 	m = update(t, m, stateMsg{seq: m.obsSeq, st: st})
 	check("helm looked up", m)
 	m.d.Observe = func(context.Context, *config.Config) plan.State { return st }
-	m, cmd := startRun(t, press(t, m, "1"))
+	m, cmd := startRun(t, press(t, m, fmt.Sprint(tabCLIs+1)))
+	if m.tab != tabCLIs {
+		t.Fatalf("apply from tab %d", m.tab)
+	}
 	check("applying", m)
 	m, next := finishRun(t, m, cmd)
 	check("apply done", m)

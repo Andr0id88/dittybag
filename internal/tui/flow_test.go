@@ -696,13 +696,19 @@ func TestResultMentionsTakeoverOnlyWhenNeeded(t *testing.T) {
 	}
 }
 
-func TestTakeoverNotAskedWhenApplyFails(t *testing.T) {
+// A failed apply offers no takeover on its result screen; Home's hint is
+// asked for again instead of keeping the one from before.
+func TestTakeoverNotOfferedWhenApplyFails(t *testing.T) {
 	d, st := removalState(t)
 	f := &fakes{err: errors.New("bootstrap: no target")}
 	d = f.deps(d)
-	d.Takeover = func(context.Context) (int, bool) { t.Fatal("takeover asked after a failed apply"); return 0, false }
+	calls := 0
+	d.Takeover = func(context.Context) (int, bool) { calls++; return 2, false }
 	m := pressDrive(t, press(t, moveTo(t, newTestModel(t, d, st), "k9s"), "space", "s"), "y")
-	if strings.Contains(plain(view(m)), "takeover") {
-		t.Fatalf("takeover line after a failed apply:\n%s", plain(view(m)))
+	if v := plain(view(m)); strings.Contains(v, "old cop") || m.offersTakeover() {
+		t.Fatalf("takeover offered after a failed apply:\n%s", v)
+	}
+	if calls != 1 || !m.tkHintKnown || m.tkHint.copies != 2 {
+		t.Fatalf("Home's hint not refreshed: %d calls, %+v", calls, m.tkHint)
 	}
 }

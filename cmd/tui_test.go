@@ -585,3 +585,41 @@ func TestSaveTheme(t *testing.T) {
 		t.Fatalf("ui.yaml: %s", got)
 	}
 }
+
+// The welcome belongs to a first run only: once a first-run session saved
+// its config, the next start reads it and shows no welcome.
+func TestFirstRunOnlyWithoutConfig(t *testing.T) {
+	d := testDeps(t, k9sLatest, &fakeSrc{})
+	if err := os.Remove(d.Paths.ConfigFile()); err != nil {
+		t.Fatal(err)
+	}
+	getenv := func(string) string { return "" }
+	welcome := func(td tui.Deps) bool {
+		return strings.Contains(tui.New(td).View().Content, "press any key to continue")
+	}
+	_, err := loadConfig(d.Paths, d.Catalog)
+	first, err := isFirstRun(err)
+	if err != nil || !first {
+		t.Fatalf("no config: first run %v, err %v", first, err)
+	}
+	td := tuiDepsEnv(context.Background(), d, first, nil, getenv)
+	if !welcome(td) {
+		t.Fatal("first run without the welcome")
+	}
+	if err := td.SaveConfig(d.Cfg); err != nil { // w, or the save before an apply
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(d.Paths, d.Catalog)
+	if first, err = isFirstRun(err); err != nil || first {
+		t.Fatalf("after the save: first run %v, err %v", first, err)
+	}
+	if welcome(tuiDepsEnv(context.Background(), d.withConfig(cfg), first, nil, getenv)) {
+		t.Fatal("welcome on the start after a save")
+	}
+	// A config that is broken is an error, not a first run.
+	rewriteConfig(t, d, "version: 1\nclis: [\n")
+	_, err = loadConfig(d.Paths, d.Catalog)
+	if first, err = isFirstRun(err); err == nil || first {
+		t.Fatalf("broken config: first run %v, err %v", first, err)
+	}
+}

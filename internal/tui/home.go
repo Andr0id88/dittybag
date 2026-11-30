@@ -32,8 +32,9 @@ const (
 	stepFirstRun                 // the first run is not applied yet
 )
 
-// homeStep is one line of the next steps: a glyph, a sentence, the key
-// that gets there from Home, and what enter does (for the key bar).
+// homeStep is one line of the next steps: a glyph, a sentence, its key
+// (enter, which goes to the exact place; s for pending changes, which does
+// the same), and what enter does (for the key bar).
 type homeStep struct {
 	kind  stepKind
 	glyph cell
@@ -103,6 +104,20 @@ func (m Model) updateRows() []row {
 	return out
 }
 
+// lookupFailed reports whether a ticked CLI's releases could not be
+// looked up: then nothing can be said about its updates.
+func (m Model) lookupFailed() bool {
+	if m.st == nil {
+		return false
+	}
+	for name := range m.draft.CLIs {
+		if cs := m.st.CLIs[name]; cs.Err != nil || cs.AvailableErr != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // attention counts the checks that are not OK (UNREACHABLE included, as
 // on the Health tab's badge) and whether one failed.
 func (m Model) attention() (n int, failed bool) {
@@ -121,9 +136,44 @@ func (m Model) clusterUnchecked() bool {
 	return len(m.clusterPending()) > 0 && !m.health.cluster.done
 }
 
-// homeSteps are the next steps, in the order of the sources, at most
-// maxSteps.
+// homeSteps are the next steps, from the cache when it is current.
 func (m Model) homeSteps() []homeStep {
+	if m.stepsOK {
+		return m.stepsBuf
+	}
+	return m.computeSteps()
+}
+
+// cacheSteps stores Home's steps for the render, once per update, and
+// disarms a click when the steps changed since prev (a second click must
+// not act on a step that took another's line). Off Home nothing is kept.
+func (m *Model) cacheSteps(prev []homeStep) {
+	if m.tab != tabHome {
+		m.stepsBuf, m.stepsOK = nil, false
+		return
+	}
+	m.stepsBuf, m.stepsOK = m.computeSteps(), true
+	if !sameKinds(prev, m.stepsBuf) {
+		m.homeArmed = false
+	}
+	m.homeCursor = max(0, min(m.homeCursor, len(m.stepsBuf)-1))
+}
+
+func sameKinds(a, b []homeStep) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].kind != b[i].kind {
+			return false
+		}
+	}
+	return true
+}
+
+// computeSteps are the next steps, in the order of the sources, at most
+// maxSteps.
+func (m Model) computeSteps() []homeStep {
 	var out []homeStep
 	c := m.cachedCounts()
 	if c.ok && !c.checking {
@@ -139,14 +189,13 @@ func (m Model) homeSteps() []homeStep {
 			out = append(out, homeStep{stepApply, cell{text: "+", tone: toneAccent}, "Your selection is not saved yet", "s", "review"})
 		}
 		if c.errs > 0 {
-			tab, _ := m.errorTarget()
 			out = append(out, homeStep{stepErrors, cell{text: "!", tone: toneErr},
-				plural(c.errs, "item", "items") + " can't be applied", fmt.Sprint(tab + 1), "show errors"})
+				plural(c.errs, "item", "items") + " can't be applied", "enter", "show errors"})
 		}
 	}
 	if n := len(m.updateRows()); n > 0 {
 		text := plural(n, "update", "updates") + " available on the CLIs tab"
-		out = append(out, homeStep{stepUpdates, cell{text: "↑", tone: toneWarn}, text, fmt.Sprint(tabCLIs + 1), "show updates"})
+		out = append(out, homeStep{stepUpdates, cell{text: "↑", tone: toneWarn}, text, "enter", "show updates"})
 	}
 	if m.tkHintKnown {
 		var text string
@@ -165,7 +214,7 @@ func (m Model) homeSteps() []homeStep {
 	if m.d.Doctor != nil {
 		h := m.health
 		health := func(g cell, text string) {
-			out = append(out, homeStep{stepHealth, g, text, fmt.Sprint(tabHealth + 1), "open Health"})
+			out = append(out, homeStep{stepHealth, g, text, "enter", "open Health"})
 		}
 		n, failed := m.attention()
 		switch {
@@ -181,11 +230,11 @@ func (m Model) homeSteps() []homeStep {
 	}
 	if m.cron == cronOff && m.managedCount() > 0 {
 		out = append(out, homeStep{stepCron, cell{text: "○", tone: toneDim},
-			"Cron is off: tools update only when you run kgear", fmt.Sprint(tabHealth + 1), "go to cron"})
+			"Cron is off: tools update only when you run kgear", "enter", "go to cron"})
 	}
 	if m.d.FirstRun {
 		out = append(out, homeStep{stepFirstRun, cell{text: "+", tone: toneAccent},
-			"First run: review what is ticked on the CLIs tab", fmt.Sprint(tabCLIs + 1), "go to CLIs"})
+			"First run: review what is ticked on the CLIs tab", "enter", "go to CLIs"})
 	}
 	if len(out) > maxSteps {
 		out = out[:maxSteps]
@@ -195,7 +244,8 @@ func (m Model) homeSteps() []homeStep {
 
 // homeQuiet is Home's line when there is no step: "Everything is in
 // place." only when that is true (local checks passed, nothing pending,
-// no update, no error, the old copies counted, cluster checks run or not
+// no update, no error, every lookup answered, the last sync clean, the
+// crontab read, the old copies counted, cluster checks run or not
 // applying); else what is known so far.
 func (m Model) homeQuiet() (cell, string) {
 	c := m.cachedCounts()
@@ -208,6 +258,14 @@ func (m Model) homeQuiet() (cell, string) {
 		return cell{text: "·", tone: toneDim}, "Nothing to apply. Health checks are not available here."
 	case m.managedCount() == 0:
 		return cell{text: "·", tone: toneDim}, "Nothing is managed yet: tick tools on the CLIs tab."
+	case m.lookupFailed():
+		return cell{text: "?", tone: toneWarn}, "Some release lookups failed; r checks again."
+	case m.lastSyncErr != nil:
+		return cell{text: "!", tone: toneWarn}, "The last sync summary could not be read (see Health)."
+	case m.lastSync != nil && m.lastSync.Failures > 0:
+		return cell{text: "!", tone: toneWarn}, fmt.Sprintf("Last sync had %s (see Health).", plural(m.lastSync.Failures, "failure", "failures"))
+	case m.cron == cronUnknown:
+		return cell{text: "?", tone: toneWarn}, "The crontab could not be read; r reads it again."
 	case m.clusterUnchecked() && h.cluster.loading:
 		return cell{text: "✓", tone: toneOK}, "Local checks passed. Cluster checks are running."
 	case m.clusterUnchecked():
@@ -256,7 +314,10 @@ func (m Model) updatesCard() homeCard {
 		return homeCard{title: "Updates", value: "…", detail: "checking versions", tone: toneDim, short: "Updates …"}
 	}
 	rows := m.updateRows()
-	if len(rows) == 0 {
+	switch {
+	case len(rows) == 0 && m.lookupFailed():
+		return homeCard{title: "Updates", value: "? unknown", detail: "some lookups failed", tone: toneWarn, short: "Updates ?"}
+	case len(rows) == 0:
 		return homeCard{title: "Updates", value: "✓ 0", detail: "all up to date", tone: toneOK, short: "Updates 0"}
 	}
 	detail := "s applies them"
@@ -707,10 +768,10 @@ func (m Model) homeClick(l layout, x, y int) (tea.Model, tea.Cmd) {
 	if i >= len(steps) {
 		return m, nil
 	}
-	if m.homeArmed && m.homeCursor == i {
+	if m.homeArmed && m.homeCursor == i && m.homeArmedKind == steps[i].kind {
 		m.homeArmed = false
 		return m.homeAct(steps[i].kind)
 	}
-	m.homeCursor, m.homeArmed = i, true
+	m.homeCursor, m.homeArmed, m.homeArmedKind = i, true, steps[i].kind
 	return m, nil
 }

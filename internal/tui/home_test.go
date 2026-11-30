@@ -383,7 +383,7 @@ func TestHomeEnterTargets(t *testing.T) {
 	t.Run("first run goes to CLIs", func(t *testing.T) {
 		d, st := cleanHome(t)
 		d.FirstRun = true
-		m := press(t, homeAt(t, d, st), "x", "1") // past the welcome, then Home
+		m := press(t, homeAt(t, d, st), "x", fmt.Sprint(tabHome+1)) // past the welcome, then Home
 		m = enterOn(t, m, stepFirstRun)
 		if m.tab != tabCLIs || m.mode != modeBrowse {
 			t.Fatalf("tab %d mode %v", m.tab, m.mode)
@@ -476,8 +476,8 @@ func TestHomeKeys(t *testing.T) {
 		t.Fatalf("selected step not marked: %q", l)
 	}
 	// Tab keys and s work as elsewhere.
-	if mm := press(t, m, "2"); mm.tab != tabCLIs {
-		t.Fatalf("2: tab %d", mm.tab)
+	if mm := press(t, m, fmt.Sprint(tabCLIs+1)); mm.tab != tabCLIs {
+		t.Fatalf("CLIs key: tab %d", mm.tab)
 	}
 	if mm := press(t, m, "s"); mm.mode != modeBrowse || mm.status != "nothing to apply" {
 		t.Fatalf("s with nothing to apply: mode %v status %q", mm.mode, mm.status)
@@ -504,7 +504,7 @@ func TestHomeMouse(t *testing.T) {
 		mm := resize(t, m, size[0], size[1])
 		steps := mm.homeSteps()
 		last := steps[len(steps)-1]
-		y := lineIndex(plain(view(mm)), last.text)
+		y := lineIndex(plain(view(mm)), last.text[:20])
 		if y < 0 {
 			t.Fatalf("%v: step not drawn:\n%s", size, plain(view(mm)))
 		}
@@ -556,5 +556,172 @@ func TestHomeFits(t *testing.T) {
 				t.Fatalf("%s %v: cards not in one row:\n%s", th, size, v)
 			}
 		}
+	}
+}
+
+// Every step's badge is enter, the key that goes to the exact place;
+// pending changes show s, which does the same there.
+func TestHomeStepBadges(t *testing.T) {
+	m := homeSetups[0].setup(t)
+	if len(m.homeSteps()) < 5 {
+		t.Fatalf("steps %v", stepKinds(m))
+	}
+	for _, s := range m.homeSteps() {
+		want := "enter"
+		if s.kind == stepApply {
+			want = "s"
+		}
+		if s.key != want {
+			t.Fatalf("%v: badge %q, want %q", s.kind, s.key, want)
+		}
+	}
+}
+
+// A failed release lookup is never "all up to date", and never
+// "Everything is in place.".
+func TestHomeLookupFailed(t *testing.T) {
+	d, st := cleanHome(t)
+	cs := st.CLIs["kubectl"]
+	cs.Available, cs.AvailableErr = nil, errors.New("rate limited")
+	st.CLIs["kubectl"] = cs
+	m := homeAt(t, d, st)
+	for _, c := range m.homeCards() {
+		if c.title == "Updates" && (c.value != "? unknown" || c.detail != "some lookups failed") {
+			t.Fatalf("updates card %+v", c)
+		}
+	}
+	if v := flat(plain(view(m))); strings.Contains(v, "Everything is in place.") || !strings.Contains(v, "Some release lookups failed") {
+		t.Fatalf("lookup failure hidden:\n%s", plain(view(m)))
+	}
+}
+
+// A failed last sync or an unreadable crontab is said, not hidden behind
+// "Everything is in place.".
+func TestHomeQuietNamesProblems(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		tweak func(*Model)
+		want  string
+	}{
+		{"sync failed", func(m *Model) { m.lastSync.Failures = 2 }, "Last sync had 2 failures (see Health)."},
+		{"sync unreadable", func(m *Model) { m.lastSync, m.lastSyncErr = nil, errors.New("bad") },
+			"The last sync summary could not be read (see Health)."},
+		{"cron unknown", func(m *Model) { m.cron = cronUnknown }, "The crontab could not be read; r reads it again."},
+	} {
+		d, st := cleanHome(t)
+		m := homeAt(t, d, st, c.tweak)
+		v := flat(plain(view(m)))
+		if strings.Contains(v, "Everything is in place.") || !strings.Contains(v, c.want) {
+			t.Fatalf("%s: want %q:\n%s", c.name, c.want, plain(view(m)))
+		}
+	}
+}
+
+// A click arms the step it selected; a second click acts only on that
+// same step: a key, a tab click or a change of the steps disarms it.
+func TestHomeClickArming(t *testing.T) {
+	d, st := cleanHome(t)
+	m := homeAt(t, d, st, func(m *Model) { m.cron = cronOff })
+	stepXY := func(m Model, k stepKind) (int, int) {
+		t.Helper()
+		for _, s := range m.homeSteps() {
+			if s.kind == k {
+				return m.layout().x + 6, lineIndex(plain(view(m)), s.text)
+			}
+		}
+		t.Fatalf("no %v step", k)
+		return 0, 0
+	}
+	x, y := stepXY(m, stepCron)
+	armed := update(t, m, click(x, y))
+	if !armed.homeArmed {
+		t.Fatal("click did not arm")
+	}
+	// A key in between: the next click only selects again.
+	if mm := update(t, press(t, armed, "k"), click(x, y)); mm.tab != tabHome {
+		t.Fatalf("acted after a key: tab %d", mm.tab)
+	}
+	// A click on a tab disarms (and switches).
+	l := armed.layout()
+	tb := l.tabs[tabCLIs]
+	if mm := update(t, armed, click(l.x+tb.x+1, tb.y)); mm.homeArmed || mm.tab != tabCLIs {
+		t.Fatalf("tab click: armed %v tab %d", mm.homeArmed, mm.tab)
+	}
+	// The steps change between the clicks: a new step takes the line; the
+	// second click must not act on it.
+	changed := update(t, armed, takeoverHintMsg{seq: armed.tkHintSeq, h: hint{copies: 1}})
+	if changed.homeArmed {
+		t.Fatal("still armed after the steps changed")
+	}
+	if mm := update(t, changed, click(x, y)); mm.mode != modeBrowse || mm.tab != tabHome {
+		t.Fatalf("acted on a different step: mode %v tab %d", mm.mode, mm.tab)
+	}
+	// Untouched, the second click acts.
+	if mm := update(t, armed, click(x, y)); mm.tab != tabHealth {
+		t.Fatalf("second click: tab %d", mm.tab)
+	}
+}
+
+// The wheel moves the step selection on Home.
+func TestHomeWheel(t *testing.T) {
+	m := homeSetups[0].setup(t)
+	m.homeCursor = 0
+	m = update(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	if m.homeCursor != 1 {
+		t.Fatalf("wheel down: %d", m.homeCursor)
+	}
+	m = update(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelUp})
+	m = update(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelUp})
+	if m.homeCursor != 0 {
+		t.Fatalf("wheel up: %d", m.homeCursor)
+	}
+}
+
+// The steps are computed once per update on Home and reused by the view.
+func TestHomeStepsCached(t *testing.T) {
+	m := homeSetups[0].setup(t)
+	if !m.stepsOK || !slices.Equal(stepKinds(m), kindsOf(m.computeSteps())) {
+		t.Fatalf("steps not cached: ok %v", m.stepsOK)
+	}
+	m = update(t, m, takeoverHintMsg{seq: m.tkHintSeq, h: hint{}})
+	if !m.stepsOK || slices.Contains(stepKinds(m), stepTakeover) {
+		t.Fatalf("stale cached steps: %v", stepKinds(m))
+	}
+	m.invalidate()
+	if m.stepsOK {
+		t.Fatal("invalidate kept the steps")
+	}
+}
+
+func kindsOf(steps []homeStep) []stepKind {
+	var out []stepKind
+	for _, s := range steps {
+		out = append(out, s.kind)
+	}
+	return out
+}
+
+// A slow hint from the start can't overwrite a fresher one; an apply that
+// failed asks again instead of keeping the old hint.
+func TestTakeoverHintSequence(t *testing.T) {
+	d, st := cleanHome(t)
+	calls := 0
+	d.Takeover = func(context.Context) (int, bool) { calls++; return 4, false }
+	m := homeAt(t, d, st)
+	start := m.loadTakeoverHint() // the start-up Find, still running
+	m = update(t, m, applyDoneMsg{res: apply.Result{}, takeover: hint{copies: 1}})
+	if m.tkHint.copies != 1 {
+		t.Fatalf("hint after apply %+v", m.tkHint)
+	}
+	m = update(t, m, takeoverHintMsg{seq: 0, h: hint{copies: 9}}) // the old Find answers late
+	if m.tkHint.copies != 1 {
+		t.Fatalf("stale hint applied: %+v", m.tkHint)
+	}
+	_ = start
+	calls = 0
+	nm, cmd := m.Update(applyDoneMsg{err: errors.New("setup failed")})
+	m = drive(t, nm.(Model), cmd)
+	if calls != 1 || m.tkHint.copies != 4 {
+		t.Fatalf("after a failed apply: %d calls, hint %+v", calls, m.tkHint)
 	}
 }

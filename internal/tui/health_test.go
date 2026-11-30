@@ -288,7 +288,7 @@ func TestHealthRecheck(t *testing.T) {
 		t.Fatalf("first visit: %s want %s", got, want)
 	}
 	// Leaving and coming back does not ask again.
-	m = pressDrive(t, pressDrive(t, m, "1"), fmt.Sprint(tabHealth+1))
+	m = pressDrive(t, pressDrive(t, m, fmt.Sprint(tabCLIs+1)), fmt.Sprint(tabHealth+1))
 	if got, want := scopes(), fmt.Sprint([]doctor.Scope{L, C}); got != want {
 		t.Fatalf("second visit: %s want %s", got, want)
 	}
@@ -299,10 +299,14 @@ func TestHealthRecheck(t *testing.T) {
 	if observes != 1 {
 		t.Fatalf("r on Health checked versions")
 	}
-	n := len(f.scopes)
-	m = pressDrive(t, press(t, m, "1"), "r")
-	if len(f.scopes) != n+1 || f.scopes[n] != L || observes != 2 {
-		t.Fatalf("r on CLIs: scopes %v observe %d", f.scopes, observes)
+	// r elsewhere (CLIs, Home): versions and the local checks, never the
+	// cluster.
+	for i, tab := range []int{tabCLIs, tabHome} {
+		n := len(f.scopes)
+		m = pressDrive(t, press(t, m, fmt.Sprint(tab+1)), "r")
+		if m.tab != tab || len(f.scopes) != n+1 || f.scopes[n] != L || observes != 2+i {
+			t.Fatalf("r on tab %d: scopes %v observe %d", tab, f.scopes, observes)
+		}
 	}
 	// The local run kept the cluster result.
 	m = press(t, m, fmt.Sprint(tabHealth+1))
@@ -804,7 +808,7 @@ func TestHealthTabByMouse(t *testing.T) {
 	m := newTestModel(t, f.deps(d), st)
 	m = drive(t, m, m.Init())
 	for _, size := range [][2]int{{80, 24}, {120, 30}, {60, 15}} {
-		m = press(t, resize(t, m, size[0], size[1]), "1")
+		m = press(t, resize(t, m, size[0], size[1]), fmt.Sprint(tabCLIs+1))
 		l := m.layout()
 		if len(l.tabs) != numTabs {
 			t.Fatalf("%v: %d tabs drawn", size, len(l.tabs))

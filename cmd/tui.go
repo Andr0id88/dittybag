@@ -61,12 +61,12 @@ func runTUI(cmd *cobra.Command, v BuildInfo) error {
 		return exitError{exitConfig}
 	}
 	var adopted []string
-	firstRun := false
-	if d.CfgErr != nil {
-		if !errors.Is(d.CfgErr, fs.ErrNotExist) {
-			fmt.Fprintln(stderr, "kgear:", d.CfgErr)
-			return exitError{exitConfig}
-		}
+	firstRun, err := isFirstRun(d.CfgErr)
+	if err != nil {
+		fmt.Fprintln(stderr, "kgear:", err)
+		return exitError{exitConfig}
+	}
+	if firstRun {
 		fmt.Fprintln(stderr, "First run: looking for tools already on this machine...")
 		var cfg *config.Config
 		cfg, adopted, err = adoptMachine(ctx, d)
@@ -77,7 +77,6 @@ func runTUI(cmd *cobra.Command, v BuildInfo) error {
 			fmt.Fprintln(stderr, "kgear:", err)
 			return exitError{exitFailed}
 		}
-		firstRun = true
 	}
 	td := tuiDeps(ctx, d, firstRun, adopted)
 	td.Version = tuiVersion(v)

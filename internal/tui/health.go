@@ -180,6 +180,7 @@ func (m Model) recheckNow() (tea.Model, tea.Cmd) {
 	}
 	cmds = append(cmds, c)
 	m, c = m.runDoctor(false)
+	m.tkHintSeq++ // a hint still on its way from before is older than this one
 	return m, tea.Batch(append(cmds, c, m.loadCron(), m.loadTakeoverHint())...)
 }
 

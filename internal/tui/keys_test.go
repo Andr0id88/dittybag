@@ -404,7 +404,7 @@ func TestNumberKeysFollowTabCount(t *testing.T) {
 			t.Fatalf("%d: tab %d", i, m.tab)
 		}
 	}
-	if m = press(t, m, fmt.Sprint(numTabs+1)); m.tab != 0 {
+	if m = press(t, m, fmt.Sprint(numTabs+1)); m.tab != tabHome {
 		t.Fatalf("%d switched to tab %d", numTabs+1, m.tab)
 	}
 }

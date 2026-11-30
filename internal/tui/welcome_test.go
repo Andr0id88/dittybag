@@ -7,6 +7,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/doctor"
+	"github.com/Andr0id88/kgear/internal/krew"
 )
 
 // welcomeModel is a first run at w x h before anything was observed: the
@@ -95,18 +99,15 @@ func TestFirstRunReminder(t *testing.T) {
 	if v := plain(view(m)); m.tab != tabCLIs || !strings.Contains(v, rem) {
 		t.Fatalf("no reminder on CLIs:\n%s", v)
 	}
-	if v := plain(view(press(t, m, "3"))); strings.Contains(v, rem) {
+	if v := plain(view(press(t, m, fmt.Sprint(tabRepos+1)))); strings.Contains(v, rem) {
 		t.Fatalf("reminder on another tab:\n%s", v)
 	}
 	m = pressDrive(t, m, "w")
 	if v := plain(view(m)); strings.Contains(v, rem) || m.mode == modeWelcome {
 		t.Fatalf("after w: mode %v\n%s", m.mode, v)
 	}
-	// The next start finds a config: no welcome.
-	d.FirstRun, d.Config = false, f.saved
-	if m := homeAt(t, d, st); m.mode == modeWelcome {
-		t.Fatal("welcome after a save")
-	}
+	// That the next start (with the saved config) has no welcome is
+	// tested in cmd: TestFirstRunOnlyWithoutConfig.
 }
 
 // The welcome fits every size in every theme and always ends in the way
@@ -134,5 +135,37 @@ func TestWelcomeFits(t *testing.T) {
 				t.Fatalf("%s: steps cut:\n%s", what, v)
 			}
 		}
+	}
+}
+
+// Everything that arrives while the welcome shows is applied, not lost.
+func TestWelcomeKeepsLoading(t *testing.T) {
+	_, st := kubectlInstalled(t)
+	m := welcomeModel(t, []string{"cli:kubectl"}, 80, 24)
+	m = update(t, m, stateMsg{seq: m.obsSeq, st: st})
+	m = update(t, m, doctorMsg{seq: m.health.local.seq, checks: []doctor.Check{{Name: "config", Status: doctor.OK}}})
+	m = update(t, m, cronMsg{lines: []string{cronTestLine}})
+	m = update(t, m, krewIndexMsg{entries: []krew.IndexEntry{{Name: "neat"}}})
+	m = update(t, m, takeoverHintMsg{seq: m.tkHintSeq, h: hint{copies: 2}})
+	m = update(t, m, lastSyncMsg{sum: &apply.Summary{At: m.now()}})
+	if m.mode != modeWelcome {
+		t.Fatalf("a message left the welcome: mode %v", m.mode)
+	}
+	m = press(t, m, "enter")
+	if m.st == nil || m.loading || !m.health.local.done || m.cron != cronOn || !m.krewIdxDone ||
+		!m.tkHintKnown || m.tkHint.copies != 2 || m.lastSync == nil {
+		t.Fatalf("lost while welcoming: st %v loading %v local %v cron %v idx %v hint %+v sync %v",
+			m.st != nil, m.loading, m.health.local.done, m.cron, m.krewIdxDone, m.tkHint, m.lastSync)
+	}
+	if r, ok := m.currentRow(); !ok || m.tab != tabCLIs || r.name == "" {
+		t.Fatalf("no rows on CLIs after the welcome")
+	}
+}
+
+// The key hints are for the screen after the welcome, and say so.
+func TestWelcomeHintsLabelled(t *testing.T) {
+	v := flat(plain(view(welcomeModel(t, nil, 80, 24))))
+	if !strings.Contains(v, "On the next screen:") {
+		t.Fatalf("hints not labelled:\n%s", v)
 	}
 }

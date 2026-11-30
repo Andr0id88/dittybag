@@ -118,13 +118,14 @@ func (m Model) welcomeCard(sh welcomeShape, w int) []string {
 	}
 	blocks := [][]string{head, foundBlock, next}
 	if sh.keys {
+		// What the keys do on the CLIs tab; on the welcome any key continues.
 		var parts []string
 		for _, k := range [][2]string{{"space", "tick"}, {"enter", "versions"}, {"?", "help"}} {
 			parts = append(parts, s.keyBadge(k[0], false)+" "+s.dim.Render(k[1]))
 		}
 		keys := strings.Join(parts, "   ")
 		if lipgloss.Width(keys) <= iw {
-			blocks = append(blocks, []string{center(keys)})
+			blocks = append(blocks, []string{center(s.dim.Render("On the next screen:")), center(keys)})
 		}
 	}
 	blocks = append(blocks, []string{center(s.accentBold.Render("press any key to continue"))})

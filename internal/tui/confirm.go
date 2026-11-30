@@ -205,8 +205,17 @@ func (m Model) applyDone(msg applyDoneMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.run.res, m.run.err, m.run.takeover = msg.res, msg.err, msg.takeover
-	if msg.err == nil && m.d.Takeover != nil {
-		m.tkHint, m.tkHintKnown = msg.takeover, true // Home's word on old copies
+	// Home's word on old copies: the run's own when it asked, else asked
+	// again (an apply that failed to start never asked). Either way an
+	// older request still running no longer counts.
+	m.tkHintSeq++
+	var hintCmd tea.Cmd
+	switch {
+	case m.d.Takeover == nil:
+	case msg.err == nil:
+		m.tkHint, m.tkHintKnown = msg.takeover, true
+	default:
+		hintCmd = m.loadTakeoverHint()
 	}
 	m.run.ended = m.now()
 	m.run.offset = 0
@@ -225,7 +234,7 @@ func (m Model) applyDone(msg applyDoneMsg) (tea.Model, tea.Cmd) {
 	m.run.reobserved = true
 	m, observe := m.refresh()
 	m, doctor := m.runDoctor(false) // the Health tab shows the machine as it is now
-	return m, tea.Batch(observe, doctor)
+	return m, tea.Batch(observe, doctor, hintCmd)
 }
 
 // cancelRun handles ctrl+c while saving or applying: the first stops after

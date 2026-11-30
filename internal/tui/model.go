@@ -214,9 +214,17 @@ type Model struct {
 	// after an apply); tkHintKnown is false until it answered.
 	tkHint      hint
 	tkHintKnown bool
-	homeCursor  int                    // the selected next step on Home
-	homeArmed   bool                   // a click selected the step under homeCursor; the next one acts
-	versions    map[string][]version.V // releases fetched for the picker
+	tkHintSeq   int // the hint request whose answer counts; newer sources bump it
+	homeCursor  int // the selected next step on Home
+	// homeArmed is set when a click selected the step under homeCursor,
+	// of kind homeArmedKind; a second click on that same step acts.
+	homeArmed     bool
+	homeArmedKind stepKind
+	// stepsBuf caches Home's next steps for one update and its render,
+	// like rowsBuf; stepsOK is false whenever they may have changed.
+	stepsBuf []homeStep
+	stepsOK  bool
+	versions map[string][]version.V // releases fetched for the picker
 
 	// rowsBuf caches the current tab's visible rows for one update and its
 	// render; rowsOK is false whenever something they depend on changed.
@@ -444,20 +452,25 @@ func (m Model) Init() tea.Cmd {
 	return tea.Batch(tea.RequestBackgroundColor, m.spin.Tick, m.observe(), m.loadKrewIndex(), m.loadLastSync(), m.loadCron(), m.startDoctor, m.loadTakeoverHint())
 }
 
-// takeoverHintMsg is Takeover's word on old copies.
-type takeoverHintMsg struct{ h hint }
+// takeoverHintMsg is Takeover's word on old copies, for request seq.
+type takeoverHintMsg struct {
+	seq int
+	h   hint
+}
 
 // loadTakeoverHint asks Takeover, which only lists directories (no owner
-// is probed), whether old copies shadow managed tools, for Home.
+// is probed), whether old copies shadow managed tools, for Home. The answer
+// counts only while tkHintSeq is unchanged: bump it first to supersede an
+// older request.
 func (m Model) loadTakeoverHint() tea.Cmd {
-	tk, ctx := m.d.Takeover, m.ctx
+	tk, ctx, seq := m.d.Takeover, m.ctx, m.tkHintSeq
 	if tk == nil {
 		return nil
 	}
 	return func() tea.Msg {
 		var h hint
 		h.copies, h.path = tk(ctx)
-		return takeoverHintMsg{h}
+		return takeoverHintMsg{seq: seq, h: h}
 	}
 }
 
@@ -571,7 +584,8 @@ func (m *Model) applyStyles() {
 // Update handles a message. The visible rows are rebuilt once at the end
 // and reused by the view; within the update they are built fresh.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	m.rowsOK = false
+	prev := m.stepsBuf
+	m.rowsOK, m.stepsOK = false, false
 	nm, cmd := m.update(msg)
 	out := nm.(Model)
 	if c := out.awaitHealth(); c != nil {
@@ -581,6 +595,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if !out.countsOK {
 		out.counts, out.countsOK = out.computeCounts(), true
 	}
+	out.cacheSteps(prev)
 	return out, cmd
 }
 
@@ -590,6 +605,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *Model) invalidate() {
 	m.rowsOK = false
 	m.countsOK = false
+	m.stepsOK = false
 }
 
 // cacheRows stores the current tab's visible rows for the render.
@@ -686,7 +702,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case takeoverHintMsg:
-		m.tkHint, m.tkHintKnown = msg.h, true
+		if msg.seq == m.tkHintSeq {
+			m.tkHint, m.tkHintKnown = msg.h, true
+		}
 		return m, nil
 	case krewIndexMsg:
 		restore := m.holdCursor()

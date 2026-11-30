@@ -394,7 +394,7 @@ func TestHealthDebounce(t *testing.T) {
 		t.Fatalf("delay %v", d)
 	}
 	// Tab through: the timer fires after Health was left.
-	m, wait := pressCmd(t, press(t, m, fmt.Sprint(tabHealth)), "tab")
+	m, wait := pressCmd(t, press(t, m, fmt.Sprint(tabPlugins+1)), "tab")
 	if m.tab != tabHealth || wait == nil {
 		t.Fatalf("tab %d", m.tab)
 	}
@@ -405,9 +405,9 @@ func TestHealthDebounce(t *testing.T) {
 	}
 	// Back and away again before the timer: still nothing.
 	m, wait = pressCmd(t, m, fmt.Sprint(tabHealth+1))
-	m = press(t, m, "1")
+	m = press(t, m, fmt.Sprint(tabCLIs+1))
 	m, wait2 := pressCmd(t, m, fmt.Sprint(tabHealth+1))
-	m = drive(t, press(t, m, "2"), tea.Batch(wait, wait2))
+	m = drive(t, press(t, m, fmt.Sprint(tabKrew+1)), tea.Batch(wait, wait2))
 	if n := clusterCalls(); n != 0 {
 		t.Fatalf("quick visits asked the cluster %d times", n)
 	}
@@ -416,7 +416,7 @@ func TestHealthDebounce(t *testing.T) {
 	if n := clusterCalls(); n != 1 || !m.health.clusterAsked {
 		t.Fatalf("staying: %d cluster calls", n)
 	}
-	m = pressDrive(t, pressDrive(t, m, "1"), fmt.Sprint(tabHealth+1))
+	m = pressDrive(t, pressDrive(t, m, fmt.Sprint(tabCLIs+1)), fmt.Sprint(tabHealth+1))
 	if n := clusterCalls(); n != 1 {
 		t.Fatalf("second visit: %d cluster calls", n)
 	}
