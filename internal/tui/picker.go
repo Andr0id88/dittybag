@@ -95,6 +95,26 @@ func (p picker) marks() map[version.V]string {
 	return out
 }
 
+// wholeLabels joins the labels that fit whole in room cells, from the
+// first; when not even the first fits, it is cut.
+func wholeLabels(labels []string, room int) string {
+	out := ""
+	for _, l := range labels {
+		next := l
+		if out != "" {
+			next = out + ", " + l
+		}
+		if len(next) > room {
+			break
+		}
+		out = next
+	}
+	if out == "" && len(labels) > 0 {
+		return truncate(labels[0], max(0, room))
+	}
+	return out
+}
+
 // hiddenPre counts the prereleases ctrl+p would show.
 func (p picker) hiddenPre() int {
 	n := 0
@@ -322,6 +342,8 @@ func (m Model) pickerLines(w, h int) []string {
 	}
 	for i := p.offset; i < len(items) && i < p.offset+lh; i++ {
 		it := items[i]
+		// Most telling first: what is active or pinned, then the landmark
+		// (latest, newest X.Y), then installed.
 		var labels []string
 		if it.active {
 			labels = append(labels, "active")
@@ -329,20 +351,50 @@ func (m Model) pickerLines(w, h int) []string {
 		if pinned != nil && *pinned == it.v {
 			labels = append(labels, "pinned")
 		}
-		if it.installed {
-			labels = append(labels, "installed")
-		}
 		if mk := marks[it.v]; mk != "" {
 			labels = append(labels, mk)
 		}
+		if it.installed {
+			labels = append(labels, "installed")
+		}
 		sel := i == p.cursor
+		ch, ver := channel(it.v), it.v.String()
+		// Decide the row's shape before drawing it. The labels matter more
+		// than the age: where they would not fit, the age shortens, then
+		// gives way; then the version and channel stop padding to their
+		// columns; and labels that still do not fit whole are left out
+		// from the end.
+		vPad, cPad := vw, cw
+		lab := strings.Join(labels, ", ")
+		width := func(ageW int, l string) int {
+			n := 3 + vPad + len(gap) + cPad
+			if ageW > 0 {
+				n += len(gap) + ageW
+			}
+			if l != "" {
+				n += len(gap) + len(l)
+			}
+			return n
+		}
+		age, ageW := releaseAge(now, p.released[it.v], short), aw
+		if lab != "" && width(ageW, lab) > w {
+			age = releaseAge(now, p.released[it.v], true)
+			ageW = len(age)
+			if age == "" || width(ageW, lab) > w {
+				age, ageW = "", 0
+				if width(0, lab) > w {
+					vPad, cPad = len(ver), len(ch)
+					lab = wholeLabels(labels, w-width(0, ""))
+				}
+			}
+		}
 		pt := &painter{sel: sel, sty: s}
 		pt.add(s.text, " ")
 		if sel {
 			pt.bar(s.cursorBar)
-			pt.add(s.bold, " "+pad(it.v.String(), vw))
+			pt.add(s.bold, " "+pad(ver, vPad))
 		} else {
-			pt.add(s.text, "  "+pad(it.v.String(), vw))
+			pt.add(s.text, "  "+pad(ver, vPad))
 		}
 		// Each piece is cut to what is left of the row, so the row never
 		// runs past w.
@@ -351,16 +403,15 @@ func (m Model) pickerLines(w, h int) []string {
 				pt.add(st, truncate(pad(text, width), room))
 			}
 		}
-		ch := channel(it.v)
 		piece(s.text, gap, len(gap))
-		piece(s.tone(channelTone(ch)), ch, cw)
-		if aw > 0 {
+		piece(s.tone(channelTone(ch)), ch, cPad)
+		if ageW > 0 {
 			piece(s.text, gap, len(gap))
-			piece(s.dim, releaseAge(now, p.released[it.v], short), aw)
+			piece(s.dim, age, ageW)
 		}
-		if len(labels) > 0 {
+		if lab != "" {
 			piece(s.text, gap, len(gap))
-			piece(s.dim, strings.Join(labels, ", "), 0)
+			piece(s.dim, lab, 0)
 		}
 		if sel {
 			out = append(out, pt.line(w))

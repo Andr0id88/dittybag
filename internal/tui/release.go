@@ -47,8 +47,8 @@ func channelTone(c string) tone {
 }
 
 // releaseAge says how long ago a release was published at now: today, 3
-// days ago, 5 weeks ago, 8 months ago, 2 years ago; short gives 3d, 5w,
-// 8mo, 2y. A zero time is unknown: "".
+// days ago, 5 weeks ago, 8 months ago, 1 year ago (from 365 days); short
+// gives 3d, 5w, 8mo, 1y. A zero time is unknown: "".
 func releaseAge(now, at time.Time, short bool) string {
 	if at.IsZero() {
 		return ""
@@ -59,7 +59,7 @@ func releaseAge(now, at time.Time, short bool) string {
 	}
 	n, unit, abbr := days, "day", "d"
 	switch {
-	case days >= 730:
+	case days >= 365:
 		n, unit, abbr = days/365, "year", "y"
 	case days >= 60:
 		n, unit, abbr = days/30, "month", "mo"

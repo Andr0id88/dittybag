@@ -644,6 +644,22 @@ func TestFrameLinesExactBeforeClamp(t *testing.T) {
 			return resize(t, hs.setup(t), w, h)
 		}})
 	}
+	// Release channels and ages, in the picker (prereleases shown) and
+	// the details pane or overlay.
+	dated := func(t *testing.T, w, h int) Model {
+		dd, dst := talosDated(t)
+		return moveTo(t, atTestNow(resize(t, newTestModel(t, dd, dst), w, h)), "talosctl")
+	}
+	screens = append(screens,
+		screen{"picker dated", func(t *testing.T, w, h int) Model { return press(t, dated(t, w, h), "enter", "ctrl+p") }},
+		screen{"details dated", func(t *testing.T, w, h int) Model {
+			m := dated(t, w, h)
+			if !m.wide() {
+				m = press(t, m, "i")
+			}
+			return m
+		}},
+	)
 	sizes := [][2]int{{60, 15}, {70, 16}, {80, 24}, {110, 30}, {120, 30}, {150, 40}, {200, 50}, {330, 80}}
 	for _, th := range Themes {
 		for _, size := range sizes {

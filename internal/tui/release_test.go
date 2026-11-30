@@ -40,7 +40,9 @@ func TestReleaseAge(t *testing.T) {
 		{37 * 24 * time.Hour, "5 weeks ago", "5w"},
 		{60 * 24 * time.Hour, "2 months ago", "2mo"},
 		{245 * 24 * time.Hour, "8 months ago", "8mo"},
-		{400 * 24 * time.Hour, "13 months ago", "13mo"},
+		{364 * 24 * time.Hour, "12 months ago", "12mo"},
+		{365 * 24 * time.Hour, "1 year ago", "1y"},
+		{400 * 24 * time.Hour, "1 year ago", "1y"},
 		{800 * 24 * time.Hour, "2 years ago", "2y"},
 	} {
 		if got := releaseAge(now, now.Add(-c.ago), false); got != c.long {
@@ -86,7 +88,7 @@ func TestPickerShowsChannelAndAge(t *testing.T) {
 		"1.11.3": {"stable", "3 days ago", "installed", "active", "latest"},
 		"1.10.7": {"stable", "8 months ago", "installed", "newest 1.10"},
 		"1.11.2": {"stable", "5 weeks ago"},
-		"1.9.6":  {"stable", "13 months ago", "newest 1.9"},
+		"1.9.6":  {"stable", "1 year ago", "newest 1.9"},
 	} {
 		l := pickRow(m, v)
 		for _, w := range want {
@@ -167,8 +169,12 @@ func TestPickerRowsFitThePane(t *testing.T) {
 				}
 			}
 		}
+		// The row keeps its channel and label; the age too where it fits
+		// beside them (in the 34- and 42-cell pane with prereleases shown
+		// it gives way to the labels).
 		l := pickRow(m, "1.10.7")
-		if !strings.Contains(l, "stable") || (!strings.Contains(l, "8 months ago") && !strings.Contains(l, "8mo")) {
+		hasAge := strings.Contains(l, "8 months ago") || strings.Contains(l, "8mo")
+		if !strings.Contains(l, "stable") || !strings.Contains(l, "newest 1.10") || (size[0] < 110 && !hasAge) {
 			t.Fatalf("%v: row %q", size, l)
 		}
 	}
@@ -240,5 +246,21 @@ func TestDetailsDropsAgeThatDoesNotFit(t *testing.T) {
 	v := paneText(m)
 	if !strings.Contains(v, "1.15.0-alpha.2 alpha") || strings.Contains(v, "·…") || strings.Contains(v, "· …") {
 		t.Fatalf("pane:\n%s", v)
+	}
+}
+
+// At 60x15 with the prereleases shown, the landmark labels stay whole:
+// the age gives way first, and latest comes before installed.
+func TestPickerKeepsLabelsWhenNarrow(t *testing.T) {
+	d, st := talosDated(t)
+	for _, size := range [][2]int{{60, 15}, {120, 30}} {
+		m := atTestNow(resize(t, moveTo(t, newTestModel(t, d, st), "talosctl"), size[0], size[1]))
+		m = press(t, m, "enter", "ctrl+p")
+		for v, label := range map[string]string{"1.11.3": "latest", "1.10.7": "newest 1.10"} {
+			m = pickTo(t, m, v)
+			if l := pickRow(m, v); !strings.Contains(l, label) {
+				t.Fatalf("%v: %s row %q lost %q", size, v, l, label)
+			}
+		}
 	}
 }
