@@ -40,7 +40,7 @@ func newDoctorCmd() *cobra.Command {
 				return exitError{1}
 			}
 			checks := doctor.Run(ctx, doctorDeps(ctx, d, os.Getenv))
-			renderChecks(cmd.OutOrStdout(), checks, stdoutIsTTY())
+			renderChecks(cmd.OutOrStdout(), checks, wantColour(os.Getenv, stdoutIsTTY()))
 			for _, c := range checks {
 				if c.Status == doctor.FAIL {
 					return exitError{1}
@@ -103,6 +103,12 @@ func (d *Deps) existingBin(name string) string {
 // stdoutIsTTY reports whether stdout is a terminal (not merely a character
 // device such as /dev/null).
 func stdoutIsTTY() bool { return term.IsTerminal(os.Stdout.Fd()) }
+
+// wantColour reports whether to colour command output: only on a
+// terminal, and not when NO_COLOR is set to anything (https://no-color.org).
+func wantColour(getenv func(string) string, tty bool) bool {
+	return tty && getenv("NO_COLOR") == ""
+}
 
 // renderChecks prints `STATUS  name  detail` aligned, with an indented fix
 // line under each check that has one. Colour only when asked for.

@@ -51,3 +51,30 @@ func TestRenderChecksMultilineAndTabDetail(t *testing.T) {
 		t.Fatalf("got %q want %q", b.String(), want)
 	}
 }
+
+// Colour only on a terminal, and never when NO_COLOR is set to anything.
+func TestWantColour(t *testing.T) {
+	env := func(v string) func(string) string {
+		return func(k string) string {
+			if k == "NO_COLOR" {
+				return v
+			}
+			return ""
+		}
+	}
+	for _, c := range []struct {
+		tty     bool
+		noColor string
+		want    bool
+	}{
+		{true, "", true},
+		{true, "1", false},
+		{true, "0", false},
+		{false, "", false},
+		{false, "1", false},
+	} {
+		if got := wantColour(env(c.noColor), c.tty); got != c.want {
+			t.Errorf("tty %v NO_COLOR %q: colour %v, want %v", c.tty, c.noColor, got, c.want)
+		}
+	}
+}
