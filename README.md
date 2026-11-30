@@ -172,7 +172,7 @@ OK           path-bin       /home/you/.local/bin is on PATH
 FAIL         path-krew      /home/you/.krew/bin is not on PATH
   fix: add to ~/.bashrc: export PATH="$HOME/.krew/bin:$PATH"
 WARN         shadowed       shadowed by /usr/bin/kubectl
-  fix: remove them or put /home/you/.local/bin earlier on PATH
+  fix: run dittybag takeover
 OK           old-versioned  no stray versioned binaries
 WARN         completions    no completion for some tools in ~/.bashrc
   fix: add to ~/.bashrc: source <(talosctl completion bash)
@@ -185,6 +185,26 @@ UNREACHABLE  talos-skew     context deadline exceeded
 ```
 
 The checks: bin dir and `~/.krew/bin` on PATH, managed binaries shadowed by others earlier on PATH, leftover versioned binaries it does not manage, shell completions (bash and zsh), the cron line and whether its binary still exists, the last sync result and age, unmanaged files in the way, and version skew against the current kube context and Talos cluster. Cluster access is read-only by construction: the only commands it runs against a cluster are `kubectl version` and `talosctl version`. Exit code 1 when a check fails.
+
+### Moving off system copies
+
+A kubectl in `/usr/local/bin` or a distro package of k9s keeps shadowing the copy dittybag manages. `dittybag takeover` prints the commands that retire them, grouped so one copy-paste works. It only prints: dittybag never runs `sudo` or removes a file it does not own, so it stays safe on locked-down hosts and from cron.
+
+```console
+$ dittybag takeover
+# dittybag manages these now; remove the old copies so they stop shadowing it.
+
+# 1. Manual installs
+sudo rm /usr/local/bin/helm /usr/local/bin/kubectl /usr/local/bin/talosctl \
+        /usr/local/bin/talosctl-1-12-1 /usr/local/bin/talosctl-1-12-2
+
+# 2. Package-managed copies
+sudo dnf remove k9s yq
+
+# Afterwards, `dittybag doctor` should show no shadowed binaries.
+```
+
+Only tools with an installed managed version are listed, so nothing is suggested for removal before its replacement is in place. Owners are found with `rpm -qf`, `dpkg -S` or the Homebrew prefix (`brew uninstall`, no sudo); files no package owns get `rm`, with `sudo` only when you cannot write to their directory. When the bin dir would still lose on PATH afterwards, a last step adds the PATH line for your shell. After an apply, the TUI says when old copies are left. Exit codes: 0 printed or nothing to do, 1 a read failed, 2 config missing or invalid.
 
 ### `dittybag cleanup`
 
