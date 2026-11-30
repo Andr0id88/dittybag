@@ -17,6 +17,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/Andr0id88/dittybag/internal/catalog"
 )
@@ -49,7 +50,9 @@ func get(ctx context.Context, hc *http.Client, url string) (*http.Response, erro
 }
 
 // Download streams url into a new file in dir and returns its path.
-func Download(ctx context.Context, hc *http.Client, url, dir string) (string, error) {
+// onProgress, if set, is called with the bytes written so far and the total
+// size (-1 when the server sends no Content-Length).
+func Download(ctx context.Context, hc *http.Client, url, dir string, onProgress func(done, total int64)) (string, error) {
 	resp, err := get(ctx, hc, url)
 	if err != nil {
 		return "", err
@@ -59,7 +62,13 @@ func Download(ctx context.Context, hc *http.Client, url, dir string) (string, er
 	if err != nil {
 		return "", err
 	}
-	_, cerr := io.Copy(f, resp.Body)
+	var body io.Reader = resp.Body
+	var pr *progressReader
+	if onProgress != nil {
+		pr = &progressReader{r: resp.Body, total: resp.ContentLength, on: onProgress}
+		body = pr
+	}
+	_, cerr := io.Copy(f, body)
 	if e := f.Close(); cerr == nil {
 		cerr = e
 	}
@@ -67,7 +76,33 @@ func Download(ctx context.Context, hc *http.Client, url, dir string) (string, er
 		os.Remove(f.Name())
 		return "", fmt.Errorf("download %s: %w", url, cerr)
 	}
+	if pr != nil {
+		pr.on(pr.done, pr.total)
+	}
 	return f.Name(), nil
+}
+
+// progressInterval is the least time between two progress reports.
+const progressInterval = 100 * time.Millisecond
+
+// progressReader counts bytes read and reports them at most every
+// progressInterval; Download makes the final report.
+type progressReader struct {
+	r     io.Reader
+	done  int64
+	total int64 // -1 when unknown
+	last  time.Time
+	on    func(done, total int64)
+}
+
+func (p *progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	p.done += int64(n)
+	if now := time.Now(); n > 0 && now.Sub(p.last) >= progressInterval {
+		p.last = now
+		p.on(p.done, p.total)
+	}
+	return n, err
 }
 
 // ExpectedSum fetches the checksum document for r and returns the lowercase

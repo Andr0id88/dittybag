@@ -63,7 +63,7 @@ func Update(ctx context.Context, gh *github.Client, hc *http.Client, p paths.Pat
 	}
 	defer os.RemoveAll(tmp)
 
-	archive, err := fetch.Download(ctx, hc, base+asset, tmp)
+	archive, err := fetch.Download(ctx, hc, base+asset, tmp, nil)
 	if err != nil {
 		return "", err
 	}

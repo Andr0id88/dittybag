@@ -56,28 +56,44 @@ func (s Store) Installed(tool string) ([]version.V, error) {
 	return out, nil
 }
 
-// Install fetches v into a private staging dir and moves it into place only on
-// success, then ensures the versioned links exist. An existing version dir is
-// left alone.
-func (s Store) Install(ctx context.Context, src source.Source, t catalog.Tool, v version.V, tg catalog.Target) error {
-	dir := s.P.ToolDir(t.Name, v.String())
-	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		if err := s.fetchInto(ctx, src, t, v, tg, dir); err != nil {
-			return err
-		}
-	} else if err != nil {
+// Install downloads v (see Download), then ensures the versioned links exist.
+func (s Store) Install(ctx context.Context, src source.Source, t catalog.Tool, v version.V, tg catalog.Target, onProgress func(done, total int64)) error {
+	if err := s.Download(ctx, src, t, v, tg, onProgress); err != nil {
 		return err
 	}
 	return s.linkVersioned(t, v)
 }
 
-func (s Store) fetchInto(ctx context.Context, src source.Source, t catalog.Tool, v version.V, tg catalog.Target, dir string) error {
+// Download fetches v into a private staging dir and moves it into the tools
+// dir only on success. It never touches the bin dir, so it is safe to run
+// ahead of the plan and for several tools at once. An existing version dir
+// is left alone.
+func (s Store) Download(ctx context.Context, src source.Source, t catalog.Tool, v version.V, tg catalog.Target, onProgress func(done, total int64)) error {
+	dir := s.P.ToolDir(t.Name, v.String())
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return s.fetchInto(ctx, src, t, v, tg, dir, onProgress)
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
+
+// HasVersion reports whether the version dir of v exists.
+func (s Store) HasVersion(t catalog.Tool, v version.V) (bool, error) {
+	_, err := os.Stat(s.P.ToolDir(t.Name, v.String()))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (s Store) fetchInto(ctx context.Context, src source.Source, t catalog.Tool, v version.V, tg catalog.Target, dir string, onProgress func(done, total int64)) error {
 	stage, err := s.P.TempDir(t.Name + "-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(stage)
-	if err := src.Fetch(ctx, t, v, tg, stage); err != nil {
+	if err := src.Fetch(ctx, t, v, tg, stage, onProgress); err != nil {
 		return fmt.Errorf("fetch %s %s: %w", t.Name, v, err)
 	}
 	for _, b := range t.Binaries {

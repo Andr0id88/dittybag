@@ -102,7 +102,7 @@ func runSync(ctx context.Context, d *Deps, stdout, stderr io.Writer) int {
 		Bootstrap: d.Bootstrap, Target: d.Target,
 	}
 	lines := newLinePrinter(stdout)
-	res := apply.Execute(ctx, env, p, lines.progress)
+	res := apply.Execute(ctx, env, p, lines.event)
 	lines.flush()
 	// A notice is printed once, when it first appears; the summary remembers it.
 	prev, _ := apply.ReadSummary(d.Paths)
@@ -196,6 +196,13 @@ func (l *linePrinter) flush() {
 	if l.pending != nil {
 		l.print(l.pending.String())
 		l.pending = nil
+	}
+}
+
+// event prints from Finished events, which arrive in plan order.
+func (l *linePrinter) event(e apply.Event) {
+	if e.Kind == apply.Finished {
+		l.progress(e.Action, e.Err)
 	}
 }
 

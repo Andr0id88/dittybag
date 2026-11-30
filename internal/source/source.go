@@ -20,8 +20,9 @@ import (
 type Source interface {
 	Versions(ctx context.Context, t catalog.Tool) ([]version.V, error)
 	// Fetch downloads, verifies and extracts v of t for tg, leaving each of
-	// t.Binaries in destDir.
-	Fetch(ctx context.Context, t catalog.Tool, v version.V, tg catalog.Target, destDir string) error
+	// t.Binaries in destDir. onProgress, if set, follows the download as
+	// fetch.Download describes.
+	Fetch(ctx context.Context, t catalog.Tool, v version.V, tg catalog.Target, destDir string, onProgress func(done, total int64)) error
 }
 
 type src struct {
@@ -65,13 +66,13 @@ func (s *src) Versions(ctx context.Context, t catalog.Tool) ([]version.V, error)
 	return versionsFrom(rels, t.TagPrefix), nil
 }
 
-func (s *src) Fetch(ctx context.Context, t catalog.Tool, v version.V, tg catalog.Target, destDir string) error {
+func (s *src) Fetch(ctx context.Context, t catalog.Tool, v version.V, tg catalog.Target, destDir string, onProgress func(done, total int64)) error {
 	tag := t.TagPrefix + "v" + v.String()
 	r, err := t.Render(tag, tg)
 	if err != nil {
 		return err
 	}
-	dl, err := fetch.Download(ctx, s.hc, r.URL, destDir)
+	dl, err := fetch.Download(ctx, s.hc, r.URL, destDir, onProgress)
 	if err != nil {
 		return err
 	}

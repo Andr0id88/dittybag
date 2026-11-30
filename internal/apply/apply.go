@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 	"syscall"
 	"time"
 
@@ -34,7 +35,12 @@ type Env struct {
 	Helm      *helm.Helm
 	Bootstrap func(ctx context.Context) error
 	Target    catalog.Target
+	// Parallel bounds concurrent CLI downloads; 0 means DefaultParallel.
+	Parallel int
 }
+
+// DefaultParallel is the download concurrency when Env.Parallel is 0.
+const DefaultParallel = 3
 
 // Failure is an action that did not complete.
 type Failure struct {
@@ -52,25 +58,70 @@ type Result struct {
 
 var errSkipped = errors.New("skipped: install failed")
 
+// EventKind says what an Event reports.
+type EventKind int
+
+const (
+	// Started: an action began (for an InstallCLI, its download).
+	Started EventKind = iota
+	// Progress: bytes downloaded so far for an InstallCLI.
+	Progress
+	// Finished: a visible change or a failure, as recorded in Result.
+	Finished
+)
+
+// Event reports the progress of Execute. Done and Total are bytes for
+// Progress (Total is -1 when unknown); Err is set on a failed Finished.
+type Event struct {
+	Action      plan.Action
+	Kind        EventKind
+	Done, Total int64
+	Err         error
+}
+
 // Execute runs the actions in order and keeps going after a failure, except
 // that a failed InstallCLI skips that CLI's SwitchCLI and a failed
-// BootstrapKrew skips every krew action. progress, if set, is called once per
-// failed action and per visible change.
-func Execute(ctx context.Context, env Env, p plan.Plan, progress func(a plan.Action, err error)) Result {
+// BootstrapKrew skips every krew action.
+//
+// The downloads of all InstallCLI actions start up front, at most
+// env.Parallel at a time, and only stage version dirs in the tools dir.
+// Everything else, including an install's versioned links, happens at the
+// action's turn in plan order, so a failed download fails just its own
+// action and its switch.
+//
+// on, if set, receives events from one goroutine at a time: Started when an
+// action (or its download) begins, Progress while a download runs, and
+// Finished once per failed action and per visible change, in plan order.
+// No event is delivered after Execute returns.
+//
+// On cancel no new download starts, running ones abort and the first action
+// not yet run fails as interrupted; the rest are not reported. A download
+// whose action never got its turn is removed again.
+func Execute(ctx context.Context, env Env, p plan.Plan, on func(Event)) Result {
+	var mu sync.Mutex
+	emit := func(e Event) {
+		if on == nil {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		on(e)
+	}
 	var res Result
-	failedInstall := map[string]bool{}
-	krewDead := false
 	report := func(a plan.Action, err error) {
 		if err != nil {
 			res.Failed = append(res.Failed, Failure{a, err})
 		} else {
 			res.Done = append(res.Done, a)
 		}
-		if progress != nil {
-			progress(a, err)
-		}
+		emit(Event{Action: a, Kind: Finished, Err: err})
 	}
-	for _, a := range p.Actions {
+	dl := startDownloads(ctx, env, p, emit)
+	defer dl.finish(env.Store)
+
+	failedInstall := map[string]bool{}
+	krewDead := false
+	for i, a := range p.Actions {
 		if err := ctx.Err(); err != nil {
 			report(a, fmt.Errorf("interrupted: %w", err))
 			break
@@ -83,7 +134,19 @@ func Execute(ctx context.Context, env Env, p plan.Plan, progress func(a plan.Act
 			report(a, errors.New("skipped: krew bootstrap failed"))
 			continue
 		}
-		changes, err := run(ctx, env, a)
+		var changes []plan.Action
+		var err error
+		if d := dl.byAction[i]; d != nil {
+			// Started and Progress came from the download; the version
+			// dir is in place, so Install only adds the versioned links.
+			err = d.wait()
+			if err == nil {
+				changes, err = run(ctx, env, a, nil)
+			}
+		} else {
+			emit(Event{Action: a, Kind: Started})
+			changes, err = run(ctx, env, a, progressTo(emit, a))
+		}
 		if err != nil {
 			switch a.Kind {
 			case plan.InstallCLI:
@@ -101,6 +164,107 @@ func Execute(ctx context.Context, env Env, p plan.Plan, progress func(a plan.Act
 	return res
 }
 
+func progressTo(emit func(Event), a plan.Action) func(done, total int64) {
+	return func(done, total int64) {
+		emit(Event{Action: a, Kind: Progress, Done: done, Total: total})
+	}
+}
+
+// download is an InstallCLI fetched ahead of its turn.
+type download struct {
+	a        plan.Action
+	t        catalog.Tool
+	v        version.V
+	done     chan struct{}
+	err      error // set before done is closed
+	consumed bool  // its action had its turn; only Execute's loop touches it
+}
+
+func (d *download) wait() error {
+	<-d.done
+	d.consumed = true
+	return d.err
+}
+
+type downloads struct {
+	byAction map[int]*download // by index in the plan
+	list     []*download
+	cancel   context.CancelFunc
+	wg       sync.WaitGroup
+}
+
+// startDownloads fetches, in plan order and at most env.Parallel at a time,
+// every InstallCLI whose version dir does not exist yet. An action whose tool
+// or version cannot be resolved is left to its turn, which reports the error.
+func startDownloads(ctx context.Context, env Env, p plan.Plan, emit func(Event)) *downloads {
+	ctx, cancel := context.WithCancel(ctx)
+	dl := &downloads{byAction: map[int]*download{}, cancel: cancel}
+	seen := map[string]bool{}
+	for i, a := range p.Actions {
+		if a.Kind != plan.InstallCLI || seen[a.Name+" "+a.To] {
+			continue
+		}
+		t, ok := env.Catalog.Get(a.Name)
+		if !ok {
+			continue
+		}
+		v, err := version.Parse(a.To)
+		if err != nil {
+			continue
+		}
+		if have, err := env.Store.HasVersion(t, v); err != nil || have {
+			continue
+		}
+		seen[a.Name+" "+a.To] = true
+		d := &download{a: a, t: t, v: v, done: make(chan struct{})}
+		dl.byAction[i] = d
+		dl.list = append(dl.list, d)
+	}
+	n := env.Parallel
+	if n <= 0 {
+		n = DefaultParallel
+	}
+	sem := make(chan struct{}, n)
+	dl.wg.Add(1)
+	go func() {
+		defer dl.wg.Done()
+		for _, d := range dl.list {
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+			}
+			if err := ctx.Err(); err != nil {
+				d.err = err
+				close(d.done)
+				continue
+			}
+			dl.wg.Add(1)
+			go func() {
+				defer dl.wg.Done()
+				defer func() { <-sem }()
+				emit(Event{Action: d.a, Kind: Started})
+				d.err = env.Store.Download(ctx, env.Source, d.t, d.v, env.Target, progressTo(emit, d.a))
+				close(d.done)
+			}()
+		}
+	}()
+	return dl
+}
+
+// finish stops and waits for every download, then removes the version dirs
+// that were downloaded for actions that never had their turn (the run was
+// cancelled), so a cancelled run leaves what v0.1 would have left.
+func (dl *downloads) finish(s store.Store) {
+	dl.cancel()
+	dl.wg.Wait()
+	for _, d := range dl.list {
+		if !d.consumed && d.err == nil {
+			// Best effort: a leftover is a complete, verified version.
+			_ = s.Remove(d.t, d.v)
+		}
+	}
+}
+
 func isKrew(k plan.Kind) bool {
 	switch k {
 	case plan.KrewUpdateIndex, plan.KrewInstall, plan.KrewUpgradeAll, plan.KrewUninstall:
@@ -110,11 +274,12 @@ func isKrew(k plan.Kind) bool {
 }
 
 // run performs one action and returns the visible changes it made.
-func run(ctx context.Context, env Env, a plan.Action) ([]plan.Action, error) {
+// onProgress follows an InstallCLI's download.
+func run(ctx context.Context, env Env, a plan.Action, onProgress func(done, total int64)) ([]plan.Action, error) {
 	one := []plan.Action{a}
 	switch a.Kind {
 	case plan.InstallCLI, plan.SwitchCLI, plan.RemoveCLI, plan.DeactivateCLI:
-		return one, runCLI(ctx, env, a)
+		return one, runCLI(ctx, env, a, onProgress)
 	case plan.MoveAside:
 		_, err := env.Store.MoveAside(a.From)
 		return one, err
@@ -138,7 +303,7 @@ func run(ctx context.Context, env Env, a plan.Action) ([]plan.Action, error) {
 	return nil, fmt.Errorf("unknown action kind %q", a.Kind)
 }
 
-func runCLI(ctx context.Context, env Env, a plan.Action) error {
+func runCLI(ctx context.Context, env Env, a plan.Action, onProgress func(done, total int64)) error {
 	t, ok := env.Catalog.Get(a.Name)
 	if !ok {
 		return fmt.Errorf("unknown tool %q", a.Name)
@@ -152,7 +317,7 @@ func runCLI(ctx context.Context, env Env, a plan.Action) error {
 	}
 	switch a.Kind {
 	case plan.InstallCLI:
-		return env.Store.Install(ctx, env.Source, t, v, env.Target)
+		return env.Store.Install(ctx, env.Source, t, v, env.Target, onProgress)
 	case plan.SwitchCLI:
 		return env.Store.Activate(t, v)
 	}

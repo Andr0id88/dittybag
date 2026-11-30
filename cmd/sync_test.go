@@ -10,7 +10,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/Andr0id88/dittybag/internal/apply"
 	"github.com/Andr0id88/dittybag/internal/catalog"
@@ -29,6 +31,11 @@ type fakeSrc struct {
 	versions  map[string][]string
 	versErr   error
 	failFetch map[string]bool
+	delay     map[string]time.Duration
+
+	mu        sync.Mutex
+	inFlight  int
+	maxFlight int
 }
 
 func (f *fakeSrc) Versions(_ context.Context, t catalog.Tool) ([]version.V, error) {
@@ -47,7 +54,17 @@ func (f *fakeSrc) Versions(_ context.Context, t catalog.Tool) ([]version.V, erro
 	return out, nil
 }
 
-func (f *fakeSrc) Fetch(_ context.Context, t catalog.Tool, _ version.V, _ catalog.Target, dest string) error {
+func (f *fakeSrc) Fetch(_ context.Context, t catalog.Tool, _ version.V, _ catalog.Target, dest string, _ func(done, total int64)) error {
+	f.mu.Lock()
+	f.inFlight++
+	f.maxFlight = max(f.maxFlight, f.inFlight)
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		f.inFlight--
+		f.mu.Unlock()
+	}()
+	time.Sleep(f.delay[t.Name])
 	if f.failFetch[t.Name] {
 		return errors.New("download failed")
 	}
@@ -94,7 +111,7 @@ func install(t *testing.T, d *Deps, src *fakeSrc, name, ver string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Store.Install(context.Background(), src, tool, v, d.Target); err != nil {
+	if err := d.Store.Install(context.Background(), src, tool, v, d.Target, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.Store.Activate(tool, v); err != nil {
@@ -477,5 +494,24 @@ func TestDescribeFailedPlainWords(t *testing.T) {
 		if got := describeFailed(a); got != want {
 			t.Errorf("%s: got %q, want %q", a.Kind, got, want)
 		}
+	}
+}
+
+func TestSyncOutputUnchangedWithParallel(t *testing.T) {
+	// helm comes first in plan order but its download finishes last.
+	src := &fakeSrc{
+		versions: map[string][]string{"helm": {"3.19.5", "3.19.6"}, "k9s": {"0.50.6", "0.50.7"}},
+		delay:    map[string]time.Duration{"helm": 300 * time.Millisecond, "k9s": 50 * time.Millisecond},
+	}
+	d := testDeps(t, "version: 1\nclis:\n  helm: {track: latest}\n  k9s: {track: latest}\n", src)
+	install(t, d, src, "helm", "3.19.5")
+	install(t, d, src, "k9s", "0.50.6")
+	code, out, errOut := run(t, d)
+	want := "upgraded helm 3.19.5 -> 3.19.6\nupgraded k9s 0.50.6 -> 0.50.7\n"
+	if code != 0 || out != want || errOut != "" {
+		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+	}
+	if src.maxFlight != 2 {
+		t.Errorf("max downloads in flight = %d, want 2 (sync uses the parallel default)", src.maxFlight)
 	}
 }

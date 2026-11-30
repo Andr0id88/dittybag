@@ -75,7 +75,7 @@ func Bootstrap(ctx context.Context, p paths.Paths, gh *github.Client, hc *http.C
 	if err != nil {
 		return fmt.Errorf("krew bootstrap: %w", err)
 	}
-	archive, err := fetch.Download(ctx, hc, url, tmp)
+	archive, err := fetch.Download(ctx, hc, url, tmp, nil)
 	if err != nil {
 		return fmt.Errorf("krew bootstrap: %w", err)
 	}

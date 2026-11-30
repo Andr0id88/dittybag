@@ -213,7 +213,12 @@ func tuiDeps(ctx context.Context, d *Deps, firstRun bool, adopted []string) tui.
 				Store: dd.Store, Source: dd.Source, Catalog: dd.Catalog, Krew: dd.Krew, Helm: dd.Helm,
 				Bootstrap: dd.Bootstrap, Target: dd.Target,
 			}
-			return apply.Execute(ctx, env, p, progress), nil
+			// The TUI still prints finished actions only.
+			return apply.Execute(ctx, env, p, func(e apply.Event) {
+				if e.Kind == apply.Finished && progress != nil {
+					progress(e.Action, e.Err)
+				}
+			}), nil
 		},
 		SaveConfig: func(cfg *config.Config) error {
 			if err := config.Save(d.Paths.ConfigFile(), cfg); err != nil {

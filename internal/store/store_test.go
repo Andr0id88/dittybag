@@ -20,8 +20,11 @@ type fakeSource struct {
 
 func (f *fakeSource) Versions(context.Context, catalog.Tool) ([]version.V, error) { return nil, nil }
 
-func (f *fakeSource) Fetch(_ context.Context, t catalog.Tool, _ version.V, _ catalog.Target, dest string) error {
+func (f *fakeSource) Fetch(_ context.Context, t catalog.Tool, _ version.V, _ catalog.Target, dest string, onProgress func(done, total int64)) error {
 	f.calls++
+	if onProgress != nil {
+		onProgress(10, 10)
+	}
 	for i, b := range t.Binaries {
 		if f.failAfter >= 0 && i >= f.failAfter {
 			return errors.New("boom")
@@ -57,7 +60,7 @@ var talos = catalog.Tool{Name: "talosctl", Binaries: []string{"talosctl"}}
 func install(t *testing.T, s Store, tool catalog.Tool, v string) version.V {
 	t.Helper()
 	vv := mustV(t, v)
-	if err := s.Install(context.Background(), &fakeSource{failAfter: -1}, tool, vv, tg); err != nil {
+	if err := s.Install(context.Background(), &fakeSource{failAfter: -1}, tool, vv, tg, nil); err != nil {
 		t.Fatal(err)
 	}
 	return vv
@@ -78,7 +81,7 @@ func TestInstallCreatesVersionedLinks(t *testing.T) {
 		t.Fatal("versioned link not owned")
 	}
 	// idempotent
-	if err := s.Install(context.Background(), &fakeSource{failAfter: -1}, talos, v, tg); err != nil {
+	if err := s.Install(context.Background(), &fakeSource{failAfter: -1}, talos, v, tg, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Installed("talosctl")
@@ -123,7 +126,7 @@ func TestInstallFailureLeavesNoDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := mustV(t, "2.0.0")
-	if err := s.Install(context.Background(), &fakeSource{failAfter: 1}, two, v, tg); err == nil {
+	if err := s.Install(context.Background(), &fakeSource{failAfter: 1}, two, v, tg, nil); err == nil {
 		t.Fatal("expected error")
 	}
 	if _, err := os.Stat(s.P.ToolDir("two", v.String())); !os.IsNotExist(err) {
@@ -479,7 +482,7 @@ func TestVersionedConflicts(t *testing.T) {
 	if got := s.VersionedConflicts(talos); !reflect.DeepEqual(got, want) {
 		t.Fatalf("VersionedConflicts = %v, want %v", got, want)
 	}
-	if err := s.Install(context.Background(), &fakeSource{failAfter: -1}, talos, mustV(t, "1.11.3"), tg); !errors.Is(err, ErrUnmanaged) {
+	if err := s.Install(context.Background(), &fakeSource{failAfter: -1}, talos, mustV(t, "1.11.3"), tg, nil); !errors.Is(err, ErrUnmanaged) {
 		t.Fatalf("Install err = %v, want ErrUnmanaged", err)
 	}
 	if _, err := s.MoveAside(old); err != nil {
@@ -533,5 +536,61 @@ func TestIsVersioned(t *testing.T) {
 		if got := IsVersioned("talosctl", name); got != want {
 			t.Errorf("IsVersioned(talosctl, %q) = %v, want %v", name, got, want)
 		}
+	}
+}
+
+func TestDownloadStagesVersionDirWithoutLinks(t *testing.T) {
+	s := newStore(t)
+	src := &fakeSource{failAfter: -1}
+	v := mustV(t, "1.11.3")
+	var got [2]int64
+	if err := s.Download(context.Background(), src, talos, v, tg, func(d, tot int64) { got = [2]int64{d, tot} }); err != nil {
+		t.Fatal(err)
+	}
+	if got != [2]int64{10, 10} {
+		t.Fatalf("progress = %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(s.P.ToolDir("talosctl", v.String()), "talosctl")); err != nil {
+		t.Fatalf("version dir not in place: %v", err)
+	}
+	link := filepath.Join(s.P.Bin, "talosctl-1-11-3")
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("Download must not touch the bin dir: %v", err)
+	}
+	// Downloading again is a no-op; Install then only links.
+	if err := s.Download(context.Background(), src, talos, v, tg, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Install(context.Background(), src, talos, v, tg, nil); err != nil {
+		t.Fatal(err)
+	}
+	if src.calls != 1 {
+		t.Fatalf("fetched %d times, want 1", src.calls)
+	}
+	if !s.Owned(link) {
+		t.Fatal("Install did not create the versioned link")
+	}
+}
+
+func TestInstallReportsProgress(t *testing.T) {
+	s := newStore(t)
+	calls := 0
+	if err := s.Install(context.Background(), &fakeSource{failAfter: -1}, talos, mustV(t, "1.11.3"), tg, func(int64, int64) { calls++ }); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("progress calls = %d, want 1", calls)
+	}
+}
+
+func TestHasVersion(t *testing.T) {
+	s := newStore(t)
+	v := mustV(t, "1.11.3")
+	if have, err := s.HasVersion(talos, v); err != nil || have {
+		t.Fatalf("before install: %v, %v", have, err)
+	}
+	install(t, s, talos, "1.11.3")
+	if have, err := s.HasVersion(talos, v); err != nil || !have {
+		t.Fatalf("after install: %v, %v", have, err)
 	}
 }

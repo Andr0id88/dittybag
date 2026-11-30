@@ -60,7 +60,7 @@ func TestFetchAllCatalogTools(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if err := s.Fetch(ctx, tool, v, tg, dest); err != nil {
+					if err := s.Fetch(ctx, tool, v, tg, dest, nil); err != nil {
 						t.Fatalf("fetch %s %s: %v", tool.Name, v, err)
 					}
 					for _, bin := range tool.Binaries {

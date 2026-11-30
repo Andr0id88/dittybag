@@ -120,7 +120,7 @@ func realSum(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString
 func TestSourceFetchHappyPath(t *testing.T) {
 	_, tool, s := newSrv(t, makeTarGz(t, "demo", "BINARY"), realSum)
 	dest := t.TempDir()
-	err := s.Fetch(context.Background(), tool, mustV(t, "1.2.3"), catalog.Target{OS: "linux", Arch: "amd64"}, dest)
+	err := s.Fetch(context.Background(), tool, mustV(t, "1.2.3"), catalog.Target{OS: "linux", Arch: "amd64"}, dest, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestSourceFetchBadChecksum(t *testing.T) {
 		return "1111111111111111111111111111111111111111111111111111111111111111"
 	})
 	dest := t.TempDir()
-	err := s.Fetch(context.Background(), tool, mustV(t, "1.2.3"), catalog.Target{OS: "linux", Arch: "amd64"}, dest)
+	err := s.Fetch(context.Background(), tool, mustV(t, "1.2.3"), catalog.Target{OS: "linux", Arch: "amd64"}, dest, nil)
 	if !errors.Is(err, fetch.ErrChecksumMismatch) {
 		t.Fatalf("want ErrChecksumMismatch, got %v", err)
 	}
@@ -160,5 +160,20 @@ func TestVersionsFromGitHub(t *testing.T) {
 	vs, err := s.Versions(context.Background(), catalog.Tool{Repo: "acme/demo"})
 	if err != nil || len(vs) != 3 || vs[0].String() != "2.0.0-rc.1" || vs[2].String() != "1.0.0" {
 		t.Fatalf("got %v, %v", vs, err)
+	}
+}
+
+func TestSourceFetchReportsProgress(t *testing.T) {
+	archive := makeTarGz(t, "demo", "BINARY")
+	_, tool, s := newSrv(t, archive, realSum)
+	var last [2]int64
+	calls := 0
+	err := s.Fetch(context.Background(), tool, mustV(t, "1.2.3"), catalog.Target{OS: "linux", Arch: "amd64"}, t.TempDir(),
+		func(done, total int64) { calls++; last = [2]int64{done, total} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := int64(len(archive)); calls == 0 || last != [2]int64{n, n} {
+		t.Fatalf("calls=%d last=%v, want done=total=%d", calls, last, n)
 	}
 }

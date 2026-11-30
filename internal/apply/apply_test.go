@@ -22,7 +22,7 @@ type fakeSource struct{ failFor map[string]bool }
 
 func (f *fakeSource) Versions(context.Context, catalog.Tool) ([]version.V, error) { return nil, nil }
 
-func (f *fakeSource) Fetch(_ context.Context, t catalog.Tool, _ version.V, _ catalog.Target, dest string) error {
+func (f *fakeSource) Fetch(_ context.Context, t catalog.Tool, _ version.V, _ catalog.Target, dest string, _ func(done, total int64)) error {
 	if f.failFor[t.Name] {
 		return errors.New("download failed")
 	}
@@ -38,6 +38,8 @@ func testPaths(t *testing.T) paths.Paths {
 	d := t.TempDir()
 	return paths.Paths{Home: d, Data: d + "/data", Cache: d + "/cache", State: d + "/state", Bin: d + "/bin", KrewRoot: d + "/krew"}
 }
+
+func storeFor(t *testing.T) store.Store { return store.Store{P: testPaths(t)} }
 
 func testEnv(t *testing.T, src *fakeSource) Env {
 	cat, err := catalog.Load()
@@ -55,7 +57,11 @@ func TestExecuteContinuesAfterFailure(t *testing.T) {
 		{Kind: plan.SwitchCLI, Name: "yq", To: "4.44.1"},
 	}}
 	var seen int
-	res := Execute(context.Background(), env, p, func(plan.Action, error) { seen++ })
+	res := Execute(context.Background(), env, p, func(e Event) {
+		if e.Kind == Finished {
+			seen++
+		}
+	})
 	if len(res.Failed) != 1 || res.Failed[0].Action.Name != "k9s" {
 		t.Fatalf("failed = %+v", res.Failed)
 	}

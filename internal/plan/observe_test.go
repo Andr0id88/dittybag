@@ -36,7 +36,7 @@ func (f *fakeSrc) Versions(_ context.Context, t catalog.Tool) ([]version.V, erro
 	return vs("1.0.0"), nil
 }
 
-func (f *fakeSrc) Fetch(context.Context, catalog.Tool, version.V, catalog.Target, string) error {
+func (f *fakeSrc) Fetch(context.Context, catalog.Tool, version.V, catalog.Target, string, func(done, total int64)) error {
 	return nil
 }
 
@@ -135,7 +135,7 @@ func (s *slowSrc) Versions(_ context.Context, t catalog.Tool) ([]version.V, erro
 	return vs("1.0.0", "1.1.0"), nil
 }
 
-func (s *slowSrc) Fetch(context.Context, catalog.Tool, version.V, catalog.Target, string) error {
+func (s *slowSrc) Fetch(context.Context, catalog.Tool, version.V, catalog.Target, string, func(done, total int64)) error {
 	return nil
 }
 

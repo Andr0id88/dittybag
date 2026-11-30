@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Andr0id88/dittybag/internal/catalog"
 )
@@ -112,7 +113,7 @@ func TestExpectedSumMissingAsset(t *testing.T) {
 func TestDownloadNon2xx(t *testing.T) {
 	s, hc := serve("no", 404)
 	defer s.Close()
-	_, err := Download(context.Background(), hc, s.URL+"/x", t.TempDir())
+	_, err := Download(context.Background(), hc, s.URL+"/x", t.TempDir(), nil)
 	if err == nil || !strings.Contains(err.Error(), "404") || !strings.Contains(err.Error(), s.URL) {
 		t.Fatalf("got %v", err)
 	}
@@ -122,7 +123,7 @@ func TestDownloadOK(t *testing.T) {
 	s, hc := serve("payload", 200)
 	defer s.Close()
 	dir := t.TempDir()
-	p, err := Download(context.Background(), hc, s.URL, dir)
+	p, err := Download(context.Background(), hc, s.URL, dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,5 +265,65 @@ func TestExtractIgnoresNonRegular(t *testing.T) {
 	a := tarGz(t, ent{"tool", "", tar.TypeSymlink})
 	if err := Extract(a, "tar.gz", "tool", filepath.Join(t.TempDir(), "o")); err == nil {
 		t.Fatal("symlink entry must not satisfy binPath")
+	}
+}
+
+type progressCall struct{ done, total int64 }
+
+func record(calls *[]progressCall) func(done, total int64) {
+	return func(done, total int64) { *calls = append(*calls, progressCall{done, total}) }
+}
+
+func TestDownloadProgressWithContentLength(t *testing.T) {
+	body := strings.Repeat("x", 100_000)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100000")
+		_, _ = w.Write([]byte(body))
+	}))
+	defer s.Close()
+	var calls []progressCall
+	if _, err := Download(context.Background(), s.Client(), s.URL, t.TempDir(), record(&calls)); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) == 0 {
+		t.Fatal("onProgress never called")
+	}
+	if last := calls[len(calls)-1]; last != (progressCall{100_000, 100_000}) {
+		t.Fatalf("last call = %+v, want done=total=100000", last)
+	}
+}
+
+func TestDownloadProgressWithoutContentLength(t *testing.T) {
+	// Several flushed writes 30ms apart: the body is chunked (no
+	// Content-Length) and spans a few 100ms throttle windows.
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for range 20 {
+			_, _ = w.Write([]byte(strings.Repeat("y", 1000)))
+			w.(http.Flusher).Flush()
+			time.Sleep(30 * time.Millisecond)
+		}
+	}))
+	defer s.Close()
+	var calls []progressCall
+	if _, err := Download(context.Background(), s.Client(), s.URL, t.TempDir(), record(&calls)); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) < 2 {
+		t.Fatalf("want intermediate calls and a final one, got %+v", calls)
+	}
+	// 600ms of body at most every 100ms plus the final call.
+	if len(calls) > 8 {
+		t.Fatalf("not throttled: %d calls", len(calls))
+	}
+	for i, c := range calls {
+		if c.total != -1 {
+			t.Fatalf("call %d total = %d, want -1", i, c.total)
+		}
+		if i > 0 && c.done < calls[i-1].done {
+			t.Fatalf("done went backwards: %+v", calls)
+		}
+	}
+	if last := calls[len(calls)-1]; last.done != 20_000 {
+		t.Fatalf("last done = %d, want 20000", last.done)
 	}
 }
