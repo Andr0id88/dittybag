@@ -56,12 +56,7 @@ const (
 // stdout (plain text, never colour or a spinner) and every problem on stderr.
 func runSync(ctx context.Context, d *Deps, stdout, stderr io.Writer) int {
 	if d.CfgErr != nil {
-		var msg string
-		if errors.Is(d.CfgErr, fs.ErrNotExist) {
-			msg = fmt.Sprintf("no config at %s; run dittybag first to choose your tools", d.Paths.ConfigFile())
-		} else {
-			msg = d.CfgErr.Error()
-		}
+		msg := configMessage(d)
 		fmt.Fprintf(stderr, "dittybag: %s\n", msg)
 		// Record the failure so the summary never claims an older success.
 		sum := apply.Summary{At: time.Now().UTC(), Failures: 1, Errors: []string{msg}}
@@ -130,6 +125,14 @@ func runSync(ctx context.Context, d *Deps, stdout, stderr io.Writer) int {
 		code = exitFailed
 	}
 	return code
+}
+
+// configMessage explains d.CfgErr in one line.
+func configMessage(d *Deps) string {
+	if errors.Is(d.CfgErr, fs.ErrNotExist) {
+		return fmt.Sprintf("no config at %s; run dittybag first to choose your tools", d.Paths.ConfigFile())
+	}
+	return d.CfgErr.Error()
 }
 
 // describeFailed names a failed action in plain words for stderr, which is

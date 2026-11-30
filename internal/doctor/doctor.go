@@ -237,7 +237,7 @@ func shadowed(_ context.Context, d Deps) []Check {
 	}
 	return []Check{{
 		Name: "shadowed", Status: WARN, Detail: "shadowed by " + strings.Join(found, ", "),
-		Fix: "remove them or put " + d.P.Bin + " earlier on PATH",
+		Fix: "run dittybag takeover",
 	}}
 }
 

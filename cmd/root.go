@@ -44,7 +44,7 @@ func newRootCmd(v BuildInfo) *cobra.Command {
 		Args:          cobra.NoArgs,
 		RunE:          func(cmd *cobra.Command, _ []string) error { return runTUI(cmd) },
 	}
-	root.AddCommand(newVersionCmd(v), newSyncCmd(), newDoctorCmd(), newCleanupCmd(), newCronCmd(), newSelfUpdateCmd(v))
+	root.AddCommand(newVersionCmd(v), newSyncCmd(), newDoctorCmd(), newCleanupCmd(), newCronCmd(), newTakeoverCmd(), newSelfUpdateCmd(v))
 	return root
 }
 

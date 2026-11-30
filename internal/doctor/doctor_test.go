@@ -166,6 +166,9 @@ func TestShadowedBinaryWarns(t *testing.T) {
 	if !strings.Contains(c.Detail, filepath.Join(other, "kubectl")) {
 		t.Fatalf("detail %q", c.Detail)
 	}
+	if c.Fix != "run dittybag takeover" {
+		t.Fatalf("fix %q", c.Fix)
+	}
 	e.vars["PATH"] = e.d.P.Bin + ":" + other
 	want(t, e.check("shadowed"), OK)
 }
