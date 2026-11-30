@@ -158,9 +158,18 @@ func TestHomeStepsDerivation(t *testing.T) {
 		{"health", nil, []func(*Model){warn}, false, []stepKind{stepHealth}},
 		{"cron", nil, []func(*Model){cronOffT}, false, []stepKind{stepCron}},
 		{"first run", nil, nil, true, []stepKind{stepApply, stepFirstRun}},
+		// No cron step until a config is saved: a sync without one exits 2.
+		{"first run, cron off", nil, []func(*Model){cronOffT}, true, []stepKind{stepApply, stepFirstRun}},
+		{"cron off, nothing saved", nil, []func(*Model){cronOffT, func(m *Model) { m.saved = &config.Config{Version: 1} }}, false,
+			[]stepKind{stepApply}},
 		{"all, capped at five", func(st *plan.State) { k9s(st); errCLI(st) },
 			[]func(*Model){pendingCLI, copies, warn, cronOffT}, true,
-			[]stepKind{stepApply, stepErrors, stepTakeover, stepHealth, stepCron}},
+			[]stepKind{stepApply, stepErrors, stepTakeover, stepHealth, stepFirstRun}},
+		{"all saved, capped at five", func(st *plan.State) {
+			update134(st)
+			st.CLIs["k9s"] = plan.CLIState{Err: errors.New("checksum mismatch")}
+		}, []func(*Model){pendingCLI, copies, warn, cronOffT}, false,
+			[]stepKind{stepApply, stepErrors, stepUpdates, stepTakeover, stepHealth}},
 		{"updates before copies", func(st *plan.State) { update134(st) },
 			[]func(*Model){copies, cronOffT}, false,
 			[]stepKind{stepUpdates, stepTakeover, stepCron}},
@@ -504,7 +513,8 @@ func TestHomeMouse(t *testing.T) {
 		mm := resize(t, m, size[0], size[1])
 		steps := mm.homeSteps()
 		last := steps[len(steps)-1]
-		y := lineIndex(plain(view(mm)), last.text[:20])
+		prefix := []rune(last.text)
+		y := lineIndex(plain(view(mm)), string(prefix[:min(20, len(prefix))]))
 		if y < 0 {
 			t.Fatalf("%v: step not drawn:\n%s", size, plain(view(mm)))
 		}
@@ -577,20 +587,25 @@ func TestHomeStepBadges(t *testing.T) {
 	}
 }
 
-// A failed release lookup is never "all up to date", and never
-// "Everything is in place.".
+// A tool that could not be checked (a failed release lookup or install
+// probe) is never "all up to date", and never "Everything is in place.".
 func TestHomeLookupFailed(t *testing.T) {
 	d, st := cleanHome(t)
+	probe := st
+	probe.CLIs = map[string]plan.CLIState{"kubectl": {Err: errors.New("probe failed")}}
+	if c := homeAt(t, d, probe).updatesCard(); c.value != "? unknown" || c.detail != "some tools could not be checked" {
+		t.Fatalf("updates card after a failed probe %+v", c)
+	}
 	cs := st.CLIs["kubectl"]
 	cs.Available, cs.AvailableErr = nil, errors.New("rate limited")
 	st.CLIs["kubectl"] = cs
 	m := homeAt(t, d, st)
 	for _, c := range m.homeCards() {
-		if c.title == "Updates" && (c.value != "? unknown" || c.detail != "some lookups failed") {
+		if c.title == "Updates" && (c.value != "? unknown" || c.detail != "some tools could not be checked") {
 			t.Fatalf("updates card %+v", c)
 		}
 	}
-	if v := flat(plain(view(m))); strings.Contains(v, "Everything is in place.") || !strings.Contains(v, "Some release lookups failed") {
+	if v := flat(plain(view(m))); strings.Contains(v, "Everything is in place.") || !strings.Contains(v, "Some tools could not be checked (see the CLIs tab).") {
 		t.Fatalf("lookup failure hidden:\n%s", plain(view(m)))
 	}
 }
@@ -708,7 +723,6 @@ func TestTakeoverHintSequence(t *testing.T) {
 	calls := 0
 	d.Takeover = func(context.Context) (int, bool) { calls++; return 4, false }
 	m := homeAt(t, d, st)
-	start := m.loadTakeoverHint() // the start-up Find, still running
 	m = update(t, m, applyDoneMsg{res: apply.Result{}, takeover: hint{copies: 1}})
 	if m.tkHint.copies != 1 {
 		t.Fatalf("hint after apply %+v", m.tkHint)
@@ -717,7 +731,6 @@ func TestTakeoverHintSequence(t *testing.T) {
 	if m.tkHint.copies != 1 {
 		t.Fatalf("stale hint applied: %+v", m.tkHint)
 	}
-	_ = start
 	calls = 0
 	nm, cmd := m.Update(applyDoneMsg{err: errors.New("setup failed")})
 	m = drive(t, nm.(Model), cmd)

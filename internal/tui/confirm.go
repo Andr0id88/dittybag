@@ -549,8 +549,11 @@ func (m Model) resultLines() []string {
 		out = append(out, m.note(s.err, oneLine(r.err.Error()))...)
 	default:
 		verb := "Done"
-		if r.cancelled {
+		switch {
+		case r.cancelled:
 			verb = "Stopped"
+		case r.outcome() == toneErr:
+			verb = "Failed" // nothing was done and something failed
 		}
 		if !r.started.IsZero() {
 			verb += " in " + fmtDuration(r.ended.Sub(r.started))

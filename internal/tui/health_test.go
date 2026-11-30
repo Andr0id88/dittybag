@@ -875,3 +875,39 @@ func TestCronChangeRerunsOnlyLocalChecks(t *testing.T) {
 		})
 	}
 }
+
+// Before any config is saved, a weekday sync would only exit 2 (no
+// config): the cron row refuses to install the line until a save, but
+// still removes an existing one.
+func TestCronInstallNeedsASavedConfig(t *testing.T) {
+	firstRun := func(f *healthFakes) Model {
+		d, st := kubectlInstalled(t)
+		d.FirstRun = true
+		d.SaveConfig = func(*config.Config) error { return nil }
+		m := newTestModel(t, f.deps(d), st)
+		m = drive(t, m, m.Init())
+		m = press(t, m, "x") // past the welcome
+		return pressDrive(t, m, fmt.Sprint(tabHealth+1))
+	}
+	f := &healthFakes{checks: sampleChecks(), bin: "/opt/kgear"}
+	m := press(t, moveTo(t, firstRun(f), "cron"), "enter")
+	if m.mode != modeBrowse || m.status != "apply or save first: sync needs a config" {
+		t.Fatalf("mode %v status %q", m.mode, m.status)
+	}
+	if m = pressDrive(t, m, "y"); len(f.installed) != 0 {
+		t.Fatalf("installed %v", f.installed)
+	}
+	// Once saved, the confirm is asked.
+	m = pressDrive(t, m, "w")
+	if m.d.FirstRun {
+		t.Fatalf("w did not save: status %q", m.status)
+	}
+	if m = press(t, moveTo(t, m, "cron"), "enter"); m.mode != modeCron {
+		t.Fatalf("after a save: mode %v status %q", m.mode, m.status)
+	}
+	// Removing an existing line needs no config.
+	f = &healthFakes{checks: sampleChecks(), cron: []string{cronTestLine}}
+	if m = press(t, moveTo(t, firstRun(f), "cron"), "enter"); m.mode != modeCron {
+		t.Fatalf("remove on a first run: mode %v status %q", m.mode, m.status)
+	}
+}

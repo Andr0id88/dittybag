@@ -550,6 +550,11 @@ func (m Model) openCron() (tea.Model, tea.Cmd) {
 		return m, nil
 	case m.cron == cronOn:
 		m.cronAsk = cronAsk{lines: slices.Clone(m.cronEntries)}
+	case m.d.FirstRun:
+		// Nothing is saved yet: a weekday sync would only fail for want
+		// of a config.
+		m.setStatus("apply or save first: sync needs a config", toneWarn)
+		return m, nil
 	default:
 		m.cronAsk = cronAsk{install: true}
 		bin, err := "", errors.New("the path of kgear is unknown")

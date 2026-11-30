@@ -53,9 +53,11 @@ type homeCard struct {
 }
 
 // managedCount is what the draft manages across kinds.
-func (m Model) managedCount() int {
-	d := m.draft
-	return len(d.CLIs) + len(d.Krew.Plugins) + len(d.Helm.Repos) + len(d.Helm.Plugins)
+func (m Model) managedCount() int { return configCount(m.draft) }
+
+// configCount is what c manages across kinds.
+func configCount(c *config.Config) int {
+	return len(c.CLIs) + len(c.Krew.Plugins) + len(c.Helm.Repos) + len(c.Helm.Plugins)
 }
 
 // sessionChanges counts the items this session changed and did not apply:
@@ -104,8 +106,9 @@ func (m Model) updateRows() []row {
 	return out
 }
 
-// lookupFailed reports whether a ticked CLI's releases could not be
-// looked up: then nothing can be said about its updates.
+// lookupFailed reports whether a ticked CLI could not be checked: its
+// releases could not be looked up or its install could not be probed.
+// Then nothing can be said about its updates.
 func (m Model) lookupFailed() bool {
 	if m.st == nil {
 		return false
@@ -228,7 +231,8 @@ func (m Model) computeSteps() []homeStep {
 			health(cell{text: "!", tone: toneWarn}, "Cluster checks could not run")
 		}
 	}
-	if m.cron == cronOff && m.managedCount() > 0 {
+	// Only once a config is saved: until then a weekday sync would exit 2.
+	if m.cron == cronOff && !m.d.FirstRun && configCount(m.saved) > 0 {
 		out = append(out, homeStep{stepCron, cell{text: "○", tone: toneDim},
 			"Cron is off: tools update only when you run kgear", "enter", "go to cron"})
 	}
@@ -259,7 +263,7 @@ func (m Model) homeQuiet() (cell, string) {
 	case m.managedCount() == 0:
 		return cell{text: "·", tone: toneDim}, "Nothing is managed yet: tick tools on the CLIs tab."
 	case m.lookupFailed():
-		return cell{text: "?", tone: toneWarn}, "Some release lookups failed; r checks again."
+		return cell{text: "?", tone: toneWarn}, "Some tools could not be checked (see the CLIs tab)."
 	case m.lastSyncErr != nil:
 		return cell{text: "!", tone: toneWarn}, "The last sync summary could not be read (see Health)."
 	case m.lastSync != nil && m.lastSync.Failures > 0:
@@ -316,7 +320,7 @@ func (m Model) updatesCard() homeCard {
 	rows := m.updateRows()
 	switch {
 	case len(rows) == 0 && m.lookupFailed():
-		return homeCard{title: "Updates", value: "? unknown", detail: "some lookups failed", tone: toneWarn, short: "Updates ?"}
+		return homeCard{title: "Updates", value: "? unknown", detail: "some tools could not be checked", tone: toneWarn, short: "Updates ?"}
 	case len(rows) == 0:
 		return homeCard{title: "Updates", value: "✓ 0", detail: "all up to date", tone: toneOK, short: "Updates 0"}
 	}

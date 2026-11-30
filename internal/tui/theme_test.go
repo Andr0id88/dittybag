@@ -464,7 +464,7 @@ func TestResultOutcome(t *testing.T) {
 		{"all done", all(base), nil, false, func(s styles) lipgloss.Style { return s.headOK }, "✓", fmt.Sprintf("Done: %d changes, 0 failed", n), fmt.Sprintf("%d changes", n), "not run"},
 		{"cancelled", []int{0}, nil, true, func(s styles) lipgloss.Style { return s.headWarn }, "!", fmt.Sprintf("Stopped: 1 change, 0 failed, %d not run", n-1), "cancelled", "failed"},
 		{"some failed", all(base)[1:], []int{0}, false, func(s styles) lipgloss.Style { return s.headWarn }, "!", fmt.Sprintf("Done: %d changes, 1 failed", n-1), "1 failed", "not run"},
-		{"all failed", nil, all(base), false, func(s styles) lipgloss.Style { return s.headErr }, "✗", fmt.Sprintf("Done: 0 changes, %d failed", n), fmt.Sprintf("%d failed", n), "not run"},
+		{"all failed", nil, all(base), false, func(s styles) lipgloss.Style { return s.headErr }, "✗", fmt.Sprintf("Failed: 0 changes, %d failed", n), fmt.Sprintf("%d failed", n), "not run"},
 	} {
 		m := resultModel(t, c.done, c.failed, c.cancelled)
 		v := plain(view(m))
