@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -81,6 +82,10 @@ func (f *fixture) managed(tool, v string) {
 		if err := os.Symlink(target, filepath.Join(f.env.Bin, b)); err != nil {
 			f.t.Fatal(err)
 		}
+		dashed := b + "-" + strings.ReplaceAll(v, ".", "-")
+		if err := os.Symlink(target, filepath.Join(f.env.Bin, dashed)); err != nil {
+			f.t.Fatal(err)
+		}
 	}
 	f.configure(tool)
 }
@@ -140,10 +145,18 @@ func TestUnownedCopiesGoToSudoRmWithVersionedLeftovers(t *testing.T) {
 	if !strings.HasPrefix(got, want) {
 		t.Fatalf("got:\n%s\nwant prefix:\n%s", got, want)
 	}
-	for _, n := range []string{"talosctl", "talosctl-1-12-1", "talosctl-1-12-2"} {
-		if !strings.Contains(got, filepath.Join(usr, n)) {
-			t.Fatalf("missing %s:\n%s", n, got)
+	main, optional, ok := strings.Cut(got, "# 2. Optional: older copies that no longer shadow dittybag (only needed if nothing else uses them)\n")
+	if !ok {
+		t.Fatalf("no optional group:\n%s", got)
+	}
+	// talosctl-1-12-2 shadows dittybag's own versioned link; 1-12-1 shadows nothing.
+	for _, n := range []string{"talosctl", "talosctl-1-12-2"} {
+		if !strings.Contains(main, filepath.Join(usr, n)+" ") && !strings.Contains(main, filepath.Join(usr, n)+"\n") {
+			t.Fatalf("missing %s in the main group:\n%s", n, got)
 		}
+	}
+	if !strings.Contains(optional, "sudo rm "+filepath.Join(usr, "talosctl-1-12-1")+"\n") || strings.Contains(main, "talosctl-1-12-1") {
+		t.Fatalf("talosctl-1-12-1 belongs in the optional group:\n%s", got)
 	}
 	if strings.Contains(got, "talosctl-other") {
 		t.Fatalf("talosctl-other is not a versioned leftover:\n%s", got)
@@ -218,6 +231,8 @@ func TestPackageManagedCopiesGroupedAndDeduplicated(t *testing.T) {
 		"sudo rm " + filepath.Join(local, "kubectl") + "\n" +
 		"\n" +
 		"# 2. Package-managed copies\n" +
+		"# k9s: " + filepath.Join(bin, "k9s") + ", " + filepath.Join(usr, "k9s") + "\n" +
+		"# yq: " + filepath.Join(usr, "yq") + "\n" +
 		"sudo dnf remove k9s yq\n" +
 		"\n" +
 		"# Afterwards, `dittybag doctor` should show no shadowed binaries.\n"
@@ -249,7 +264,7 @@ func TestPackagesOnlyNumberedFromOne(t *testing.T) {
 	}
 }
 
-func TestUnknownOwnerIsCommentedAndRemovedByHand(t *testing.T) {
+func TestUnknownOwnerGetsOnlyCommentedCommands(t *testing.T) {
 	f := newFixture(t)
 	f.managed("kubectl", "1.34.2")
 	usr := f.dir("usr/bin")
@@ -258,12 +273,189 @@ func TestUnknownOwnerIsCommentedAndRemovedByHand(t *testing.T) {
 	f.path(usr, f.env.Bin)
 	got := f.render()
 	for _, want := range []string{
-		"# could not determine owner of " + p + "; check before removing\n",
-		"sudo rm " + p + "\n",
+		"# 1. Could not tell who installed these; check before removing:\n",
+		"# sudo rm " + p + "\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q:\n%s", want, got)
 		}
+	}
+	assertNoLiveMention(t, got, p)
+}
+
+// assertNoLiveMention fails when s appears on a line the shell would run.
+func assertNoLiveMention(t *testing.T, out, s string) {
+	t.Helper()
+	for _, l := range strings.Split(out, "\n") {
+		if !strings.HasPrefix(l, "#") && strings.Contains(l, s) {
+			t.Fatalf("live line mentions %q: %q\n%s", s, l, out)
+		}
+	}
+}
+
+func TestPackageNoteWhenPackageIsNotTheBinary(t *testing.T) {
+	f := newFixture(t)
+	f.managed("kubectl", "1.34.2")
+	usr := f.dir("usr/bin")
+	p := f.exe(filepath.Join(usr, "kubectl"))
+	f.env.Owner = owners{p: {Remove: "sudo dnf remove", Package: "kubernetes-client"}}.probe
+	f.path(usr, f.env.Bin)
+	got := f.render()
+	want := "# kubernetes-client: " + p + "\n" +
+		"# note: removing kubernetes-client removes more than kubectl\n" +
+		"sudo dnf remove kubernetes-client\n"
+	if !strings.Contains(got, want) {
+		t.Fatalf("missing %q:\n%s", want, got)
+	}
+}
+
+func TestRpmOstreeNeedsReboot(t *testing.T) {
+	f := newFixture(t)
+	f.managed("k9s", "0.50.6")
+	usr := f.dir("usr/bin")
+	p := f.exe(filepath.Join(usr, "k9s"))
+	f.env.Owner = owners{p: {Remove: RpmOstreeRemove, Package: "k9s"}}.probe
+	f.path(usr, f.env.Bin)
+	got := f.render()
+	if !strings.Contains(got, "rpm-ostree override remove k9s\n") || !strings.Contains(got, "reboot") || strings.Contains(got, "dnf") {
+		t.Fatalf("got:\n%s", got)
+	}
+}
+
+func TestCopiesAfterBinDirAreOptional(t *testing.T) {
+	f := newFixture(t)
+	f.managed("kubectl", "1.34.2")
+	f.managed("k9s", "0.50.6")
+	usr := f.dir("usr/bin")
+	known := f.exe(filepath.Join(usr, "k9s"))
+	unknown := f.exe(filepath.Join(usr, "kubectl"))
+	f.env.Owner = owners{
+		known:   {Remove: "sudo dnf remove", Package: "k9s"},
+		unknown: {Package: "ERR"},
+	}.probe
+	f.path(f.env.Bin, usr)
+	p, err := Find(f.env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range p.Copies {
+		if c.Shadowing {
+			t.Fatalf("%s is after the bin dir, so it does not shadow", c.Path)
+		}
+	}
+	got := f.render()
+	for _, want := range []string{
+		". Optional: older copies that no longer shadow dittybag (only needed if nothing else uses them)\n",
+		"sudo dnf remove k9s\n",
+		"# sudo rm " + unknown + "\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q:\n%s", want, got)
+		}
+	}
+	assertNoLiveMention(t, got, unknown)
+	if strings.Contains(got, "Manual installs") || strings.Contains(got, "Package-managed copies") || strings.Contains(got, "Afterwards") {
+		t.Fatalf("after-bin copies listed as shadowing:\n%s", got)
+	}
+}
+
+func TestDanglingOrBrokenLinkIsNoReplacement(t *testing.T) {
+	f := newFixture(t)
+	f.managed("kubectl", "1.34.2")
+	f.managed("helm", "3.19.0")
+	if err := os.Remove(filepath.Join(f.env.Store.P.ToolDir("kubectl", "1.34.2"), "kubectl")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(f.env.Store.P.ToolDir("helm", "3.19.0"), "helm"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	usr := f.dir("usr/local/bin")
+	f.exe(filepath.Join(usr, "kubectl"))
+	f.exe(filepath.Join(usr, "helm"))
+	f.path(usr, f.env.Bin)
+	if p := f.build(); !p.Empty() {
+		t.Fatalf("offered removal without a working replacement: %+v", p)
+	}
+}
+
+func TestUnreadableDirIsReportedAndPlanStillPrinted(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any dir")
+	}
+	f := newFixture(t)
+	f.managed("kubectl", "1.34.2")
+	usr := f.dir("usr/local/bin")
+	f.exe(filepath.Join(usr, "kubectl"))
+	locked := f.dir("locked")
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	f.path(locked, usr, f.env.Bin)
+	p, err := Find(f.env)
+	if err != nil || len(p.Unreadable) != 1 || p.Unreadable[0].Dir != locked || len(p.Copies) != 1 {
+		t.Fatalf("plan %+v err %v", p, err)
+	}
+	got := f.render()
+	if !strings.Contains(got, "# could not read "+locked+": ") || !strings.Contains(got, "copies there are not listed\n") ||
+		!strings.Contains(got, "sudo rm "+filepath.Join(usr, "kubectl")+"\n") {
+		t.Fatalf("got:\n%s", got)
+	}
+}
+
+func TestControlCharactersNeverReachALiveLine(t *testing.T) {
+	f := newFixture(t)
+	f.managed("kubectl", "1.34.2")
+	evil := f.dir("evil\nreboot")
+	p := f.exe(filepath.Join(evil, "kubectl"))
+	f.path(evil, f.env.Bin)
+	got := f.render()
+	for _, l := range strings.Split(got, "\n") {
+		if l == "reboot" || (!strings.HasPrefix(l, "#") && strings.Contains(l, "evil")) {
+			t.Fatalf("unsafe line %q:\n%s", l, got)
+		}
+	}
+	if !strings.Contains(got, strconv.Quote(p)) {
+		t.Fatalf("path not escaped:\n%s", got)
+	}
+}
+
+func TestVersionedLeftoverMustMatchExactly(t *testing.T) {
+	f := newFixture(t)
+	f.managed("talosctl", "1.12.2")
+	usr := f.dir("usr/local/bin")
+	f.exe(filepath.Join(usr, "talosctl-1-11-3.pre-dittybag"))
+	f.exe(filepath.Join(usr, "talosctl-1-11-3.bak"))
+	f.path(usr, f.env.Bin)
+	if p := f.build(); !p.Empty() {
+		t.Fatalf("plan %+v", p)
+	}
+}
+
+func TestBinDirReachedThroughAliasIsOnPath(t *testing.T) {
+	f := newFixture(t)
+	f.managed("kubectl", "1.34.2")
+	alias := filepath.Join(f.root, "binlink")
+	if err := os.Symlink(f.env.Bin, alias); err != nil {
+		t.Fatal(err)
+	}
+	f.path(f.dir("usr/bin"), alias)
+	if p := f.build(); !p.Empty() {
+		t.Fatalf("false PATH step: %+v", p.PathStep)
+	}
+}
+
+func TestPathLineEscapesBinDir(t *testing.T) {
+	f := newFixture(t)
+	f.env.Bin = f.dir(`opt/we$ird"dir`)
+	f.env.Store.P.Bin = f.env.Bin
+	f.managed("kubectl", "1.34.2")
+	f.path(f.dir("usr/bin"))
+	got := f.render()
+	escaped := strings.NewReplacer(`$`, `\$`, `"`, `\"`).Replace(f.env.Bin)
+	want := `echo 'export PATH="` + escaped + `:$PATH"' >> ~/.zshrc`
+	if !strings.Contains(got, want+"\n") || !strings.Contains(got, "# skip if you already added it\n") {
+		t.Fatalf("missing %q:\n%s", want, got)
 	}
 }
 
@@ -360,7 +552,7 @@ func TestPathStepNamesWhatStillShadows(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := pathStep(f.env, dirsOf(f.env.Path), nil) // nothing removed
-	if st == nil || len(st.Elsewhere) != 1 || st.Elsewhere[0] != "kubectl would still resolve to "+other {
+	if st == nil || len(st.Elsewhere) != 1 || st.Elsewhere[0] != (Resolved{Bin: "kubectl", Path: other}) {
 		t.Fatalf("step %+v (plan %+v)", st, p)
 	}
 	if p.PathStep != nil {

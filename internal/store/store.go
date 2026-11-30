@@ -330,6 +330,13 @@ func (s Store) Conflicts(t catalog.Tool) []string {
 // versionedSuffix matches the part of a versioned name after "<binary>-".
 var versionedSuffix = regexp.MustCompile(`^\d+-\d+-\d+(-[0-9A-Za-z-]+)?$`)
 
+// IsVersioned reports whether name is a versioned name of binary
+// (talosctl-1-11-3, talosctl-1-12-0-beta-1), as the store creates them.
+func IsVersioned(binary, name string) bool {
+	rest, ok := strings.CutPrefix(name, binary+"-")
+	return ok && versionedSuffix.MatchString(rest)
+}
+
 // VersionedConflicts lists the unowned versioned names of t's binaries in
 // the bin dir (talosctl-1-11-3 from an older habit), keyed by the dashed
 // version. Install of that version cannot link over them.

@@ -23,7 +23,6 @@ import (
 	"github.com/Andr0id88/dittybag/internal/krew"
 	"github.com/Andr0id88/dittybag/internal/plan"
 	"github.com/Andr0id88/dittybag/internal/probe"
-	"github.com/Andr0id88/dittybag/internal/takeover"
 	"github.com/Andr0id88/dittybag/internal/tui"
 	"github.com/Andr0id88/dittybag/internal/version"
 )
@@ -226,13 +225,7 @@ func tuiDeps(ctx context.Context, d *Deps, firstRun bool, adopted []string) tui.
 			return nil
 		},
 		LastSync: func() (*apply.Summary, error) { return apply.ReadSummary(d.Paths) },
-		Takeover: func(context.Context) (int, bool) {
-			p, err := takeover.Find(takeoverEnv(cur(), os.Getenv))
-			if err != nil {
-				return 0, false // the hint is optional; takeover itself reports the error
-			}
-			return len(p.Copies), p.PathStep != nil
-		},
+		Takeover: func(context.Context) (int, bool) { return takeoverHint(cur(), os.Getenv) },
 		Versions: func(ctx context.Context, tool string) ([]version.V, error) {
 			t, ok := d.Catalog.Get(tool)
 			if !ok {

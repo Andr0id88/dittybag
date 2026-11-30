@@ -520,3 +520,18 @@ func TestManagedFollowsLinksToManagedLinks(t *testing.T) {
 		t.Fatal("foreign or missing file reported as managed")
 	}
 }
+
+func TestIsVersioned(t *testing.T) {
+	for name, want := range map[string]bool{
+		"talosctl-1-11-3":              true,
+		"talosctl-1-12-0-beta-1":       true,
+		"talosctl-1-11-3.pre-dittybag": false,
+		"talosctl-1-11":                false,
+		"talosctl":                     false,
+		"kubectl-1-34-2":               false,
+	} {
+		if got := IsVersioned("talosctl", name); got != want {
+			t.Errorf("IsVersioned(talosctl, %q) = %v, want %v", name, got, want)
+		}
+	}
+}

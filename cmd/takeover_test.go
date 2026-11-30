@@ -89,7 +89,28 @@ func TestTakeoverReadErrorExitsOne(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
 	code, out, errOut := runTakeoverFor(t, d, map[string]string{"PATH": locked + ":" + d.Paths.Bin})
-	if code != 1 || out != "" || !strings.Contains(errOut, "locked") {
+	if code != 1 || !strings.Contains(out, "# could not read "+locked) || !strings.Contains(errOut, locked) {
 		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+	}
+}
+
+func TestTakeoverHintCountsOnlyShadowingCopies(t *testing.T) {
+	src := &fakeSrc{versions: map[string][]string{"k9s": {"0.50.6"}}}
+	d := testDeps(t, k9sLatest, src)
+	install(t, d, src, "k9s", "0.50.6")
+	sys := filepath.Join(d.Paths.Home, "sys")
+	if err := os.MkdirAll(sys, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sys, "k9s"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	after := func(k string) string { return map[string]string{"PATH": d.Paths.Bin + ":" + sys}[k] }
+	if n, path := takeoverHint(d, after); n != 0 || path {
+		t.Fatalf("after the bin dir: %d, %v", n, path)
+	}
+	before := func(k string) string { return map[string]string{"PATH": sys + ":" + d.Paths.Bin}[k] }
+	if n, path := takeoverHint(d, before); n != 1 || path {
+		t.Fatalf("before the bin dir: %d, %v", n, path)
 	}
 }

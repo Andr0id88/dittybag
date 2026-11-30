@@ -6,75 +6,118 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
 // width is where long commands wrap with a backslash continuation.
 const width = 80
 
+// Headings of the printed groups.
+const (
+	headManual   = "Manual installs"
+	headPackages = "Package-managed copies"
+	headUnknown  = "Could not tell who installed these; check before removing:"
+	headOptional = "Optional: older copies that no longer shadow dittybag (only needed if nothing else uses them)"
+)
+
 // Render prints the plan as a block the user can copy into a shell: comment
-// lines explain, every other line is a command. Plain text, no colour.
+// lines explain, every other line is a command. Plain text, no colour. A
+// copy whose owner is unknown, or whose path holds control characters,
+// only ever appears in comments.
 func Render(p Plan) string {
 	if p.Empty() {
-		return fmt.Sprintf("Nothing to take over: every managed tool already resolves to %s.\n", p.Bin)
+		return fmt.Sprintf("Nothing to take over: every managed tool already resolves to %s.\n", safe(p.Bin))
 	}
-	var steps [][]string // each step's lines, first one the heading text
-	if manual := p.manualStep(); manual != nil {
-		steps = append(steps, append([]string{"Manual installs"}, manual...))
-	}
-	if pkgs := p.packageStep(); pkgs != nil {
-		steps = append(steps, append([]string{"Package-managed copies"}, pkgs...))
-	}
-	if p.PathStep != nil {
-		steps = append(steps, p.pathLines())
-	}
-	var b strings.Builder
-	if len(p.Copies) > 0 {
-		b.WriteString("# dittybag manages these now; remove the old copies so they stop shadowing it.\n")
-	} else {
-		b.WriteString("# dittybag manages these now; put its bin dir on PATH so they are found.\n")
-	}
-	for i, s := range steps {
-		fmt.Fprintf(&b, "\n# %d. %s\n", i+1, s[0])
-		for _, l := range s[1:] {
-			b.WriteString(l)
-			if !strings.HasSuffix(l, "\n") {
-				b.WriteString("\n")
-			}
+	var manual, pkgs, unknown, optional []Copy
+	for _, c := range p.Copies {
+		switch {
+		case c.Unknown || hasControl(c.Path):
+			unknown = append(unknown, c)
+		case !c.Shadowing:
+			optional = append(optional, c)
+		case c.Owner.Remove == "":
+			manual = append(manual, c)
+		default:
+			pkgs = append(pkgs, c)
 		}
 	}
-	if len(p.Copies) > 0 {
+	type step struct {
+		head  string
+		lines []string
+	}
+	var steps []step
+	add := func(head string, lines []string) {
+		if len(lines) > 0 {
+			steps = append(steps, step{head, lines})
+		}
+	}
+	add(headManual, p.rmLines(manual))
+	add(headPackages, packageLines(pkgs))
+	add(headUnknown, p.commentedLines(unknown))
+	add(headOptional, append(p.rmLines(optional), packageLines(optional)...))
+	if p.PathStep != nil {
+		lines := p.pathLines()
+		add(lines[0], lines[1:])
+	}
+
+	var b strings.Builder
+	switch {
+	case p.Shadowing() > 0:
+		b.WriteString("# dittybag manages these now; remove the old copies so they stop shadowing it.\n")
+	case len(p.Copies) > 0:
+		b.WriteString("# dittybag manages these now; older copies are left over.\n")
+	case p.PathStep != nil:
+		b.WriteString("# dittybag manages these now; put its bin dir on PATH so they are found.\n")
+	}
+	for _, r := range p.Unreadable {
+		fmt.Fprintf(&b, "# could not read %s: %s; copies there are not listed\n", safe(r.Dir), safe(r.Err.Error()))
+	}
+	for i, s := range steps {
+		fmt.Fprintf(&b, "\n# %d. %s\n", i+1, s.head)
+		for _, l := range s.lines {
+			b.WriteString(strings.TrimSuffix(l, "\n") + "\n")
+		}
+	}
+	if p.Shadowing() > 0 {
 		b.WriteString("\n# Afterwards, `dittybag doctor` should show no shadowed binaries.\n")
 	}
 	return b.String()
 }
 
-// manualStep removes files no package manager owns: rm for the user's own
-// files, sudo rm for the rest.
-func (p Plan) manualStep() []string {
-	var notes, mine, sys []string
-	for _, c := range p.Copies {
+// rmLines removes the copies no package manager owns: rm for files the
+// user may delete, sudo rm for the rest.
+func (p Plan) rmLines(copies []Copy) []string {
+	var mine, sys []string
+	for _, c := range copies {
 		if c.Owner.Remove != "" {
 			continue
 		}
-		if c.Unknown {
-			notes = append(notes, fmt.Sprintf("# could not determine owner of %s; check before removing", c.Path))
-		}
 		if p.own(c.Path) {
-			mine = append(mine, c.Path)
+			mine = append(mine, quote(c.Path))
 		} else {
-			sys = append(sys, c.Path)
+			sys = append(sys, quote(c.Path))
 		}
 	}
-	if len(mine)+len(sys) == 0 {
-		return nil
-	}
-	out := notes
+	var out []string
 	if len(mine) > 0 {
-		out = append(out, wrapCommand("rm", quoteAll(mine)))
+		out = append(out, wrapCommand("rm", mine))
 	}
 	if len(sys) > 0 {
-		out = append(out, wrapCommand("sudo rm", quoteAll(sys)))
+		out = append(out, wrapCommand("sudo rm", sys))
+	}
+	return out
+}
+
+// commentedLines shows the command for each copy, commented out.
+func (p Plan) commentedLines(copies []Copy) []string {
+	var out []string
+	for _, c := range copies {
+		cmd := "sudo rm"
+		if p.own(c.Path) {
+			cmd = "rm"
+		}
+		out = append(out, "# "+cmd+" "+safeQuote(c.Path))
 	}
 	return out
 }
@@ -87,68 +130,105 @@ func (p Plan) own(path string) bool {
 	return p.Writable != nil && p.Writable(filepath.Dir(path))
 }
 
-// packageStep is one command per package manager, packages deduplicated.
-func (p Plan) packageStep() []string {
-	byCmd := map[string][]string{}
-	for _, c := range p.Copies {
+// packageLines is one command per package manager, packages deduplicated,
+// each package preceded by the files it owns and, when it is named
+// differently from the binary, a warning that it holds more.
+func packageLines(copies []Copy) []string {
+	type pkg struct {
+		files []string
+		bins  []string
+	}
+	byCmd := map[string]map[string]*pkg{}
+	for _, c := range copies {
 		if c.Owner.Remove == "" {
 			continue
 		}
-		if !slices.Contains(byCmd[c.Owner.Remove], c.Owner.Package) {
-			byCmd[c.Owner.Remove] = append(byCmd[c.Owner.Remove], c.Owner.Package)
+		if byCmd[c.Owner.Remove] == nil {
+			byCmd[c.Owner.Remove] = map[string]*pkg{}
+		}
+		k := byCmd[c.Owner.Remove][c.Owner.Package]
+		if k == nil {
+			k = &pkg{}
+			byCmd[c.Owner.Remove][c.Owner.Package] = k
+		}
+		k.files = append(k.files, safe(c.Path))
+		if !slices.Contains(k.bins, c.Bin) {
+			k.bins = append(k.bins, c.Bin)
 		}
 	}
-	if len(byCmd) == 0 {
-		return nil
-	}
-	cmds := make([]string, 0, len(byCmd))
-	for c := range byCmd {
-		cmds = append(cmds, c)
-	}
-	sort.Strings(cmds)
 	var out []string
-	for _, c := range cmds {
-		pkgs := byCmd[c]
-		sort.Strings(pkgs)
-		out = append(out, wrapCommand(c, quoteAll(pkgs)))
+	for _, cmd := range sortedKeys(byCmd) {
+		pkgs := byCmd[cmd]
+		names := sortedKeys(pkgs)
+		for _, n := range names {
+			out = append(out, fmt.Sprintf("# %s: %s", n, strings.Join(pkgs[n].files, ", ")))
+			for _, b := range pkgs[n].bins {
+				if b != n {
+					out = append(out, fmt.Sprintf("# note: removing %s removes more than %s", n, b))
+				}
+			}
+		}
+		if cmd == RpmOstreeRemove {
+			out = append(out, "# rpm-ostree applies this to a new deployment: reboot afterwards")
+		}
+		out = append(out, wrapCommand(cmd, quoteAll(names)))
 	}
+	return out
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
 	return out
 }
 
 // pathLines is the PATH step: heading, why, and the line for the shell.
 func (p Plan) pathLines() []string {
 	st := p.PathStep
-	out := []string{fmt.Sprintf("Put %s first on PATH", p.Bin)}
+	bin := safe(p.Bin)
+	out := []string{fmt.Sprintf("Put %s first on PATH", bin)}
 	if st.NotOnPath {
-		out[0] = fmt.Sprintf("Put %s on PATH", p.Bin)
+		out[0] = fmt.Sprintf("Put %s on PATH", bin)
 	}
 	switch {
 	case st.NotOnPath && len(st.Missing) > 0:
-		out = append(out, fmt.Sprintf("# %s is not on PATH, so %s would not be found.", p.Bin, strings.Join(st.Missing, ", ")))
+		out = append(out, fmt.Sprintf("# %s is not on PATH, so %s would not be found.", bin, strings.Join(st.Missing, ", ")))
 	case st.NotOnPath:
-		out = append(out, fmt.Sprintf("# %s is not on PATH.", p.Bin))
+		out = append(out, fmt.Sprintf("# %s is not on PATH.", bin))
 	case len(st.Missing) > 0:
 		out = append(out, fmt.Sprintf("# %s would not be found.", strings.Join(st.Missing, ", ")))
 	}
 	for _, e := range st.Elsewhere {
-		out = append(out, "# "+e+".")
+		out = append(out, fmt.Sprintf("# %s would still resolve to %s.", e.Bin, safe(e.Path)))
+	}
+	if hasControl(p.Bin) {
+		return append(out, "# the bin dir name holds control characters; add it to PATH by hand")
 	}
 	if filepath.Base(p.Shell) == "fish" {
 		return append(out, "fish_add_path -m "+singleQuote(p.Bin))
 	}
 	line := fmt.Sprintf(`export PATH="%s:$PATH"`, p.displayBin())
-	out = append(out, fmt.Sprintf("echo %s >> %s", singleQuote(line), p.rcFile()))
+	out = append(out, "# skip if you already added it", fmt.Sprintf("echo %s >> %s", singleQuote(line), p.rcFile()))
 	return append(out, "# then open a new shell")
 }
 
-// displayBin is the bin dir with a leading home dir written as $HOME.
+// displayBin is the bin dir for a double-quoted shell string: a leading
+// home dir is written as $HOME and the rest escaped.
 func (p Plan) displayBin() string {
 	home := filepath.Clean(p.Home)
 	if p.Home != "" && (p.Bin == home || strings.HasPrefix(p.Bin, home+string(filepath.Separator))) {
-		return "$HOME" + strings.TrimPrefix(p.Bin, home)
+		return "$HOME" + dquoteEscape(strings.TrimPrefix(p.Bin, home))
 	}
-	return p.Bin
+	return dquoteEscape(p.Bin)
 }
+
+var dquote = strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `\$`, "`", "\\`")
+
+// dquoteEscape escapes s for the inside of a double-quoted shell string.
+func dquoteEscape(s string) string { return dquote.Replace(s) }
 
 // rcFile is the startup file of the user's shell.
 func (p Plan) rcFile() string {
@@ -200,4 +280,21 @@ func quoteAll(ss []string) []string {
 		out[i] = quote(s)
 	}
 	return out
+}
+
+// safe is s for a comment line: Go-quoted when it holds control
+// characters, so a newline in a file name can never start a live line.
+func safe(s string) string {
+	if hasControl(s) {
+		return strconv.Quote(s)
+	}
+	return s
+}
+
+// safeQuote is quote for a comment line.
+func safeQuote(s string) string {
+	if hasControl(s) {
+		return strconv.Quote(s)
+	}
+	return quote(s)
 }

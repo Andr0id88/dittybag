@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,126 +18,195 @@ import (
 // ProbeTimeout bounds each package manager query.
 var ProbeTimeout = 5 * time.Second
 
-// SystemOwner probes the package managers present on the machine, in this
-// order: Homebrew (only for paths under its prefix), rpm, dpkg. Only tools
-// look finds are run, always through r. A file none of them owns is
-// unowned (the zero Owner); a probe that fails is an error.
-func SystemOwner(r runner.Runner, look func(string) (string, error)) OwnerFunc {
+// RpmOstreeRemove removes a layered package on an rpm-ostree system
+// (Fedora Atomic, CoreOS), where dnf cannot.
+const RpmOstreeRemove = "rpm-ostree override remove"
+
+// Markers of a definite "no package owns this file".
+const (
+	rpmNotOwned  = "is not owned by any package"
+	dpkgNotFound = "no path found matching pattern"
+)
+
+// packageName is what a package name may look like; anything else in a
+// query's answer is unexpected output and leaves the owner unknown.
+var packageName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+@-]*$`)
+
+// SystemOwner probes the package managers present on the machine: Homebrew
+// (for paths under its prefix), rpm, dpkg. Only tools look finds are run,
+// always through r, each bounded by ProbeTimeout. A file is unowned only
+// when every present manager says so explicitly; a failed query, several
+// owners or unexpected output is an error (unknown owner). ostree selects
+// rpm-ostree's removal command for rpm packages.
+func SystemOwner(r runner.Runner, ostree bool, look func(string) (string, error)) OwnerFunc {
 	has := func(name string) bool { _, err := look(name); return err == nil }
 	var brewOnce sync.Once
 	var brewPrefix string
 	var brewErr error
 	return func(ctx context.Context, path string) (Owner, error) {
+		var brewUnknown error
 		if has("brew") {
 			brewOnce.Do(func() { brewPrefix, brewErr = queryBrewPrefix(ctx, r) })
 			if brewErr != nil {
-				return Owner{}, brewErr
-			}
-			if o, ok, err := brewOwner(brewPrefix, path); ok || err != nil {
+				brewUnknown = brewErr // other managers may still know
+			} else if o, ok, err := brewOwner(brewPrefix, path); ok || err != nil {
 				return o, err
 			}
 		}
 		if has("rpm") {
-			out, err := query(ctx, r, "rpm", "-qf", "--qf", `%{NAME}\n`, path)
-			if err != nil {
-				return Owner{}, err
-			}
-			if pkg := firstLine(out); pkg != "" {
-				remove := "sudo yum remove"
-				if has("dnf") {
-					remove = "sudo dnf remove"
-				}
-				return Owner{Remove: remove, Package: pkg}, nil
+			o, ok, err := rpmOwner(ctx, r, path, ostree, has("dnf"))
+			if ok || err != nil {
+				return o, err
 			}
 		}
 		if has("dpkg") {
-			out, err := query(ctx, r, "dpkg", "-S", path)
-			if err != nil {
-				return Owner{}, err
+			o, ok, err := dpkgOwner(ctx, r, path)
+			if ok || err != nil {
+				return o, err
 			}
-			if pkg := dpkgPackage(out); pkg != "" {
-				return Owner{Remove: "sudo apt remove", Package: pkg}, nil
-			}
+		}
+		if brewUnknown != nil {
+			return Owner{}, fmt.Errorf("brew --prefix: %w", brewUnknown)
 		}
 		return Owner{}, nil
 	}
 }
 
-// query runs a package manager query. A non-zero exit means "not owned"
-// and returns ""; anything else that goes wrong (a timeout, a missing
-// binary) is an error.
-func query(ctx context.Context, r runner.Runner, name string, args ...string) (string, error) {
+// run runs one query with the probe timeout and returns stdout, and stdout
+// and stderr together for matching the "not owned" markers.
+func run(ctx context.Context, r runner.Runner, name string, args ...string) (stdout, all string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, ProbeTimeout)
 	defer cancel()
-	stdout, _, err := r.Run(ctx, nil, name, args...)
-	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && ctx.Err() == nil {
-			return "", nil
-		}
-		return "", err
+	so, se, err := r.Run(ctx, nil, name, args...)
+	if err == nil && ctx.Err() != nil {
+		err = ctx.Err()
 	}
-	return strings.TrimSpace(string(stdout)), nil
+	return string(so), string(so) + "\n" + string(se), err
 }
 
-// firstLine is the first line of s: several rpm packages may own a file.
-func firstLine(s string) string {
-	line, _, _ := strings.Cut(s, "\n")
-	return strings.TrimSpace(line)
+// exitedNonZero reports whether err is a plain non-zero exit (not a
+// timeout or a missing binary).
+func exitedNonZero(ctx context.Context, err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && ctx.Err() == nil
 }
 
-// dpkgPackage reads `dpkg -S` output ("pkg:arch, other: /path"), skipping
-// diversion lines, and returns the first package.
-func dpkgPackage(out string) string {
+func rpmOwner(ctx context.Context, r runner.Runner, path string, ostree, dnf bool) (Owner, bool, error) {
+	out, all, err := run(ctx, r, "rpm", "-qf", "--qf", `%{NAME}\n`, path)
+	if err != nil {
+		if exitedNonZero(ctx, err) && strings.Contains(all, rpmNotOwned) {
+			return Owner{}, false, nil
+		}
+		return Owner{}, false, fmt.Errorf("rpm -qf %s: %w", path, err)
+	}
+	var names []string
+	for _, l := range strings.Split(out, "\n") {
+		if l = strings.TrimSpace(l); l != "" && !slices.Contains(names, l) {
+			names = append(names, l)
+		}
+	}
+	switch {
+	case len(names) == 0:
+		return Owner{}, false, fmt.Errorf("rpm -qf %s: no package in the answer", path)
+	case len(names) > 1:
+		return Owner{}, false, fmt.Errorf("rpm -qf %s: owned by several packages: %s", path, strings.Join(names, ", "))
+	case !packageName.MatchString(names[0]):
+		return Owner{}, false, fmt.Errorf("rpm -qf %s: unexpected answer %q", path, names[0])
+	}
+	remove := "sudo yum remove"
+	switch {
+	case ostree:
+		remove = RpmOstreeRemove
+	case dnf:
+		remove = "sudo dnf remove"
+	}
+	return Owner{Remove: remove, Package: names[0]}, true, nil
+}
+
+func dpkgOwner(ctx context.Context, r runner.Runner, path string) (Owner, bool, error) {
+	out, all, err := run(ctx, r, "dpkg", "-S", path)
+	if err != nil {
+		if exitedNonZero(ctx, err) && strings.Contains(all, dpkgNotFound) {
+			return Owner{}, false, nil
+		}
+		return Owner{}, false, fmt.Errorf("dpkg -S %s: %w", path, err)
+	}
+	var names []string
 	for _, line := range strings.Split(out, "\n") {
-		if strings.HasPrefix(line, "diversion by ") || !strings.Contains(line, ": ") {
+		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "diversion by ") {
 			continue
 		}
-		pkgs, _, _ := strings.Cut(line, ": ")
-		first, _, _ := strings.Cut(pkgs, ", ")
-		name, _, _ := strings.Cut(first, ":") // drop the architecture
-		return strings.TrimSpace(name)
+		pkgs, _, ok := strings.Cut(line, ": ")
+		if !ok {
+			return Owner{}, false, fmt.Errorf("dpkg -S %s: unexpected answer %q", path, line)
+		}
+		for _, p := range strings.Split(pkgs, ", ") {
+			name, _, _ := strings.Cut(strings.TrimSpace(p), ":") // drop the architecture
+			if !packageName.MatchString(name) {
+				return Owner{}, false, fmt.Errorf("dpkg -S %s: unexpected answer %q", path, line)
+			}
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
 	}
-	return ""
+	switch len(names) {
+	case 0:
+		return Owner{}, false, fmt.Errorf("dpkg -S %s: no package in the answer", path)
+	case 1:
+		return Owner{Remove: "sudo apt remove", Package: names[0]}, true, nil
+	}
+	return Owner{}, false, fmt.Errorf("dpkg -S %s: owned by several packages: %s", path, strings.Join(names, ", "))
 }
 
 func queryBrewPrefix(ctx context.Context, r runner.Runner) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, ProbeTimeout)
-	defer cancel()
-	stdout, _, err := r.Run(ctx, nil, "brew", "--prefix")
+	out, _, err := run(ctx, r, "brew", "--prefix")
 	if err != nil {
 		return "", err
 	}
-	prefix := firstLine(string(stdout))
-	if !filepath.IsAbs(prefix) {
-		return "", fmt.Errorf("brew --prefix: unexpected output %q", prefix)
+	prefix := strings.TrimSpace(out)
+	if !filepath.IsAbs(prefix) || strings.Contains(prefix, "\n") {
+		return "", fmt.Errorf("unexpected output %q", prefix)
 	}
 	return filepath.Clean(prefix), nil
 }
 
-// brewOwner names the formula or cask path belongs to when it lies under
-// prefix or resolves into a Cellar or Caskroom. ok is false for a path
-// brew has nothing to do with; a path under the prefix that is neither is
-// an error, never a guess.
+// brewOwner names the formula or cask path belongs to when path, or what
+// it resolves to, lies under prefix: the first two parts below the prefix
+// must be Cellar/<formula> or Caskroom/<cask>. ok is false for a path
+// outside the prefix; a path under it that is neither is an error, never
+// a guess.
 func brewOwner(prefix, path string) (Owner, bool, error) {
-	under := func(p string) bool { return strings.HasPrefix(p, prefix+string(filepath.Separator)) }
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		resolved = path
+	roots := []string{prefix}
+	if r, err := filepath.EvalSymlinks(prefix); err == nil && r != prefix {
+		roots = append(roots, r)
 	}
-	for _, p := range []string{resolved, path} {
-		parts := strings.Split(filepath.ToSlash(p), "/")
-		for i := 0; i+1 < len(parts); i++ {
-			switch parts[i] {
+	cands := []string{filepath.Clean(path)}
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		cands = append([]string{r}, cands...) // the resolved file names the formula
+	}
+	under := false
+	for _, c := range cands {
+		for _, root := range roots {
+			rel, ok := strings.CutPrefix(c, root+string(filepath.Separator))
+			if !ok {
+				continue
+			}
+			under = true
+			parts := strings.Split(filepath.ToSlash(rel), "/")
+			if len(parts) < 3 || !packageName.MatchString(parts[1]) {
+				continue
+			}
+			switch parts[0] {
 			case "Cellar":
-				return Owner{Remove: "brew uninstall", Package: parts[i+1]}, true, nil
+				return Owner{Remove: "brew uninstall", Package: parts[1]}, true, nil
 			case "Caskroom":
-				return Owner{Remove: "brew uninstall --cask", Package: parts[i+1]}, true, nil
+				return Owner{Remove: "brew uninstall --cask", Package: parts[1]}, true, nil
 			}
 		}
 	}
-	if under(path) || under(resolved) {
-		return Owner{}, true, fmt.Errorf("%s is under %s but not part of a formula", path, prefix)
+	if under {
+		return Owner{}, true, fmt.Errorf("%s is under %s but not part of a formula or cask", path, prefix)
 	}
 	return Owner{}, false, nil
 }

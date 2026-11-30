@@ -46,14 +46,41 @@ func runTakeover(ctx context.Context, d *Deps, getenv func(string) string, stdou
 		return exitConfig
 	}
 	env := takeoverEnv(d, getenv)
-	env.Owner = takeover.SystemOwner(d.runner(), d.lookPath())
+	env.Owner = takeover.SystemOwner(d.runner(), d.ostree(), d.lookPath())
 	p, err := takeover.Build(ctx, env)
 	if err != nil {
 		fmt.Fprintln(stderr, "dittybag:", err)
 		return exitFailed
 	}
 	fmt.Fprint(stdout, takeover.Render(p))
+	for _, r := range p.Unreadable {
+		fmt.Fprintf(stderr, "dittybag: could not read %s: %v\n", r.Dir, r.Err)
+	}
+	if len(p.Unreadable) > 0 {
+		return exitFailed // the plan may be missing copies
+	}
 	return exitOK
+}
+
+// takeoverHint is what the TUI says after an apply: the copies that shadow
+// managed tools today and whether PATH still misses the bin dir. A read
+// error only hides what could not be read.
+func takeoverHint(d *Deps, getenv func(string) string) (int, bool) {
+	p, err := takeover.Find(takeoverEnv(d, getenv))
+	if err != nil {
+		return 0, false // the hint is optional; takeover itself reports the error
+	}
+	return p.Shadowing(), p.PathStep != nil
+}
+
+// ostree reports whether this is an rpm-ostree system, where packages are
+// removed with rpm-ostree instead of dnf.
+func (d *Deps) ostree() bool {
+	if d.Ostree != nil {
+		return *d.Ostree
+	}
+	_, err := os.Stat("/run/ostree-booted")
+	return err == nil
 }
 
 // takeoverEnv is the plan's view of d, without an owner probe.

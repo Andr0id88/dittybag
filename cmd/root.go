@@ -82,6 +82,9 @@ type Deps struct {
 	// it defaults to walking $PATH past paths that resolve into the store.
 	SysLookPath func(string) (string, error)
 	Runner      runner.Runner // defaults to runner.New()
+	// Ostree overrides the rpm-ostree check of takeover; nil stats
+	// /run/ostree-booted.
+	Ostree *bool
 }
 
 // runner returns the configured Runner or the guarded production one.

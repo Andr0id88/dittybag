@@ -10,11 +10,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"syscall"
+	"unicode"
 
 	"github.com/Andr0id88/dittybag/internal/catalog"
 	"github.com/Andr0id88/dittybag/internal/config"
@@ -51,24 +50,39 @@ type Env struct {
 	Writable func(dir string) bool
 }
 
-// Copy is one file that shadows, or used to stand in for, a managed tool.
+// Copy is one file named like a managed binary that dittybag does not own.
 type Copy struct {
-	Path  string
-	Tool  string
-	Owner Owner
-	// Unknown is set when the owner probe failed.
+	Path string
+	Tool string
+	// Bin is the managed binary the file is a copy of (kubectl for both
+	// kubectl and kubectl-1-34-2).
+	Bin string
+	// Shadowing is set when PATH finds this file before dittybag's link of
+	// the same name. Other copies only need removing if nothing uses them.
+	Shadowing bool
+	Owner     Owner
+	// Unknown is set when the owner could not be determined.
 	Unknown bool
+}
+
+// ReadError is a PATH directory that could not be listed.
+type ReadError struct {
+	Dir string
+	Err error
 }
 
 // PathStep is the PATH change still needed after the removals.
 type PathStep struct {
 	// NotOnPath is set when the bin dir is not on PATH at all.
 	NotOnPath bool
-	// Elsewhere says, per binary, where PATH would still resolve it.
-	Elsewhere []string
+	// Elsewhere names, per binary, the file PATH would still resolve.
+	Elsewhere []Resolved
 	// Missing lists binaries PATH would not find at all.
 	Missing []string
 }
+
+// Resolved is a binary and the file PATH resolves it to.
+type Resolved struct{ Bin, Path string }
 
 // Plan is what the user has to run.
 type Plan struct {
@@ -78,14 +92,32 @@ type Plan struct {
 	GOOS     string
 	Copies   []Copy
 	PathStep *PathStep
-	Writable func(dir string) bool
+	// Unreadable lists PATH dirs that could not be read: copies there are
+	// missing from the plan.
+	Unreadable []ReadError
+	Writable   func(dir string) bool
 }
 
-// Empty reports whether there is nothing to do.
-func (p Plan) Empty() bool { return len(p.Copies) == 0 && p.PathStep == nil }
+// Empty reports whether there is nothing to do or report.
+func (p Plan) Empty() bool {
+	return len(p.Copies) == 0 && p.PathStep == nil && len(p.Unreadable) == 0
+}
+
+// Shadowing counts the copies that win over dittybag's links today.
+func (p Plan) Shadowing() int {
+	n := 0
+	for _, c := range p.Copies {
+		if c.Shadowing {
+			n++
+		}
+	}
+	return n
+}
 
 // Find lists the copies and the PATH step without probing owners: it only
-// reads directories, so it is cheap enough for the TUI.
+// reads directories, so it is cheap enough for the TUI. A PATH dir that
+// cannot be read is recorded in Unreadable; err is for config or store
+// reads.
 func Find(env Env) (Plan, error) {
 	p := Plan{Bin: env.Bin, Home: env.Home, Shell: env.Shell, GOOS: env.GOOS, Writable: env.Writable}
 	if p.Writable == nil {
@@ -98,29 +130,32 @@ func Find(env Env) (Plan, error) {
 	if len(tools) == 0 {
 		return p, nil
 	}
-	dirs := dirsOf(env.Path)
-	scan := append(slices.Clone(dirs), env.Bin) // leftovers in the bin dir count too
-	seen := map[string]bool{}
-	for _, dir := range uniqueDirs(scan) {
+	dirs := uniqueDirs(dirsOf(env.Path))
+	binIdx := indexOf(dirs, env.Bin) // -1: the bin dir is not on PATH
+	scan := dirs
+	if binIdx < 0 {
+		scan = append(scan, filepath.Clean(env.Bin)) // leftovers in the bin dir count too
+	}
+	for i, dir := range scan {
 		ents, err := os.ReadDir(dir)
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-				continue // a PATH entry that does not exist holds no files
+			if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+				p.Unreadable = append(p.Unreadable, ReadError{Dir: dir, Err: err})
 			}
-			return Plan{}, err
+			continue // a PATH entry that does not exist holds no files
 		}
 		for _, e := range ents {
-			for _, t := range tools {
-				if !matches(t, e.Name()) {
-					continue
-				}
-				path := filepath.Join(dir, e.Name())
-				if seen[path] || !isExecutable(path) || env.Store.Managed(path) {
-					continue
-				}
-				seen[path] = true
-				p.Copies = append(p.Copies, Copy{Path: path, Tool: t.Name})
+			t, bin, ok := match(tools, e.Name())
+			if !ok {
+				continue
 			}
+			path := filepath.Join(dir, e.Name())
+			if !isExecutable(path) || env.Store.Managed(path) {
+				continue
+			}
+			link := filepath.Join(env.Bin, e.Name())
+			shadows := env.Store.Owned(link) && i < len(dirs) && (binIdx < 0 || i < binIdx)
+			p.Copies = append(p.Copies, Copy{Path: path, Tool: t.Name, Bin: bin, Shadowing: shadows})
 		}
 	}
 	sort.Slice(p.Copies, func(i, j int) bool { return p.Copies[i].Path < p.Copies[j].Path })
@@ -132,26 +167,36 @@ func Find(env Env) (Plan, error) {
 	return p, nil
 }
 
-// Build is Find plus an owner probe of every copy.
+// Build is Find plus an owner probe of every copy. A path with control
+// characters is never probed: it can only be shown escaped, never in a
+// command.
 func Build(ctx context.Context, env Env) (Plan, error) {
 	p, err := Find(env)
-	if err != nil || env.Owner == nil {
+	if err != nil {
 		return p, err
 	}
 	for i := range p.Copies {
-		o, err := env.Owner(ctx, p.Copies[i].Path)
-		if err != nil {
-			p.Copies[i].Unknown = true
+		c := &p.Copies[i]
+		if hasControl(c.Path) {
+			c.Unknown = true
 			continue
 		}
-		p.Copies[i].Owner = o
+		if env.Owner == nil {
+			continue
+		}
+		o, err := env.Owner(ctx, c.Path)
+		if err != nil {
+			c.Unknown = true
+			continue
+		}
+		c.Owner = o
 	}
 	return p, nil
 }
 
-// activeTools are the configured catalog tools with an active managed
-// version: a system copy is never offered for removal before its
-// replacement exists.
+// activeTools are the configured catalog tools whose every binary has a
+// working managed link: a system copy is never offered for removal before
+// its replacement runs.
 func activeTools(env Env) ([]catalog.Tool, error) {
 	if env.Config == nil || env.Catalog == nil {
 		return nil, nil
@@ -171,27 +216,36 @@ func activeTools(env Env) ([]catalog.Tool, error) {
 		if err != nil {
 			return nil, err
 		}
-		if act != nil {
+		if act != nil && replaced(env, t) {
 			out = append(out, t)
 		}
 	}
 	return out, nil
 }
 
-var versionedRest = regexp.MustCompile(`^\d+-\d+-\d+`)
-
-// matches reports whether name is one of t's binaries or a versioned
-// leftover of one (talosctl-1-12-1).
-func matches(t catalog.Tool, name string) bool {
+// replaced reports whether every binary of t is an owned link in the bin
+// dir whose target exists and is executable.
+func replaced(env Env, t catalog.Tool) bool {
 	for _, b := range t.Binaries {
-		if name == b {
-			return true
-		}
-		if rest, ok := strings.CutPrefix(name, b+"-"); ok && versionedRest.MatchString(rest) {
-			return true
+		link := filepath.Join(env.Bin, b)
+		if !env.Store.Owned(link) || !isExecutable(link) {
+			return false
 		}
 	}
-	return false
+	return len(t.Binaries) > 0
+}
+
+// match finds the tool name is a copy of: one of its binaries, or a
+// versioned name of one (talosctl-1-12-1), anchored like the store's.
+func match(tools []catalog.Tool, name string) (catalog.Tool, string, bool) {
+	for _, t := range tools {
+		for _, b := range t.Binaries {
+			if name == b || store.IsVersioned(b, name) {
+				return t, b, true
+			}
+		}
+	}
+	return catalog.Tool{}, "", false
 }
 
 // dirsOf splits a PATH value, keeping absolute entries only (a relative
@@ -206,16 +260,21 @@ func dirsOf(pathEnv string) []string {
 	return out
 }
 
+// resolveDir is dir with symlinks resolved, or dir when that fails.
+func resolveDir(dir string) string {
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		return r
+	}
+	return filepath.Clean(dir)
+}
+
 // uniqueDirs drops repeats, including a dir reached through a symlink to
 // another entry (/bin -> /usr/bin), so a file is listed once.
 func uniqueDirs(dirs []string) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, d := range dirs {
-		key := d
-		if r, err := filepath.EvalSymlinks(d); err == nil {
-			key = r
-		}
+		key := resolveDir(d)
 		if seen[key] {
 			continue
 		}
@@ -223,6 +282,18 @@ func uniqueDirs(dirs []string) []string {
 		out = append(out, d)
 	}
 	return out
+}
+
+// indexOf is the position of the dir that resolves to the same place as
+// dir, or -1.
+func indexOf(dirs []string, dir string) int {
+	want := resolveDir(dir)
+	for i, d := range dirs {
+		if resolveDir(d) == want {
+			return i
+		}
+	}
+	return -1
 }
 
 func isExecutable(path string) bool {
@@ -237,29 +308,30 @@ func pathStep(env Env, dirs []string, removed map[string]bool) *PathStep {
 	if err != nil || len(tools) == 0 {
 		return nil
 	}
-	bin := filepath.Clean(env.Bin)
-	st := &PathStep{NotOnPath: !slices.Contains(dirs, bin)}
+	dirs = uniqueDirs(dirs)
+	binIdx := indexOf(dirs, env.Bin)
+	st := &PathStep{NotOnPath: binIdx < 0}
 	var bins []string
 	for _, t := range tools {
 		bins = append(bins, t.Binaries...)
 	}
 	sort.Strings(bins)
 	for _, b := range bins {
-		found := ""
-		for _, d := range dirs {
+		found, at := "", -1
+		for i, d := range dirs {
 			p := filepath.Join(d, b)
 			if removed[p] || !isExecutable(p) {
 				continue
 			}
-			found = p
+			found, at = p, i
 			break
 		}
 		switch {
 		case found == "":
 			st.Missing = append(st.Missing, b)
-		case found == filepath.Join(bin, b) || env.Store.Managed(found):
+		case at == binIdx || env.Store.Managed(found):
 		default:
-			st.Elsewhere = append(st.Elsewhere, b+" would still resolve to "+found)
+			st.Elsewhere = append(st.Elsewhere, Resolved{Bin: b, Path: found})
 		}
 	}
 	if !st.NotOnPath && len(st.Elsewhere) == 0 && len(st.Missing) == 0 {
@@ -270,3 +342,7 @@ func pathStep(env Env, dirs []string, removed map[string]bool) *PathStep {
 
 // writable reports whether the user may create and delete files in dir.
 func writable(dir string) bool { return syscall.Access(dir, 0o2) == nil }
+
+// hasControl reports whether s holds a character a terminal or shell
+// could treat as a line break or escape.
+func hasControl(s string) bool { return strings.IndexFunc(s, unicode.IsControl) >= 0 }
