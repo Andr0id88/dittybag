@@ -224,6 +224,9 @@ func runOutdated(ctx context.Context, d *Deps, stdout, stderr io.Writer) int {
 		if newer != nil {
 			line += fmt.Sprintf(" (major %s available)", newer)
 		}
+		if left, young := plan.WaitLeft(cs, target, d.Cfg.MinAge, d.now()); young && (cs.Active == nil || *cs.Active != target) {
+			line += fmt.Sprintf(" (sync waits %dd)", plan.WholeDays(left))
+		}
 		fmt.Fprintln(stdout, line)
 	}
 	return code

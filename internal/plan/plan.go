@@ -32,6 +32,9 @@ type CLIState struct {
 	// (ObserveOptions.IncludePinned). A pin needs no release list, so it is
 	// not an error: the plan ignores it.
 	AvailableErr error
+	// HeldBack is set by HoldYoung when every matching release is younger
+	// than minAge: sync installs nothing for the tool, and says why.
+	HeldBack bool
 }
 
 // SystemCopy is a tool binary on PATH that kgear does not own.
@@ -245,6 +248,9 @@ func buildCLIs(p *Plan, cfg *config.Config, st State, mode Mode, rm Removals) {
 		}
 		pol := cfg.CLIs[name]
 		target, newer, ok := pol.Resolve(cs.Available, cs.Current())
+		if !ok && cs.HeldBack {
+			continue // a notice says what waits
+		}
 		if !ok {
 			p.Errors = append(p.Errors, fmt.Errorf("%s: no release matches %s", name, describe(pol)))
 			continue

@@ -39,9 +39,26 @@ type fakeSrc struct {
 	allIn      chan struct{}
 	gateMissed bool
 
+	// released dates releases (tool -> version -> date); with any set the
+	// source answers VersionsDated, as the GitHub source does.
+	released map[string]map[string]time.Time
+
 	mu        sync.Mutex
 	inFlight  int
 	maxFlight int
+}
+
+func (f *fakeSrc) VersionsDated(ctx context.Context, t catalog.Tool) ([]version.V, map[version.V]time.Time, error) {
+	vs, err := f.Versions(ctx, t)
+	dates := map[version.V]time.Time{}
+	for s, at := range f.released[t.Name] {
+		v, perr := version.Parse(s)
+		if perr != nil {
+			return nil, nil, perr
+		}
+		dates[v] = at
+	}
+	return vs, dates, err
 }
 
 func (f *fakeSrc) Versions(_ context.Context, t catalog.Tool) ([]version.V, error) {

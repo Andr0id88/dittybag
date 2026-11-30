@@ -393,6 +393,10 @@ func (m Model) cronCard() homeCard {
 	default:
 		c.value, c.detail, c.tone = "…", "reading the crontab", toneDim
 	}
+	if a := m.draft.MinAge; a > 0 && (m.cron == cronOn || m.cron == cronOff) {
+		c.detail += " · waits " + a.String() + " for new releases"
+		c.detail = strings.TrimPrefix(c.detail, " · ")
+	}
 	c.short = "Cron " + strings.TrimLeft(c.value, "✓○? ")
 	return c
 }

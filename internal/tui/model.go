@@ -348,7 +348,7 @@ func (m Model) Saved() *config.Config { return cloneConfig(m.saved) }
 
 // cloneConfig deep-copies c with non-nil maps.
 func cloneConfig(c *config.Config) *config.Config {
-	out := &config.Config{Version: c.Version, BinDir: c.BinDir,
+	out := &config.Config{Version: c.Version, BinDir: c.BinDir, MinAge: c.MinAge,
 		CLIs: map[string]config.Policy{},
 		Krew: config.KrewConfig{Plugins: slices.Clone(c.Krew.Plugins)},
 		Helm: config.HelmConfig{Repos: map[string]string{}, Plugins: map[string]string{}},

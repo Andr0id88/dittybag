@@ -89,6 +89,16 @@ type Deps struct {
 	// Ostree overrides the rpm-ostree check of takeover; nil stats
 	// /run/ostree-booted.
 	Ostree *bool
+	// Now is the clock minAge is judged by; nil is time.Now.
+	Now func() time.Time
+}
+
+// now is the configured clock or time.Now.
+func (d *Deps) now() time.Time {
+	if d.Now != nil {
+		return d.Now()
+	}
+	return time.Now()
 }
 
 // runner returns the configured Runner or the guarded production one.

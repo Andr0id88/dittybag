@@ -5,8 +5,22 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Andr0id88/kgear/internal/config"
 	"github.com/Andr0id88/kgear/internal/version"
 )
+
+// ageWords says a minAge in words: "3 days", "36 hours", "1 day".
+func ageWords(a config.Age) string {
+	d := time.Duration(a)
+	unit, n := "hour", int(d/time.Hour)
+	if d%(24*time.Hour) == 0 {
+		unit, n = "day", int(d/(24*time.Hour))
+	}
+	if n != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s", n, unit)
+}
 
 // channel is what kind of release v is: stable, or from its prerelease
 // identifier alpha, beta, rc, else pre.

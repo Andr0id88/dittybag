@@ -87,7 +87,11 @@ func runSync(ctx context.Context, d *Deps, stdout, stderr io.Writer) int {
 	// managed ones may only be installed by this run. System copies are not
 	// probed: only the TUI shows them, and cron should not run every tool.
 	st := plan.Observe(ctx, d.Cfg, d.Catalog, d.Store, d.Source, observableKrew(d), observableHelm(d), look, nil)
+	// minAge holds new releases back here, and only here: a manual
+	// install, the TUI and `kgear use` take what the user picked.
+	st, held := plan.HoldYoung(d.Cfg, st, d.now())
 	p := plan.Build(d.Cfg, st, plan.Sync, plan.Removals{})
+	p.Notices = append(p.Notices, held...)
 
 	var errs []string
 	fail := func(msg string) {
@@ -98,10 +102,11 @@ func runSync(ctx context.Context, d *Deps, stdout, stderr io.Writer) int {
 		fail(e.Error())
 	}
 	res, changes := executePrinted(ctx, d.applyEnv(), p, stdout)
-	// A notice is printed once, when it first appears; the summary remembers it.
+	// A notice is printed once, when it first appears; the summary
+	// remembers it. A held-back release counts down daily but is said once.
 	prev, _ := apply.ReadSummary(d.Paths)
 	for _, n := range p.Notices {
-		if prev == nil || !slices.Contains(prev.Notices, n) {
+		if prev == nil || !slices.ContainsFunc(prev.Notices, func(o string) bool { return plan.NoticeKey(o) == plan.NoticeKey(n) }) {
 			fmt.Fprintln(stdout, n)
 		}
 	}

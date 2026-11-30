@@ -415,6 +415,23 @@ crontab updated
 
 GitHub release lists are cached with ETags. If you hit the anonymous rate limit (60 requests an hour), set `GITHUB_TOKEN` (or `GH_TOKEN`), or log in with `gh`: kgear picks up `gh auth token` on its own.
 
+### Minimum release age
+
+A release published today can be broken, or even malicious if an upstream project is compromised. To keep cron from installing one straight away while staying close to the newest version, give `sync` a minimum release age in the config:
+
+```yaml
+version: 1
+minAge: 3d        # whole days (3d) or hours (36h); 0 or absent is off, at most 365d
+clis:
+  kubectl: { track: latest }
+```
+
+With `minAge` set, `kgear sync` only takes CLI releases that were published at least that long ago, and moves to the newest one that is. A release it holds back is printed once, for example `kubectl 1.36.7 held back by minAge: 2 more days`; the exit code stays 0. A tool that is not installed yet and has only younger releases is installed once one is old enough. A release whose publish date is unknown counts as old enough (every catalog tool comes from GitHub releases, which have dates). The active version is never moved back.
+
+It affects only `kgear sync`. Installing from the TUI (`s`), `u` and `U`, the version picker, `kgear use`, `kgear install` and `kgear self-update` take what you choose at once. Pinned CLIs never move anyway. Krew plugins and helm repos and plugins are not affected: krew and helm update them themselves and kgear has no release dates for them. The TUI shows the wait (`1.36.7 available · sync waits 2 days`, and a `minAge` line in the details pane), and `kgear outdated` adds `(sync waits 2d)`.
+
+It protects against a newly published bad or malicious release, not against the files of an older release being replaced: the checksums come from the same release.
+
 ## `kgear doctor`
 
 A read-only health check. Every line is OK, WARN, FAIL or UNREACHABLE, with a one-line fix where there is one. A read that fails (an unreachable cluster, a `crontab -l` error) is reported as UNREACHABLE, never as OK.
@@ -518,6 +535,7 @@ You never have to edit it (the TUI and the quick commands write it), but it is p
 ```yaml
 version: 1
 binDir: ~/.local/bin              # optional; where the symlinks go
+minAge: 3d                        # optional; see Minimum release age
 clis:
   kubectl:  { pin: "1.34.2" }
   talosctl: { track: "1.11" }

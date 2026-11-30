@@ -27,6 +27,9 @@ type Config struct {
 	CLIs    map[string]Policy `yaml:"clis,omitempty"`
 	Krew    KrewConfig        `yaml:"krew,omitempty"`
 	Helm    HelmConfig        `yaml:"helm,omitempty"`
+	// MinAge holds releases back from `kgear sync` until they are this
+	// old; zero is off and is not written.
+	MinAge Age `yaml:"minAge,omitempty"`
 }
 
 // KrewConfig lists wanted krew plugins.
@@ -126,6 +129,7 @@ type rawConfig struct {
 	CLIs    map[string]yaml.Node `yaml:"clis"`
 	Krew    KrewConfig           `yaml:"krew"`
 	Helm    HelmConfig           `yaml:"helm"`
+	MinAge  yaml.Node            `yaml:"minAge"`
 }
 
 // Load reads and decodes the config at path. A missing file yields an error
@@ -142,6 +146,13 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("%s: %v: %w", path, err, ErrInvalid)
 	}
 	c := &Config{Version: raw.Version, BinDir: raw.BinDir, Krew: raw.Krew, Helm: raw.Helm}
+	if raw.MinAge.Kind != 0 {
+		a, err := parseAge(&raw.MinAge)
+		if err != nil {
+			return nil, fmt.Errorf("%s: minAge: %w", path, err)
+		}
+		c.MinAge = a
+	}
 	if raw.CLIs != nil {
 		c.CLIs = make(map[string]Policy, len(raw.CLIs))
 		for name, n := range raw.CLIs {

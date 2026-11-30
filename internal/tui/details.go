@@ -119,6 +119,15 @@ func (m Model) cliDetails(r row, w int, field func(string, lipgloss.Style, strin
 			}
 		}
 	}
+	if ticked && pol.Kind != config.Pin && m.draft.MinAge > 0 {
+		text := "sync waits " + ageWords(m.draft.MinAge) + " for new releases"
+		if target, _, ok := pol.Resolve(cs.Available, cs.Current()); ok && (cs.Active == nil || *cs.Active != target) {
+			if left, young := plan.WaitLeft(cs, target, m.draft.MinAge, m.now()); young {
+				text += fmt.Sprintf(" (%s: %s)", target, strings.Replace(plan.DaysLeft(left), " ", " more ", 1))
+			}
+		}
+		field("minAge", s.dim, text)
+	}
 	if !ticked && m.removing(r.key) {
 		field("on apply", s.err, "remove every managed version")
 	}

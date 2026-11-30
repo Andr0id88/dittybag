@@ -371,7 +371,12 @@ func (m Model) cliStatus(k itemKey, pol config.Policy, ticked bool, cs plan.CLIS
 	case *cs.Active == target:
 		return cell{text: "up to date", tone: toneOK, mark: markOK}
 	case cs.Active.Less(target):
-		return cell{text: target.String() + " available", tone: toneWarn, mark: markUpdate}
+		text := target.String() + " available"
+		if left, young := plan.WaitLeft(cs, target, m.draft.MinAge, m.now()); young {
+			// s installs it now; only sync waits.
+			return cell{text: text + " · sync waits " + plan.DaysLeft(left), short: text, tone: toneWarn, mark: markUpdate}
+		}
+		return cell{text: text, tone: toneWarn, mark: markUpdate}
 	}
 	return cell{text: "→ " + target.String() + " on apply", tone: toneAccent, mark: markAdd}
 }
