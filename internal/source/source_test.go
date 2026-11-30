@@ -177,3 +177,24 @@ func TestSourceFetchReportsProgress(t *testing.T) {
 		t.Fatalf("calls=%d last=%v, want done=total=%d", calls, last, n)
 	}
 }
+
+func TestCachedVersions(t *testing.T) {
+	cache := t.TempDir()
+	if vs := CachedVersions(cache, catalog.Tool{Repo: "acme/demo"}); vs != nil {
+		t.Fatalf("no cache: %v", vs)
+	}
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"e"`)
+		fmt.Fprint(w, `[{"tag_name":"v1.0.0"},{"tag_name":"v1.1.0"},{"tag_name":"other/v9.0.0"}]`)
+	}))
+	defer api.Close()
+	s := New(&github.Client{BaseURL: api.URL, CacheDir: cache}, http.DefaultClient)
+	if _, err := s.Versions(context.Background(), catalog.Tool{Repo: "acme/demo"}); err != nil {
+		t.Fatal(err)
+	}
+	api.Close()
+	vs := CachedVersions(cache, catalog.Tool{Repo: "acme/demo"})
+	if len(vs) != 2 || vs[0].String() != "1.1.0" || vs[1].String() != "1.0.0" {
+		t.Fatalf("got %v", vs)
+	}
+}

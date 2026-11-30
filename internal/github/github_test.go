@@ -317,3 +317,32 @@ func TestTokenFromOrder(t *testing.T) {
 		t.Errorf("nil runner: %q", got)
 	}
 }
+
+func TestCachedReleasesReadsOnlyTheDisk(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("ETag", `W/"x"`)
+		if err := json.NewEncoder(w).Encode([]rel{{TagName: "v1.2.3"}}); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+	c := newClient(srv, t)
+	if rs, ok := CachedReleases(c.CacheDir, "o/r"); ok || rs != nil {
+		t.Fatalf("empty cache: %v %v", rs, ok)
+	}
+	if _, err := c.Releases(context.Background(), "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	rs, ok := CachedReleases(c.CacheDir, "o/r")
+	if !ok || len(rs) != 1 || rs[0].Tag != "v1.2.3" || calls != 1 {
+		t.Fatalf("got %v %v, calls %d", rs, ok, calls)
+	}
+	if _, ok := CachedReleases(c.CacheDir, "../etc"); ok {
+		t.Error("bad repo accepted")
+	}
+	if _, ok := CachedReleases("", "o/r"); ok {
+		t.Error("no cache dir accepted")
+	}
+}

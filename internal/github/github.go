@@ -111,6 +111,20 @@ func (c *Client) loadCache(repo string) (cacheEntry, bool) {
 	return e, true
 }
 
+// CachedReleases returns the release list Releases last stored for repo
+// under cacheDir, without any network access. ok is false when there is no
+// usable cache entry.
+func CachedReleases(cacheDir, repo string) (releases []Release, ok bool) {
+	if cacheDir == "" || !repoRE.MatchString(repo) || strings.Contains(repo, "..") {
+		return nil, false
+	}
+	e, ok := (&Client{CacheDir: cacheDir}).loadCache(repo)
+	if !ok {
+		return nil, false
+	}
+	return e.Releases, true
+}
+
 // saveCache writes atomically (tmp + rename). Failure only loses the cache.
 func (c *Client) saveCache(repo string, e cacheEntry) {
 	p := c.cachePath(repo)

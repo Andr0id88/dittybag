@@ -58,6 +58,17 @@ func versionsFrom(releases []github.Release, tagPrefix string) []version.V {
 	return out
 }
 
+// CachedVersions lists t's versions, newest first, from the release cache
+// that Versions fills under cacheDir; it never touches the network. It is
+// nil when nothing is cached.
+func CachedVersions(cacheDir string, t catalog.Tool) []version.V {
+	rels, ok := github.CachedReleases(cacheDir, t.Repo)
+	if !ok {
+		return nil
+	}
+	return versionsFrom(rels, t.TagPrefix)
+}
+
 func (s *src) Versions(ctx context.Context, t catalog.Tool) ([]version.V, error) {
 	rels, err := s.gh.Releases(ctx, t.Repo)
 	if err != nil {
