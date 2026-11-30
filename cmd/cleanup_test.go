@@ -252,3 +252,11 @@ func TestDevNullIsNotATerminal(t *testing.T) {
 		t.Error("/dev/null counted as a terminal")
 	}
 }
+
+func TestVersionCountWording(t *testing.T) {
+	for n, want := range map[int]string{1: "1 version", 2: "2 versions", 12: "12 versions"} {
+		if got := versionCount(n); got != want {
+			t.Errorf("versionCount(%d) = %q, want %q", n, got, want)
+		}
+	}
+}

@@ -155,7 +155,7 @@ The header shows the version and a summary: how many items are in the config, wh
   enter  show updates   j/k  move   r  recheck   tab  next tab   q  quit   ?  help
 ```
 
-Five cards: tools managed, updates available, health, cron and the last sync. Every value starts with a glyph (`✓`, `↑`, `!`), so nothing depends on colour. Below them, up to five next steps: changes ready to apply, items that can't be applied, updates on the CLIs tab, old copies that shadow a managed tool, health checks that need a look, cron being off, and on the first run a reminder to review what is ticked. `enter` on a step goes where it says (the review screen, the CLIs tab, the Health tab or the takeover commands); it never applies anything by itself.
+Five cards: tools managed, updates available, health, cron and the last sync. Status values carry a glyph (`✓`, `↑`, `!`, `○`), so nothing depends on colour alone. Below them, up to five next steps: changes ready to apply, items that can't be applied, updates on the CLIs tab, old copies that shadow a managed tool, health checks that need a look, cron being off, and on the first run a reminder to review what is ticked. `enter` on a step goes where it says (the review screen, the CLIs tab, the Health tab or the takeover commands); it never applies anything by itself.
 
 On the very first run kgear starts with a welcome card instead: what it found on the machine and what happens next. Any key continues to the CLIs tab, where a reminder stays until the first apply or save.
 
@@ -470,16 +470,15 @@ Removes installed CLI versions you no longer use. It keeps the active version, t
 
 ```console
 $ kgear cleanup --dry-run
-kubectl 1.36.6
 talosctl 1.14.7
-dry run: 2 versions would be removed
+dry run: 1 version would be removed
 ```
 
 Without `--dry-run` it lists the same versions and asks before removing them; `--yes` skips the question.
 
 ## `kgear self-update`
 
-Downloads the latest release for your OS and architecture, verifies it against `checksums.txt` and replaces the running binary in place; it does nothing when you are already up to date. `kgear version` prints the version, commit and build date.
+Downloads the latest release for your OS and architecture, verifies it against `checksums.txt` and replaces the running binary in place; it does nothing when you are already up to date. A prerelease build also takes newer prereleases; a stable build only moves to stable releases. `kgear version` prints the version, commit and build date.
 
 ## Supported tools
 

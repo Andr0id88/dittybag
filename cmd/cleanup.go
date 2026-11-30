@@ -157,7 +157,7 @@ func runCleanup(ctx context.Context, d *Deps, dryRun, yes, tty bool, in io.Reade
 		fmt.Fprintf(stdout, "%s %s\n", r.tool.Name, r.v)
 	}
 	if dryRun {
-		fmt.Fprintf(stdout, "dry run: %d versions would be removed\n", len(rs))
+		fmt.Fprintf(stdout, "dry run: %s would be removed\n", versionCount(len(rs)))
 		return code
 	}
 	if !yes {
@@ -165,7 +165,7 @@ func runCleanup(ctx context.Context, d *Deps, dryRun, yes, tty bool, in io.Reade
 			fmt.Fprintln(stderr, "kgear: refusing to remove without confirmation on a non-interactive stdin; pass --yes")
 			return exitFailed
 		}
-		if !confirm(in, stdout, fmt.Sprintf("Remove %d versions? [y/N] ", len(rs))) {
+		if !confirm(in, stdout, fmt.Sprintf("Remove %s? [y/N] ", versionCount(len(rs)))) {
 			fmt.Fprintln(stdout, "nothing removed")
 			return code
 		}
@@ -183,4 +183,12 @@ func runCleanup(ctx context.Context, d *Deps, dryRun, yes, tty bool, in io.Reade
 		fmt.Fprintf(stdout, "removed %s %s\n", r.tool.Name, r.v)
 	}
 	return code
+}
+
+// versionCount is "1 version" or "N versions".
+func versionCount(n int) string {
+	if n == 1 {
+		return "1 version"
+	}
+	return fmt.Sprintf("%d versions", n)
 }
