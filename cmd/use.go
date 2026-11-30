@@ -255,7 +255,8 @@ func lockOrExit(d *Deps, stderr io.Writer) (unlock func(), code int) {
 // reloadConfig reads the config again once the lock is held, so that a
 // change another writer saved after d was loaded is kept. A missing config
 // is an error unless create is set; then missing is true and cfg is a new,
-// empty one. The bin dir d was wired for must not have changed.
+// empty one. An invalid config is exit 2, as at startup. The bin dir d was
+// wired for must not have changed.
 func reloadConfig(d *Deps, create bool, stderr io.Writer) (cfg *config.Config, missing bool, code int) {
 	path := d.Paths.ConfigFile()
 	cfg, err := config.Load(path)
@@ -266,6 +267,10 @@ func reloadConfig(d *Deps, create bool, stderr io.Writer) (cfg *config.Config, m
 		fmt.Fprintf(stderr, "dittybag: no config at %s; run dittybag first to choose your tools\n", path)
 		return nil, false, exitConfig
 	case err != nil:
+		fmt.Fprintln(stderr, "dittybag:", err)
+		return nil, false, exitConfig
+	}
+	if err := cfg.Validate(func(n string) bool { _, ok := d.Catalog.Get(n); return ok }); err != nil {
 		fmt.Fprintln(stderr, "dittybag:", err)
 		return nil, false, exitConfig
 	}

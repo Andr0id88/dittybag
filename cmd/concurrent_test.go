@@ -303,3 +303,18 @@ func TestInstallReportsWhatDidNotRun(t *testing.T) {
 		}
 	})
 }
+
+func TestRemoveConfigInvalidAfterReload(t *testing.T) {
+	d := removeDeps(t)
+	in := &hookReader{r: strings.NewReader("y\n"), fn: func() {
+		rewriteConfig(t, d, "version: 1\nclis:\n  k9s: {track: latest}\n  kubctl: {track: latest}\n")
+	}}
+	var o, e bytes.Buffer
+	code := runRemove(context.Background(), d, []string{"k9s"}, false, true, in, &o, &e)
+	if code != 2 || !strings.Contains(e.String(), "kubctl") {
+		t.Fatalf("code=%d out=%q err=%q", code, o.String(), e.String())
+	}
+	if activeOf(t, d, "k9s") != "0.50.7" {
+		t.Error("removed although the config is invalid")
+	}
+}
