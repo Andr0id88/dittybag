@@ -131,7 +131,7 @@ dittybag completion fish > ~/.config/fish/completions/dittybag.fish
  space untick · enter versions · p policy · u update · / filter · r recheck · tab next tab · q quit · ? help
 ```
 
-- **Header:** the version, then a summary: how many items are in the config, what apply would do (`2 updates · 1 to install · 1 to remove`, or `nothing to apply`), the last sync and whether cron runs it. Less important parts give way on a narrow terminal.
+- **Header:** the version, then a summary: how many items are in the config, what apply would do (`2 updates · 1 to install · 1 to remove`, or `nothing to apply`; `checking…` while versions are looked up, `applying…` during an apply and its outcome, such as `14 changes`, on the result screen), the last sync and whether cron runs it. Less important parts give way on a narrow terminal.
 - **Tabs** in the panel's top edge, each with a count: what is in the config, or on Health the checks that need a look.
 - **Groups.** CLIs are split into MANAGED (in the config or installed by dittybag), ON THIS SYSTEM (a copy on your PATH that dittybag does not manage) and AVAILABLE (the rest of the [catalog](#supported-tools)). Krew plugins are split into INSTALLED and AVAILABLE (the krew index, once krew is installed). Ticking or unticking never moves a row away from the cursor. `●` is ticked, `○` is not, and a `*` after the name marks a change you have not applied yet.
 - **Details pane** on the right: what the row is, its policy and status, the active and other installed versions, what apply would do to it, its path and homepage, and any copy elsewhere on your PATH. Below 110 columns the pane is hidden and `i` opens it over the list. The screen fits 80x24.
@@ -162,6 +162,7 @@ What the STATUS column of a CLI says:
 | `not managed: /home/you/.local/bin/kubectl` | A file dittybag does not own is in the way; apply asks before moving it aside |
 | `installed, not in config` | dittybag has versions of it, but it is not ticked; nothing removes it unless you untick it this session |
 | `removed on apply` | You unticked it; apply removes every managed version |
+| `checking...` | Its releases are being looked up (a CLI just ticked), or an apply just changed it and dittybag is looking at it again |
 | `versions not checked, press r` | The release lookup did not run or failed |
 
 ### First run
