@@ -123,6 +123,12 @@ func (m *Model) scrollBy(d, n int) {
 // gotSaved runs the plan once the config is on disk: Apply resolves helm and
 // krew from the saved config.
 func (m Model) gotSaved(msg savedMsg) (tea.Model, tea.Cmd) {
+	if errors.Is(msg.err, ErrConfigChanged) || errors.Is(msg.err, apply.ErrLocked) {
+		// Nothing was written and nothing runs; the draft stays.
+		m.mode = modeBrowse
+		m.setStatus(saveErrText(msg.err), toneWarn)
+		return m, nil
+	}
 	if msg.err != nil {
 		m.run.saveErr = msg.err
 		m.run.offset = 0

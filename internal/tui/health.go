@@ -167,10 +167,10 @@ func (m Model) gotDwell(msg healthDwellMsg) (tea.Model, tea.Cmd) {
 	return m.runDoctor(true)
 }
 
-// recheck is r: on the Health tab every check, local and cluster;
-// elsewhere versions as before plus the local checks. The crontab is read
-// again either way.
-func (m Model) recheck() (tea.Model, tea.Cmd) {
+// recheckNow is what r checks: on the Health tab every check, local and
+// cluster; elsewhere versions as before plus the local checks. The crontab
+// is read again either way.
+func (m Model) recheckNow() (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 	var c tea.Cmd
 	if m.tab == tabHealth {

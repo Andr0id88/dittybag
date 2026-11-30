@@ -44,7 +44,7 @@ type layout struct {
 // listMode reports whether the mode shows the tab's table.
 func (m Model) listMode() bool {
 	switch m.mode {
-	case modeBrowse, modeFilter, modeQuit, modeAdd:
+	case modeBrowse, modeFilter, modeAsk, modeAdd:
 		return true
 	case modePicker:
 		return m.width >= detailsMinWidth // the picker takes the pane

@@ -232,8 +232,9 @@ func TestSaveKey(t *testing.T) {
 	if !reflect.DeepEqual(m.Removals().CLIs, []string{"kubectl"}) || !strings.Contains(m.status, "saved; 1 removal still needs s") {
 		t.Fatalf("removals %v status %q", m.Removals(), m.status)
 	}
-	if _, cmd := pressCmd(t, m, "q"); !isQuit(cmd) {
-		t.Fatal("q asks after w")
+	// q asks: the removal is saved but not applied.
+	if qm, cmd := pressCmd(t, m, "q"); cmd != nil || !strings.Contains(view(qm), "1 removal has not been applied. Quit anyway? [y/N]") {
+		t.Fatalf("q after w with a pending removal:\n%s", view(qm))
 	}
 	// Nothing pending: the plain message.
 	d, st = kubectlInstalled(t)

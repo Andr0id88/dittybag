@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/Andr0id88/dittybag/internal/apply"
 	"github.com/Andr0id88/dittybag/internal/config"
 	"github.com/Andr0id88/dittybag/internal/plan"
 	"github.com/Andr0id88/dittybag/internal/version"
@@ -168,6 +169,29 @@ func (m Model) bumpAll() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// askTickAbove is how many rows A ticks without asking first.
+const askTickAbove = 20
+
+// tickAll is A: selectAll(true), after asking when it would tick more than
+// askTickAbove rows.
+func (m Model) tickAll() (tea.Model, tea.Cmd) {
+	if m.tab == tabHealth {
+		return m, nil
+	}
+	n := 0
+	for _, r := range m.visibleRows() {
+		if !r.ticked {
+			n++
+		}
+	}
+	if n > askTickAbove {
+		m.askYN(fmt.Sprintf("Tick %d rows? [y/N]", n), "tick them",
+			func(m Model) (tea.Model, tea.Cmd) { return m.selectAll(true) })
+		return m, nil
+	}
+	return m.selectAll(true)
+}
+
 // selectAll is A (on) and N (off): tick or untick every row the tab shows,
 // after its filter. Unticking installed rows marks them for removal as a
 // single untick does; nothing is removed before s.
@@ -253,12 +277,27 @@ func (m Model) write() (tea.Model, tea.Cmd) {
 	}
 }
 
+// saveErrText says why SaveConfig wrote nothing.
+func saveErrText(err error) string {
+	switch {
+	case errors.Is(err, ErrConfigChanged):
+		return ErrConfigChanged.Error()
+	case errors.Is(err, apply.ErrLocked):
+		return "a sync is running, try again shortly"
+	}
+	return "could not save: " + oneLine(err.Error())
+}
+
 // gotWritten makes the saved selection the baseline. Removals of installed
 // items stay pending: they are out of the config, but only s removes them.
 func (m Model) gotWritten(msg writtenMsg) (tea.Model, tea.Cmd) {
 	m.saving = false
 	if msg.err != nil {
-		m.setStatus("could not save: "+oneLine(msg.err.Error()), toneErr)
+		tn := toneErr
+		if errors.Is(msg.err, ErrConfigChanged) || errors.Is(msg.err, apply.ErrLocked) {
+			tn = toneWarn // nothing is wrong with the selection
+		}
+		m.setStatus(saveErrText(msg.err), tn)
 		return m, nil
 	}
 	m.saved = cloneConfig(msg.cfg)

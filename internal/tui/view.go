@@ -621,8 +621,8 @@ func (m Model) messageLine() string {
 		return l
 	}
 	switch {
-	case m.mode == modeQuit:
-		return " " + s.warn.Bold(true).Render("Discard changes? [y/N]")
+	case m.mode == modeAsk:
+		return " " + s.warn.Bold(true).Render(truncate(m.ask.prompt, w-2))
 	case m.mode == modeFilter:
 		return " " + m.input.View()
 	case m.status != "":
@@ -651,8 +651,8 @@ func (m Model) keyItems() []keyItem {
 			return []keyItem{{"j/k", "scroll", false}, {"", "any other key closes", false}}
 		}
 		return []keyItem{{"", "press any key to close", false}}
-	case modeQuit:
-		return []keyItem{{"y", "discard and quit", false}, {"any key", "back", false}}
+	case modeAsk:
+		return []keyItem{{"y", m.ask.yesLabel, false}, {"any key", "back", false}}
 	case modeFilter:
 		return []keyItem{{"enter", "keep filter", false}, {"esc", "clear", false}}
 	case modeDetails:
@@ -887,7 +887,7 @@ var helpGroups = []helpGroup{
 		{"i", "details of the row"},
 		{"o", "open its web page"},
 		{"c", "copy path, URL or fix"},
-		{"r", "check versions, health"},
+		{"r", "recheck, reload config"},
 	}},
 	{"Apply", [][2]string{
 		{"s", "review and apply"},

@@ -114,7 +114,7 @@ dittybag completion fish > ~/.config/fish/completions/dittybag.fish
 | **Helm repos** | Repo name and URL; press `a` to add one |
 | **Helm plugins** | Plugins by URL; press `a` to add one |
 
-Keys: `tab` or `1`-`4` switch tabs, `space` ticks, `/` filters, `enter` opens the version picker, `p` cycles the policy, `r` checks versions again, `s` reviews the plan, `?` shows help. Nothing changes until you press `s` and confirm. Unticking something that is installed removes it on apply, after a confirmation that lists exactly what goes.
+Keys: `tab` or `1`-`4` switch tabs, `space` ticks, `/` filters, `enter` opens the version picker, `p` cycles the policy, `r` checks versions again (and reloads the config when another dittybag or an editor changed it), `s` reviews the plan, `?` shows help. Nothing changes until you press `s` and confirm. Unticking something that is installed removes it on apply, after a confirmation that lists exactly what goes.
 
 On the first run dittybag looks at what is already on the machine (CLIs on your PATH, krew plugins, helm repos and plugins) and ticks it, so the first screen shows your setup, not an empty list. On an empty machine it ticks a starter set: kubectl, helm, k9s and kubectx. A CLI found outside dittybag shows as `3.19.0 (system)` under INSTALLED; ticked, its status says `will install 3.19.2 to ~/.local/bin`, and unticked it reads `on PATH, not managed`. The footer counts what apply would install, update and remove.
 

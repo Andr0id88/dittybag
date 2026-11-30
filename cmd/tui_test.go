@@ -17,6 +17,7 @@ import (
 	"github.com/Andr0id88/dittybag/internal/config"
 	"github.com/Andr0id88/dittybag/internal/plan"
 	"github.com/Andr0id88/dittybag/internal/runner"
+	"github.com/Andr0id88/dittybag/internal/tui"
 )
 
 func TestRootWithoutTerminal(t *testing.T) {
@@ -333,4 +334,101 @@ func TestBrowserOpenerDoesNotWait(t *testing.T) {
 	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("open waited %v", d)
 	}
+}
+
+// The TUI's save writes only over the config it loaded or saved last, under
+// the sync lock.
+func TestTUIDepsSaveConfigGuards(t *testing.T) {
+	helmOnly := &config.Config{Version: 1, CLIs: map[string]config.Policy{"helm": {Kind: config.TrackLatest}}}
+	t.Run("unchanged on disk", func(t *testing.T) {
+		d := testDeps(t, k9sLatest, &fakeSrc{})
+		td := tuiDeps(context.Background(), d, false, nil)
+		if err := td.SaveConfig(helmOnly); err != nil {
+			t.Fatal(err)
+		}
+		// Its own save is the new baseline.
+		if err := td.SaveConfig(d.Cfg); err != nil {
+			t.Fatalf("second save: %v", err)
+		}
+	})
+	t.Run("changed on disk", func(t *testing.T) {
+		d := testDeps(t, k9sLatest, &fakeSrc{})
+		td := tuiDeps(context.Background(), d, false, nil)
+		other := "version: 1\nclis:\n  talosctl: {track: \"1.11\"}\n"
+		rewriteConfig(t, d, other)
+		if err := td.SaveConfig(helmOnly); !errors.Is(err, tui.ErrConfigChanged) {
+			t.Fatalf("err = %v", err)
+		}
+		if b, _ := os.ReadFile(d.Paths.ConfigFile()); string(b) != other {
+			t.Fatalf("config written:\n%s", b)
+		}
+		cfg, changed, err := td.LoadConfig()
+		if err != nil || !changed || policyText(cfg.CLIs["talosctl"]) != "1.11.x" {
+			t.Fatalf("LoadConfig = %+v %v %v", cfg, changed, err)
+		}
+		td.AdoptConfig(cfg)
+		if _, changed, _ := td.LoadConfig(); changed {
+			t.Fatal("still changed after adopting")
+		}
+		if err := td.SaveConfig(helmOnly); err != nil {
+			t.Fatalf("save after adopting: %v", err)
+		}
+	})
+	t.Run("same content rewritten", func(t *testing.T) {
+		d := testDeps(t, k9sLatest, &fakeSrc{})
+		td := tuiDeps(context.Background(), d, false, nil)
+		rewriteConfig(t, d, "# a comment\nversion: 1\nclis:\n  k9s:   {track: latest}\n")
+		if _, changed, _ := td.LoadConfig(); changed {
+			t.Fatal("same config reported as changed")
+		}
+		if err := td.SaveConfig(helmOnly); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("lock held", func(t *testing.T) {
+		d := testDeps(t, k9sLatest, &fakeSrc{})
+		td := tuiDeps(context.Background(), d, false, nil)
+		unlock, err := apply.Lock(d.Paths)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		if err := td.SaveConfig(helmOnly); !errors.Is(err, apply.ErrLocked) {
+			t.Fatalf("err = %v", err)
+		}
+		if policyOf(t, d, "helm") != "" {
+			t.Fatal("written while locked")
+		}
+	})
+	t.Run("first run", func(t *testing.T) {
+		d := testDeps(t, k9sLatest, &fakeSrc{})
+		if err := os.Remove(d.Paths.ConfigFile()); err != nil {
+			t.Fatal(err)
+		}
+		td := tuiDeps(context.Background(), d, true, nil)
+		if _, changed, _ := td.LoadConfig(); changed {
+			t.Fatal("missing config reported as changed on a first run")
+		}
+		rewriteConfig(t, d, k9sLatest) // another dittybag created one meanwhile
+		if err := td.SaveConfig(helmOnly); !errors.Is(err, tui.ErrConfigChanged) {
+			t.Fatalf("err = %v", err)
+		}
+		if err := os.Remove(d.Paths.ConfigFile()); err != nil {
+			t.Fatal(err)
+		}
+		if err := td.SaveConfig(helmOnly); err != nil {
+			t.Fatalf("first save: %v", err)
+		}
+	})
+	t.Run("invalid on disk", func(t *testing.T) {
+		d := testDeps(t, k9sLatest, &fakeSrc{})
+		td := tuiDeps(context.Background(), d, false, nil)
+		rewriteConfig(t, d, "version: 1\nclis:\n  k9s: {bad: x}\n")
+		if err := td.SaveConfig(helmOnly); !errors.Is(err, tui.ErrConfigChanged) {
+			t.Fatalf("err = %v", err)
+		}
+		if _, _, err := td.LoadConfig(); err == nil {
+			t.Fatal("LoadConfig read an invalid config")
+		}
+	})
 }

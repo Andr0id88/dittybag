@@ -42,9 +42,20 @@ type Deps struct {
 	// a setup failure; per-action failures are in the Result. Call it only
 	// after SaveConfig: it resolves helm and krew from the last saved config.
 	// on receives Apply's events, one at a time.
-	Apply      func(ctx context.Context, p plan.Plan, on func(apply.Event)) (apply.Result, error)
+	Apply func(ctx context.Context, p plan.Plan, on func(apply.Event)) (apply.Result, error)
+	// SaveConfig writes the selection. It refuses with ErrConfigChanged
+	// when the config on disk is no longer the one this session loaded or
+	// last saved, and with apply.ErrLocked while a sync runs; nothing is
+	// written then.
 	SaveConfig func(*config.Config) error
-	LastSync   func() (*apply.Summary, error)
+	// LoadConfig reads the config on disk now (nil when there is none) and
+	// reports whether it differs from the one this session loaded or last
+	// saved. nil leaves r without a reload.
+	LoadConfig func() (cfg *config.Config, changed bool, err error)
+	// AdoptConfig makes cfg, as LoadConfig returned it, the session's
+	// baseline: what the next SaveConfig expects on disk.
+	AdoptConfig func(cfg *config.Config)
+	LastSync    func() (*apply.Summary, error)
 	// Versions fetches a tool's releases for the version picker when
 	// Observe did not (pinned or unticked tools).
 	Versions func(ctx context.Context, tool string) ([]version.V, error)
@@ -87,6 +98,17 @@ type Deps struct {
 	Mouse bool
 }
 
+// ErrConfigChanged is SaveConfig's refusal to overwrite a config another
+// writer changed; r reloads it.
+var ErrConfigChanged = errors.New("config changed outside dittybag; press r to reload")
+
+// question is a yes/no prompt in the message line; anything but y is no.
+type question struct {
+	prompt   string
+	yesLabel string
+	yes      func(Model) (tea.Model, tea.Cmd)
+}
+
 // mode is the screen the model is on.
 type mode int
 
@@ -94,7 +116,7 @@ const (
 	modeBrowse mode = iota
 	modeFilter
 	modeAdd
-	modeQuit
+	modeAsk // a yes/no question in the message line (m.ask)
 	modeHelp
 	modePicker
 	modeConfirm
@@ -198,6 +220,7 @@ type Model struct {
 	filter [numTabs]string
 
 	mode   mode
+	ask    question        // the question of modeAsk
 	input  textinput.Model // filter
 	add    addForm
 	pick   picker
@@ -532,6 +555,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.applyDone(msg)
 	case writtenMsg:
 		return m.gotWritten(msg)
+	case diskMsg:
+		return m.gotDisk(msg)
 	case openedMsg:
 		return m.gotOpened(msg)
 	case tea.MouseWheelMsg:
@@ -595,11 +620,12 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateConfirm(msg)
 		case modeResult:
 			return m.updateResult(msg)
-		case modeQuit:
-			if msg.String() == "y" || msg.String() == "Y" {
-				return m, tea.Quit
+		case modeAsk:
+			q := m.ask
+			m.mode, m.ask = modeBrowse, question{}
+			if (msg.String() == "y" || msg.String() == "Y") && q.yes != nil {
+				return q.yes(m)
 			}
-			m.mode = modeBrowse
 			return m, nil
 		case modeHelp:
 			return m.updateHelp(msg)
@@ -636,8 +662,18 @@ func (m Model) updateBrowse(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	switch msg.String() {
 	case "q":
-		if m.dirty() && m.edited() {
-			m.mode = modeQuit
+		quit := func(m Model) (tea.Model, tea.Cmd) { return m, tea.Quit }
+		switch n := m.pendingCount(); {
+		case m.dirty() && m.edited():
+			m.askYN("Discard changes? [y/N]", "discard and quit", quit)
+			return m, nil
+		case n > 0:
+			// Saved with w, but unticked items are still installed.
+			what := "1 removal has"
+			if n > 1 {
+				what = fmt.Sprintf("%d removals have", n)
+			}
+			m.askYN(what+" not been applied. Quit anyway? [y/N]", "quit", quit)
 			return m, nil
 		}
 		return m, tea.Quit
@@ -673,7 +709,7 @@ func (m Model) updateBrowse(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "U":
 		return m.bumpAll()
 	case "A":
-		return m.selectAll(true)
+		return m.tickAll()
 	case "N":
 		return m.selectAll(false)
 	case "ctrl+z":
@@ -757,6 +793,12 @@ func (m Model) updateFilter(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) setStatus(s string, t tone) { m.status, m.tone = s, t }
+
+// askYN puts a yes/no question in the message line; y runs yes.
+func (m *Model) askYN(prompt, yesLabel string, yes func(Model) (tea.Model, tea.Cmd)) {
+	m.mode = modeAsk
+	m.ask = question{prompt: prompt, yesLabel: yesLabel, yes: yes}
+}
 
 // visibleRows are the current tab's rows after its filter, from the cache
 // when it is current.

@@ -276,6 +276,24 @@ const cronTimeout = 10 * time.Second
 func tuiDepsEnv(ctx context.Context, d *Deps, firstRun bool, adopted []string, getenv func(string) string) tui.Deps {
 	var mu sync.Mutex
 	current := d.Cfg
+	// baseline is the config this session expects on disk: as loaded, as
+	// last saved or reloaded; nil on a first run, when there is none.
+	baseline := d.Cfg
+	if firstRun {
+		baseline = nil
+	}
+	cfgPath := d.Paths.ConfigFile()
+	// onDisk reads the config now; nil when there is none.
+	onDisk := func() (*config.Config, error) {
+		cfg, err := config.Load(cfgPath)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		if err == nil {
+			err = cfg.Validate(func(n string) bool { _, ok := d.Catalog.Get(n); return ok })
+		}
+		return cfg, err
+	}
 	cur := func() *Deps {
 		mu.Lock()
 		defer mu.Unlock()
@@ -308,14 +326,43 @@ func tuiDepsEnv(ctx context.Context, d *Deps, firstRun bool, adopted []string, g
 			defer unlock()
 			return apply.Execute(ctx, cur().applyEnv(), p, on), nil
 		},
+		// SaveConfig writes under the sync lock, and only over the config
+		// this session expects: a change saved meanwhile by `dittybag use`
+		// or a hand edit is never overwritten (r reloads it).
 		SaveConfig: func(cfg *config.Config) error {
-			if err := config.Save(d.Paths.ConfigFile(), cfg); err != nil {
+			unlock, err := apply.Lock(d.Paths)
+			if err != nil {
 				return err
 			}
+			defer unlock()
 			mu.Lock()
-			current = cfg
-			mu.Unlock()
+			defer mu.Unlock()
+			disk, err := onDisk()
+			if err != nil || !config.Equal(disk, baseline) {
+				return tui.ErrConfigChanged
+			}
+			if err := config.Save(cfgPath, cfg); err != nil {
+				return err
+			}
+			current, baseline = cfg, cfg
 			return nil
+		},
+		LoadConfig: func() (*config.Config, bool, error) {
+			disk, err := onDisk()
+			if err != nil {
+				return nil, false, err
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			return disk, !config.Equal(disk, baseline), nil
+		},
+		AdoptConfig: func(cfg *config.Config) {
+			mu.Lock()
+			defer mu.Unlock()
+			baseline = cfg
+			if cfg != nil {
+				current = cfg
+			}
 		},
 		LastSync: func() (*apply.Summary, error) { return apply.ReadSummary(d.Paths) },
 		Takeover: func(context.Context) (int, bool) { return takeoverHint(cur(), getenv) },
