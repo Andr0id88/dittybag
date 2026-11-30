@@ -764,6 +764,24 @@ func TestRowsCacheInvalidated(t *testing.T) {
 	m = typeText(t, press(t, m, "tab"), "https://x.example")
 	m = press(t, m, "enter")
 	check("add", m)
+	// The apply flow and the observe that follows it.
+	m = update(t, m, stateMsg{seq: m.obsSeq, st: st})
+	check("helm looked up", m)
+	m.d.Observe = func(context.Context, *config.Config) plan.State { return st }
+	m, cmd := startRun(t, press(t, m, "1"))
+	check("applying", m)
+	m, next := finishRun(t, m, cmd)
+	check("apply done", m)
+	var state tea.Msg
+	for _, msg := range messages(next) {
+		if _, ok := msg.(stateMsg); ok {
+			state = msg
+		}
+	}
+	m = press(t, m, "enter")
+	check("result left", m)
+	m = update(t, m, state)
+	check("state after apply", m)
 }
 
 func TestHelpFitsSmallWindows(t *testing.T) {

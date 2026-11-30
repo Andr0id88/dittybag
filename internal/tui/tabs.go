@@ -250,6 +250,9 @@ func (m Model) cliStatus(k itemKey, pol config.Policy, ticked bool, cs plan.CLIS
 	if m.st == nil {
 		return cell{}
 	}
+	if m.checking(k) {
+		return checkingCell
+	}
 	if cs.Err != nil {
 		return cell{text: "error: " + oneLine(cs.Err.Error()), tone: toneErr}
 	}
@@ -266,9 +269,6 @@ func (m Model) cliStatus(k itemKey, pol config.Policy, ticked bool, cs plan.CLIS
 			return cell{text: "on PATH, not managed", tone: toneDim}
 		}
 		return cell{text: "not installed", tone: toneFaint}
-	}
-	if m.loading && pol.Kind != config.Pin && len(cs.Available) == 0 {
-		return cell{text: "checking...", tone: toneDim}
 	}
 	if len(cs.Conflicts) > 0 {
 		return cell{text: "not managed: " + cs.Conflicts[0], tone: toneWarn}
@@ -294,6 +294,9 @@ func (m Model) cliStatus(k itemKey, pol config.Policy, ticked bool, cs plan.CLIS
 	}
 	return cell{text: "→ " + target.String() + " on apply", tone: toneAccent}
 }
+
+// checkingCell is the status of a row whose state is being looked up.
+var checkingCell = cell{text: "checking...", tone: toneDim}
 
 // pinnedStatus is the status of a pin that is active: whether a newer
 // stable release of its major exists (u moves the pin there). A failed
@@ -365,6 +368,8 @@ func (m Model) krewRows() []row {
 		var st cell
 		switch {
 		case !known:
+		case m.checking(k):
+			st = checkingCell
 		case !ticked:
 			st = m.untickedStatus(k, installed, "installed, not in config")
 		case installed:
@@ -421,6 +426,8 @@ func (m Model) repoRows() []row {
 		var st cell
 		switch {
 		case !known:
+		case m.checking(k):
+			st = checkingCell
 		case !ticked:
 			st = m.untickedStatus(k, installed, "in helm, not in config")
 		case installed && have == url:
@@ -472,6 +479,8 @@ func (m Model) pluginRows() []row {
 		var st cell
 		switch {
 		case !known:
+		case m.checking(k):
+			st = checkingCell
 		case !ticked:
 			st = m.untickedStatus(k, installed, "in helm, not in config")
 		case installed:
@@ -503,7 +512,7 @@ func (m Model) notes(tab int, rows []row, w int) []string {
 		case st == nil:
 		case st.KrewErr != nil:
 			add(s.err, "krew: "+oneLine(st.KrewErr.Error()))
-		case !st.KrewPresent:
+		case !st.KrewPresent && len(m.stale) == 0: // stale: an apply may have installed it
 			add(s.warn, "krew not installed; it will be installed when you apply")
 		case m.krewIdxErr != nil:
 			add(s.err, "krew index: "+oneLine(m.krewIdxErr.Error()))
@@ -520,7 +529,7 @@ func (m Model) notes(tab int, rows []row, w int) []string {
 		case st == nil:
 		case st.HelmErr != nil:
 			add(s.err, "helm: "+oneLine(st.HelmErr.Error()))
-		case !st.HaveHelm && wantHelm:
+		case !st.HaveHelm && wantHelm && len(m.stale) == 0:
 			add(s.warn, "helm not installed; it will be installed when you apply")
 		}
 		if len(rows) == 0 && (st == nil || st.HelmErr == nil) {

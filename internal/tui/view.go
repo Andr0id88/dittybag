@@ -44,16 +44,24 @@ func ago(d time.Duration) string {
 type applyCount struct {
 	install, update, remove, errs int
 	ok                            bool
+	// checking is set while an item's state is being looked up (see
+	// Model.checking); the header then says checking… instead of counts.
+	checking bool
 }
 
 // applyCounts is the cached applyCount, computed fresh when the cache is
 // stale.
 func (m Model) applyCounts() (install, update, remove, errs int, ok bool) {
-	c := m.counts
-	if !m.countsOK {
-		c = m.computeCounts()
-	}
+	c := m.cachedCounts()
 	return c.install, c.update, c.remove, c.errs, c.ok
+}
+
+// cachedCounts is applyCounts as one value.
+func (m Model) cachedCounts() applyCount {
+	if !m.countsOK {
+		return m.computeCounts()
+	}
+	return m.counts
 }
 
 // computeCounts counts the planner's actions: CLIs to install (nothing
@@ -66,7 +74,19 @@ func (m Model) computeCounts() applyCount {
 		return applyCount{}
 	}
 	var install, update, remove int
-	p := plan.Build(m.draft, *m.st, plan.Apply, m.Removals())
+	// A CLI whose releases are still being fetched has no target yet; it
+	// is left out rather than counted as an error.
+	cfg, checking := m.draft, m.loading && len(m.stale) > 0
+	for name := range m.draft.CLIs {
+		if m.checking(itemKey{kindCLI, name}) {
+			if cfg == m.draft {
+				cfg = cloneConfig(m.draft)
+			}
+			delete(cfg.CLIs, name)
+			checking = true
+		}
+	}
+	p := plan.Build(cfg, *m.st, plan.Apply, m.Removals())
 	changed, removed := map[string]bool{}, map[string]bool{}
 	for _, a := range p.Actions {
 		switch a.Kind {
@@ -97,7 +117,7 @@ func (m Model) computeCounts() applyCount {
 			remove++
 		}
 	}
-	return applyCount{install, update, remove, len(p.Errors), true}
+	return applyCount{install, update, remove, len(p.Errors), true, checking}
 }
 
 // tabBadge is the count after a tab's name: what is in the config, or on
@@ -245,8 +265,63 @@ func (m Model) summary() []summaryPart {
 	d := m.draft
 	managed := len(d.CLIs) + len(d.Krew.Plugins) + len(d.Helm.Repos) + len(d.Helm.Plugins)
 	parts := []summaryPart{{fmt.Sprintf("%d in config", managed), s.dim, 2}}
-	inst, upd, rm, errs, known := m.applyCounts()
-	if known && inst+upd+rm+errs == 0 {
+	c := m.cachedCounts()
+	switch run, ok := m.runSummary(); {
+	case ok:
+		parts = append(parts, run...)
+	case c.checking || (!c.ok && m.loading):
+		parts = append(parts, summaryPart{"checking…", s.dim, 9})
+	default:
+		parts = append(parts, m.countParts(c)...)
+	}
+	last, lt := m.lastSyncText()
+	parts = append(parts, summaryPart{last, s.tone(lt), 4})
+	switch m.cron {
+	case cronOn:
+		parts = append(parts, summaryPart{"cron on", s.dim, 1})
+	case cronOff:
+		parts = append(parts, summaryPart{"cron off", s.dim, 1})
+	case cronLoading, cronUnknown:
+		parts = append(parts, summaryPart{"cron unknown", s.dim, 1})
+	}
+	return parts
+}
+
+// runSummary is the header's word on an apply: applying… while it runs and
+// its outcome on the result screen (also behind the takeover commands
+// opened from it), where the plan counts from before the run would be
+// stale. ok is false elsewhere.
+func (m Model) runSummary() ([]summaryPart, bool) {
+	s := m.sty
+	r := m.run
+	switch {
+	case m.mode == modeApplying:
+		return []summaryPart{{"applying…", s.accent, 9}}, true
+	case m.mode == modeResult, m.mode == modeTakeover && m.tk.back == modeResult:
+	default:
+		return nil, false
+	}
+	switch {
+	case r.saveErr != nil:
+		return []summaryPart{{"nothing changed", s.err, 9}}, true
+	case r.skipped:
+		return []summaryPart{{"cancelled", s.warn, 9}}, true
+	case r.err != nil:
+		return []summaryPart{{"apply failed", s.err, 9}}, true
+	}
+	parts := []summaryPart{{plural(len(r.res.Done), "change", "changes"), s.ok, 9}}
+	if n := len(r.res.Failed); n > 0 {
+		parts = append(parts, summaryPart{fmt.Sprintf("%d failed", n), s.err, 9})
+	}
+	return parts, true
+}
+
+// countParts are the header's counts of what apply would do.
+func (m Model) countParts(c applyCount) []summaryPart {
+	s := m.sty
+	inst, upd, rm, errs := c.install, c.update, c.remove, c.errs
+	var parts []summaryPart
+	if c.ok && inst+upd+rm+errs == 0 {
 		parts = append(parts, summaryPart{"nothing to apply", s.dim, 3})
 	}
 	for _, c := range []struct {
@@ -262,16 +337,6 @@ func (m Model) summary() []summaryPart {
 		if c.n > 0 {
 			parts = append(parts, summaryPart{c.text, c.st, 9})
 		}
-	}
-	last, lt := m.lastSyncText()
-	parts = append(parts, summaryPart{last, s.tone(lt), 4})
-	switch m.cron {
-	case cronOn:
-		parts = append(parts, summaryPart{"cron on", s.dim, 1})
-	case cronOff:
-		parts = append(parts, summaryPart{"cron off", s.dim, 1})
-	case cronLoading, cronUnknown:
-		parts = append(parts, summaryPart{"cron unknown", s.dim, 1})
 	}
 	return parts
 }

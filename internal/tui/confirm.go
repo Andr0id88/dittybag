@@ -41,6 +41,10 @@ type run struct {
 	err       error // setup failure from Apply
 	res       apply.Result
 	takeover  hint // what `dittybag takeover` would still do
+	// reobserved is set when Apply's end started the observe that the
+	// browse screen shows next; leaving the result screen then waits for
+	// it instead of starting another.
+	reobserved bool
 
 	// The applying screen: one step per planned action, drawn as rows.
 	steps   []step
@@ -203,7 +207,21 @@ func (m Model) applyDone(msg applyDoneMsg) (tea.Model, tea.Cmd) {
 	m.run.ended = m.now()
 	m.run.offset = 0
 	m.mode = modeResult
-	return m.runDoctor(false) // the Health tab shows the machine as it is now
+	// Observe the machine now, while the result is read, so the list is
+	// usually fresh by the time the user goes back to it. Until then the
+	// rows the run touched say checking...
+	if m.d.Observe != nil {
+		m.stale = map[itemKey]bool{}
+		for _, a := range m.run.plan.Actions {
+			if k, ok := actionKey(a); ok {
+				m.stale[k] = true
+			}
+		}
+	}
+	m.run.reobserved = true
+	m, observe := m.refresh()
+	m, doctor := m.runDoctor(false) // the Health tab shows the machine as it is now
+	return m, tea.Batch(observe, doctor)
 }
 
 // cancelRun handles ctrl+c while saving or applying: the first stops after
@@ -249,6 +267,9 @@ func (m Model) updateResult(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.undo, m.redo = nil, nil // the steps were relative to the old selection
 	restore()
 	m.scroll()
+	if m.run.reobserved {
+		return m, nil // observed when Apply finished; loading until it returns
+	}
 	return m.refresh()
 }
 
@@ -288,6 +309,22 @@ func (m Model) pendingRemovals() map[itemKey]bool {
 	add(kindRepo, r.removals.HelmRepos)
 	add(kindPlugin, r.removals.HelmPlugins)
 	return keep
+}
+
+// actionKey is the item an action changes; krew's bootstrap belongs to no
+// row.
+func actionKey(a plan.Action) (itemKey, bool) {
+	switch a.Kind {
+	case plan.InstallCLI, plan.SwitchCLI, plan.MoveAside:
+		return itemKey{kindCLI, a.Name}, true
+	case plan.KrewInstall:
+		return itemKey{kindKrew, a.Name}, true
+	case plan.HelmRepoAdd:
+		return itemKey{kindRepo, a.Name}, true
+	case plan.HelmPluginInstall:
+		return itemKey{kindPlugin, a.Name}, true
+	}
+	return removalKey(a)
 }
 
 // removalKey is the item a removal action belongs to.

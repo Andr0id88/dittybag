@@ -181,8 +181,11 @@ type Model struct {
 	justTicked []string
 	stash      stash
 
-	st          *plan.State // nil until the first Observe returns
-	loading     bool
+	st      *plan.State // nil until the first Observe returns
+	loading bool
+	// stale lists the items the last apply changed while st still predates
+	// it; their rows say checking... until the observe in flight returns.
+	stale       map[itemKey]bool
 	obsSeq      int
 	krewIdx     []krew.IndexEntry
 	krewIdxErr  error
@@ -442,7 +445,7 @@ func (m Model) loadLastSync() tea.Cmd {
 
 // refresh re-observes the machine with the current draft.
 func (m Model) refresh() (Model, tea.Cmd) {
-	m.rowsOK = false
+	m.invalidate() // rows and counts depend on loading
 	m.obsSeq++
 	m.loading = true
 	m.versions = map[string][]version.V{} // the picker fetches releases again
@@ -538,7 +541,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		st := msg.st
 		restore := m.holdCursor()
-		m.st, m.loading = &st, false
+		m.st, m.loading, m.stale = &st, false, nil
 		m.invalidate()
 		restore()
 		m.scroll()
@@ -937,6 +940,25 @@ func (m *Model) tick(k itemKey) {
 	if note != "" {
 		m.setStatus(note, toneAccent)
 	}
+}
+
+// checking reports whether k's status waits for the observe in flight: a
+// CLI ticked whose releases were never fetched (plan.Build would call it
+// unresolvable), or an item the last apply changed. Such an item is neither
+// counted nor an error until the state arrives.
+func (m Model) checking(k itemKey) bool {
+	if !m.loading || m.st == nil {
+		return false
+	}
+	if m.stale[k] {
+		return true
+	}
+	if k.kind != kindCLI {
+		return false
+	}
+	pol, ticked := m.draft.CLIs[k.name]
+	cs := m.st.CLIs[k.name]
+	return ticked && pol.Kind != config.Pin && cs.Err == nil && len(cs.Available) == 0
 }
 
 // checkTicked re-observes when a CLI ticked by this key tracks releases
