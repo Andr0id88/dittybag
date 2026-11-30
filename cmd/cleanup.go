@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
 	"github.com/Andr0id88/dittybag/internal/apply"
@@ -56,10 +57,11 @@ type removal struct {
 	v    version.V
 }
 
-func stdinIsTTY() bool {
-	fi, err := os.Stdin.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
-}
+func stdinIsTTY() bool { return fileIsTerminal(os.Stdin) }
+
+// fileIsTerminal reports whether f is a terminal; /dev/null is a character
+// device but not one.
+func fileIsTerminal(f *os.File) bool { return term.IsTerminal(f.Fd()) }
 
 // confirm prints prompt and reads one line; only y or yes accepts.
 func confirm(in io.Reader, out io.Writer, prompt string) bool {

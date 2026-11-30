@@ -239,3 +239,16 @@ func TestCleanupInterrupted(t *testing.T) {
 		t.Fatalf("code=%d err=%q", code, e.String())
 	}
 }
+
+// /dev/null is a character device but no terminal: confirmation prompts
+// must not treat `dittybag remove x </dev/null` as interactive.
+func TestDevNullIsNotATerminal(t *testing.T) {
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if fileIsTerminal(f) {
+		t.Error("/dev/null counted as a terminal")
+	}
+}
