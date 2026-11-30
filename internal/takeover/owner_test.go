@@ -27,7 +27,7 @@ var notOwned = runner.Result{Stdout: "file /usr/local/bin/kubectl is not owned b
 
 func TestRPMOwner(t *testing.T) {
 	f := &runner.Fake{Results: map[string]runner.Result{
-		`rpm -qf --qf %{NAME}\n /usr/bin/k9s`:            {Stdout: "k9s\n"},
+		`rpm -qf --qf %{NAME}\n /usr/bin/k9s`:           {Stdout: "k9s\n"},
 		`rpm -qf --qf %{NAME}\n /usr/local/bin/kubectl`: notOwned,
 	}}
 	probe := SystemOwner(f, linux, look("rpm", "dnf", "yum"))
@@ -62,7 +62,7 @@ func TestRPMProbeFailureIsUnknown(t *testing.T) {
 
 func TestDpkgOwner(t *testing.T) {
 	f := &runner.Fake{Results: map[string]runner.Result{
-		"dpkg -S /usr/bin/yq":           {Stdout: "diversion by foo from: /usr/bin/yq\nyq:amd64: /usr/bin/yq\n"},
+		"dpkg -S /usr/bin/yq":            {Stdout: "diversion by foo from: /usr/bin/yq\nyq:amd64: /usr/bin/yq\n"},
 		"dpkg -S /usr/local/bin/kubectl": {Stderr: "dpkg-query: no path found matching pattern /usr/local/bin/kubectl\n", Err: &exec.ExitError{}},
 	}}
 	probe := SystemOwner(f, linux, look("dpkg"))
@@ -229,8 +229,8 @@ func TestDpkgFailureAndSeveralOwnersAreUnknown(t *testing.T) {
 
 func TestBrewPrefixFailureStillTriesRPM(t *testing.T) {
 	f := &runner.Fake{Results: map[string]runner.Result{
-		"brew --prefix": {Err: errors.New("brew broke")},
-		`rpm -qf --qf %{NAME}\n /usr/bin/k9s`:          {Stdout: "k9s\n"},
+		"brew --prefix":                                 {Err: errors.New("brew broke")},
+		`rpm -qf --qf %{NAME}\n /usr/bin/k9s`:           {Stdout: "k9s\n"},
 		`rpm -qf --qf %{NAME}\n /usr/local/bin/kubectl`: notOwned,
 	}}
 	probe := SystemOwner(f, linux, look("brew", "rpm", "dnf"))
