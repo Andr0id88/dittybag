@@ -34,6 +34,9 @@ type Deps struct {
 	Catalog   *catalog.Catalog
 	// BinDir is where dittybag installs CLIs, as shown to the user (~ for $HOME).
 	BinDir string
+	// BinDirAbs is the same directory as an absolute path, for copying a
+	// tool's path; "" falls back to BinDir.
+	BinDirAbs string
 	// Apply runs a plan under the sync lock. The error is apply.ErrLocked or
 	// a setup failure; per-action failures are in the Result. Call it only
 	// after SaveConfig: it resolves helm and krew from the last saved config.
@@ -56,6 +59,13 @@ type Deps struct {
 	// wrapping exec.ErrNotFound (no crontab command) leaves cron out of the
 	// header; nil does too.
 	CronStatus func(ctx context.Context) (installed bool, err error)
+	// Open opens a URL in the browser through the guarded runner; an error
+	// (no opener, no display) makes the TUI show and copy the URL instead.
+	// nil always falls back.
+	Open func(ctx context.Context, url string) error
+	// Mouse turns on mouse reporting (clicks and the wheel). The command
+	// sets it unless --no-mouse or DITTYBAG_NO_MOUSE is given.
+	Mouse bool
 }
 
 // mode is the screen the model is on.
@@ -144,7 +154,14 @@ type Model struct {
 	rowsBuf []row
 	rowsTab int
 	rowsOK  bool
-	helpOff int // help scroll
+	// counts caches applyCounts (a plan.Build) between changes to the
+	// draft, the removals or the state; countsOK is false after any.
+	counts   applyCount
+	countsOK bool
+	helpOff  int // help scroll
+
+	undo, redo []snapshot // selection changes of this session, newest last
+	saving     bool       // w is writing the config
 
 	tab    int
 	cursor [numTabs]int
@@ -376,7 +393,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	nm, cmd := m.update(msg)
 	out := nm.(Model)
 	out.cacheRows()
+	if !out.countsOK {
+		out.counts, out.countsOK = out.computeCounts(), true
+	}
 	return out, cmd
+}
+
+// invalidate marks everything derived from the draft, the removals and the
+// state as stale: the rows and the apply counts. Every change to those calls
+// it; a stale row would make a key act on the wrong item.
+func (m *Model) invalidate() {
+	m.rowsOK = false
+	m.countsOK = false
 }
 
 // cacheRows stores the current tab's visible rows for the render.
@@ -439,6 +467,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		st := msg.st
 		restore := m.holdCursor()
 		m.st, m.loading = &st, false
+		m.invalidate()
 		restore()
 		m.scroll()
 		return m.checkTicked() // CLIs ticked while this observe ran
@@ -451,6 +480,17 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.waitRun()
 	case applyDoneMsg:
 		return m.applyDone(msg)
+	case writtenMsg:
+		return m.gotWritten(msg)
+	case openedMsg:
+		return m.gotOpened(msg)
+	case tea.MouseWheelMsg:
+		return m.wheel(msg)
+	case tea.MouseClickMsg:
+		if m.mode == modeBrowse {
+			return m.click(msg)
+		}
+		return m, nil
 	case krewIndexMsg:
 		restore := m.holdCursor()
 		m.krewIdx, m.krewIdxErr, m.krewIdxDone = msg.entries, msg.err, true
@@ -525,6 +565,11 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) updateBrowse(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.status = ""
+	if t, ok := tabKey(msg.String()); ok {
+		m.tab = t
+		m.scroll()
+		return m, nil
+	}
 	switch msg.String() {
 	case "q":
 		if m.dirty() && m.edited() {
@@ -536,8 +581,6 @@ func (m Model) updateBrowse(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.tab = (m.tab + 1) % numTabs
 	case "shift+tab", "left", "h":
 		m.tab = (m.tab + numTabs - 1) % numTabs
-	case "1", "2", "3", "4":
-		m.tab = int(msg.String()[0] - '1')
 	case "down", "j":
 		m.move(1)
 	case "up", "k":
@@ -551,11 +594,31 @@ func (m Model) updateBrowse(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "end", "G":
 		m.move(1 << 30)
 	case "space", "x":
-		m.toggle()
+		before := m.snap()
+		label := m.toggle()
+		m.record(before, label)
 		m.scroll()
 		return m.checkTicked()
 	case "p":
 		return m.cyclePolicy()
+	case "u":
+		return m.bumpOne()
+	case "U":
+		return m.bumpAll()
+	case "A":
+		return m.selectAll(true)
+	case "N":
+		return m.selectAll(false)
+	case "ctrl+z":
+		return m.undoStep()
+	case "ctrl+y":
+		return m.redoStep()
+	case "c":
+		return m.copySelected()
+	case "o":
+		return m.openSelected()
+	case "w":
+		return m.write()
 	case "a":
 		if m.tab == tabRepos || m.tab == tabPlugins {
 			return m.openAdd()
@@ -580,13 +643,22 @@ func (m Model) updateBrowse(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.refresh()
 	case "s":
 		return m.startApply()
-	case "enter":
+	case "enter", "v":
 		if m.tab == tabCLIs {
 			return m.openPicker()
 		}
 	}
 	m.scroll()
 	return m, nil
+}
+
+// tabKey maps the number keys 1 to numTabs to a tab.
+func tabKey(k string) (int, bool) {
+	if len(k) != 1 || k[0] < '1' || k[0] > '9' {
+		return 0, false
+	}
+	t := int(k[0] - '1')
+	return t, t < numTabs
 }
 
 func (m Model) updateFilter(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -680,21 +752,23 @@ func (m *Model) scroll() {
 	m.offset[m.tab] = max(0, min(off, len(ents)-h))
 }
 
-// toggle ticks or unticks the row under the cursor.
-func (m *Model) toggle() {
+// toggle ticks or unticks the row under the cursor and names what it did
+// for undo.
+func (m *Model) toggle() string {
 	r, ok := m.currentRow()
 	if !ok {
-		return
+		return ""
 	}
 	if r.ticked {
 		m.untick(r.key)
-		return
+		return "untick " + r.name
 	}
 	m.tick(r.key)
+	return "tick " + r.name
 }
 
 func (m *Model) untick(k itemKey) {
-	m.rowsOK = false
+	m.invalidate()
 	d := m.draft
 	switch k.kind {
 	case kindCLI:
@@ -721,7 +795,7 @@ func (m *Model) untick(k itemKey) {
 // tick adds k to the draft, restoring its earlier entry if it had one, and
 // ticks what it depends on.
 func (m *Model) tick(k itemKey) {
-	m.rowsOK = false
+	m.invalidate()
 	d := m.draft
 	delete(m.unticked, k)
 	var note string
@@ -808,8 +882,10 @@ func (m Model) cyclePolicy() (tea.Model, tea.Cmd) {
 		m.setStatus(r.name+" has no active version to pin yet", toneDim)
 		return m, nil
 	}
+	before := m.snap()
 	m.draft.CLIs[r.name] = next
-	m.rowsOK = false
+	m.invalidate()
+	m.record(before, "policy of "+r.name)
 	// A pinned tool's releases were never fetched; look them up now.
 	if next.Kind != config.Pin && len(cs.Available) == 0 && m.st != nil && cs.Err == nil {
 		return m.refresh()

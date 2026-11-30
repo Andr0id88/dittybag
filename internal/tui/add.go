@@ -166,6 +166,7 @@ func (m Model) submitAdd() (tea.Model, tea.Cmd) {
 	}
 	name, u := m.add.values()
 	k := itemKey{m.add.kind, name}
+	before := m.snap()
 	if k.kind == kindRepo {
 		m.stash.repos[name] = u
 	} else {
@@ -174,6 +175,7 @@ func (m Model) submitAdd() (tea.Model, tea.Cmd) {
 	m.status = ""
 	m.tick(k)
 	what := map[kind]string{kindRepo: "helm repo", kindPlugin: "helm plugin"}[k.kind]
+	m.record(before, fmt.Sprintf("add %s %s", what, name))
 	msg := fmt.Sprintf("added %s %s", what, name)
 	if m.status != "" {
 		msg += "; " + m.status
@@ -181,6 +183,7 @@ func (m Model) submitAdd() (tea.Model, tea.Cmd) {
 	m.setStatus(msg, toneAccent)
 	m.mode = modeBrowse
 	m.filter[m.tab] = ""
+	m.invalidate()
 	for i, r := range m.visibleRows() {
 		if r.key == k {
 			m.cursor[m.tab] = i

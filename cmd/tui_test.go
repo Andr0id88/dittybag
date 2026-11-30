@@ -200,3 +200,69 @@ func TestTUIVersion(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestBrowserOpener(t *testing.T) {
+	env := func(kv ...string) func(string) string {
+		m := map[string]string{}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return func(k string) string { return m[k] }
+	}
+	look := func(name string) (string, error) { return "/usr/bin/" + name, nil }
+	const u = "https://helm.sh"
+
+	// Linux with a display: xdg-open through the runner.
+	f := &runner.Fake{Results: map[string]runner.Result{"xdg-open " + u: {}}}
+	if err := browserOpener(f, "linux", env("WAYLAND_DISPLAY", "wayland-0"), look)(context.Background(), u); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Calls) != 1 || f.Calls[0] != "xdg-open "+u {
+		t.Fatalf("calls %v", f.Calls)
+	}
+	// macOS: open.
+	f = &runner.Fake{Results: map[string]runner.Result{"open " + u: {}}}
+	if err := browserOpener(f, "darwin", env(), look)(context.Background(), u); err != nil || len(f.Calls) != 1 {
+		t.Fatalf("darwin: %v %v", err, f.Calls)
+	}
+	// No display (over SSH), no opener, another OS, or not a web URL:
+	// an error and nothing run.
+	f = &runner.Fake{}
+	for name, open := range map[string]func(context.Context, string) error{
+		"no display": browserOpener(f, "linux", env("SSH_CONNECTION", "x"), look),
+		"no opener": browserOpener(f, "linux", env("DISPLAY", ":0"), func(string) (string, error) {
+			return "", errors.New("not found")
+		}),
+		"windows": browserOpener(f, "windows", env(), look),
+	} {
+		if err := open(context.Background(), u); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	if err := browserOpener(f, "linux", env("DISPLAY", ":0"), look)(context.Background(), "file:///etc/passwd"); err == nil {
+		t.Error("opened a file URL")
+	}
+	if len(f.Calls) != 0 {
+		t.Fatalf("ran %v", f.Calls)
+	}
+}
+
+func TestMouseSetting(t *testing.T) {
+	for _, c := range []struct {
+		flag bool
+		env  string
+		want bool
+	}{
+		{false, "", true},
+		{true, "", false},
+		{false, "1", false},
+		{false, "0", true},
+	} {
+		if got := mouseOn(c.flag, func(string) string { return c.env }); got != c.want {
+			t.Errorf("flag %v env %q: %v", c.flag, c.env, got)
+		}
+	}
+	if newRootCmd(BuildInfo{}).Flags().Lookup("no-mouse") == nil {
+		t.Fatal("no --no-mouse flag")
+	}
+}

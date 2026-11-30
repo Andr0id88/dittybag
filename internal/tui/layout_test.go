@@ -678,6 +678,9 @@ func TestRowsCacheInvalidated(t *testing.T) {
 		if got, want := m.visibleRows(), m.filtered(m.tab); !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: cached rows stale:\n%v\nwant\n%v", what, got, want)
 		}
+		if !m.countsOK || m.counts != m.computeCounts() {
+			t.Fatalf("%s: cached apply counts stale: %+v ok %v, want %+v", what, m.counts, m.countsOK, m.computeCounts())
+		}
 	}
 	m := newTestModel(t, d, st)
 	check("start", m)
@@ -694,13 +697,44 @@ func TestRowsCacheInvalidated(t *testing.T) {
 	st.CLIs["argocd"] = plan.CLIState{System: &plan.SystemCopy{Path: "/usr/bin/argocd"}}
 	m = update(t, press(t, m, "shift+tab"), stateMsg{seq: m.obsSeq, st: st})
 	check("state", m)
+	// Every key that edits the selection.
+	// kubectl gets a newer patch so u and U change the plan.
+	k := st.CLIs["kubectl"]
+	k.Available = []version.V{mustV(t, "1.34.5"), mustV(t, "1.34.2")}
+	st.CLIs["kubectl"] = k
+	m = update(t, m, stateMsg{seq: m.obsSeq, st: st})
+	for _, k := range []string{"u", "ctrl+z", "U", "ctrl+z", "ctrl+y", "A", "N"} {
+		m = moveTo(t, m, "kubectl")
+		before := m.computeCounts()
+		m = press(t, m, k)
+		if m.computeCounts() == before {
+			t.Fatalf("%s did not change the plan; the check proves nothing", k)
+		}
+		check(k, m)
+	}
+	m = update(t, m, tea.MouseClickMsg{X: m.layout().list.x + 2, Y: m.layout().rows.y + 1, Button: tea.MouseLeft})
+	check("marker click", m)
+	m = update(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	check("wheel", m)
+	f := &fakes{}
+	m.d = f.deps(m.d)
+	m = pressDrive(t, m, "w")
+	check("save", m)
+	m = press(t, moveTo(t, m, "kubectl"), "enter", "enter")
+	check("picker pin", m)
+	m = press(t, m, "3")
+	check("number key", m)
+	m = typeText(t, press(t, m, "a"), "x")
+	m = typeText(t, press(t, m, "tab"), "https://x.example")
+	m = press(t, m, "enter")
+	check("add", m)
 }
 
 func TestHelpFitsSmallWindows(t *testing.T) {
 	d, st := kubectlInstalled(t)
 	m := press(t, resize(t, newTestModel(t, d, st), 60, 15), "?")
 	seen := plain(view(m))
-	for range 20 {
+	for range 40 {
 		m = press(t, m, "j")
 		if m.mode != modeHelp {
 			t.Fatal("j closed the help")

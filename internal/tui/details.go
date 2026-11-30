@@ -217,6 +217,10 @@ func (m Model) updateDetails(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "i", "q", "enter":
 		m.mode = modeBrowse
+	case "o":
+		return m.openSelected()
+	case "c":
+		return m.copySelected()
 	case "down", "j":
 		m.move(1)
 	case "up", "k":

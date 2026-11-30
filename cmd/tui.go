@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -23,6 +24,7 @@ import (
 	"github.com/Andr0id88/dittybag/internal/krew"
 	"github.com/Andr0id88/dittybag/internal/plan"
 	"github.com/Andr0id88/dittybag/internal/probe"
+	"github.com/Andr0id88/dittybag/internal/runner"
 	"github.com/Andr0id88/dittybag/internal/tui"
 	"github.com/Andr0id88/dittybag/internal/version"
 )
@@ -66,12 +68,54 @@ func runTUI(cmd *cobra.Command, v BuildInfo) error {
 	}
 	td := tuiDeps(ctx, d, firstRun, adopted)
 	td.Version = tuiVersion(v)
+	noMouse, _ := cmd.Flags().GetBool("no-mouse")
+	td.Mouse = mouseOn(noMouse, os.Getenv)
+	td.Open = browserOpener(d.runner(), runtime.GOOS, os.Getenv, d.lookPath())
 	if _, err := tea.NewProgram(tui.New(td), tea.WithContext(ctx)).Run(); err != nil &&
 		!errors.Is(err, tea.ErrProgramKilled) {
 		fmt.Fprintln(stderr, "dittybag:", err)
 		return exitError{exitFailed}
 	}
 	return nil
+}
+
+// mouseOn reports whether the TUI reports the mouse: on unless --no-mouse
+// or DITTYBAG_NO_MOUSE (any value but 0) turns it off for terminals whose
+// text selection it would take over.
+func mouseOn(noMouse bool, getenv func(string) string) bool {
+	if noMouse {
+		return false
+	}
+	v := getenv("DITTYBAG_NO_MOUSE")
+	return v == "" || v == "0"
+}
+
+// browserOpener opens a web URL with xdg-open (Linux and the BSDs, only with
+// a display) or open (macOS), through the guarded runner. Any other case is
+// an error, and the TUI shows and copies the URL instead.
+func browserOpener(r runner.Runner, goos string, getenv func(string) string, look func(string) (string, error)) func(context.Context, string) error {
+	return func(ctx context.Context, u string) error {
+		if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
+			return fmt.Errorf("not a web address: %s", u)
+		}
+		name := "xdg-open"
+		switch goos {
+		case "darwin":
+			name = "open"
+		case "linux", "freebsd", "openbsd", "netbsd", "dragonfly":
+			if getenv("DISPLAY") == "" && getenv("WAYLAND_DISPLAY") == "" {
+				return errors.New("no display to open a browser on")
+			}
+		default:
+			return fmt.Errorf("opening a browser is not supported on %s", goos)
+		}
+		bin, err := look(name)
+		if err != nil {
+			return fmt.Errorf("%s not found: %w", name, err)
+		}
+		_, _, err = r.Run(ctx, nil, bin, u)
+		return err
+	}
 }
 
 // tuiVersion is the version the TUI header shows, from the same build info
@@ -200,7 +244,8 @@ func tuiDeps(ctx context.Context, d *Deps, firstRun bool, adopted []string) tui.
 	return tui.Deps{
 		Context: ctx,
 		Config:  d.Cfg, FirstRun: firstRun, Adopted: adopted, Catalog: d.Catalog,
-		BinDir: tildePath(d.Paths.Bin, d.Paths.Home),
+		BinDir:    tildePath(d.Paths.Bin, d.Paths.Home),
+		BinDirAbs: d.Paths.Bin,
 		Observe: func(ctx context.Context, cfg *config.Config) plan.State {
 			dd := d.withConfig(cfg)
 			sys := &plan.SystemProbe{R: dd.runner(), LookPath: dd.sysLookPath()}

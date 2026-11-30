@@ -33,6 +33,12 @@ type layout struct {
 	nameW         int
 	colW          []int
 	msgY, keysY   int
+	// tabsY is the line of the tab labels; tabs are where each label is
+	// drawn (fewer than numTabs when they do not all fit) and tabLabels
+	// the labels themselves.
+	tabsY     int
+	tabs      []rect
+	tabLabels []string
 }
 
 // listMode reports whether the mode shows the tab's table.
@@ -85,6 +91,8 @@ func (m Model) layout() layout {
 		l.list.w = l.body.w - dw - 1
 		l.details = rect{x: l.list.x + l.list.w + 1, y: l.body.y, w: dw, h: l.body.h}
 	}
+	l.tabsY = 1
+	l.tabLabels, l.tabs = m.tabSpans(l)
 	if !m.listMode() {
 		return l
 	}

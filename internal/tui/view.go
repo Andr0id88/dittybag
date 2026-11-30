@@ -40,15 +40,32 @@ func ago(d time.Duration) string {
 	return fmt.Sprintf("%dd ago", int(d.Hours()/24))
 }
 
-// applyCounts is what apply would do now, counted from the planner's
-// actions: CLIs to install (nothing managed yet) or update (a managed version
-// exists), CLIs removed (once per tool), and krew plugins, helm repos and
-// helm plugins installed or removed, and the plan's errors (the confirm
-// screen opens for those too). ok is false until the state is known.
+// applyCount is what apply would do now; see computeCounts.
+type applyCount struct {
+	install, update, remove, errs int
+	ok                            bool
+}
+
+// applyCounts is the cached applyCount, computed fresh when the cache is
+// stale.
 func (m Model) applyCounts() (install, update, remove, errs int, ok bool) {
-	if m.st == nil {
-		return 0, 0, 0, 0, false
+	c := m.counts
+	if !m.countsOK {
+		c = m.computeCounts()
 	}
+	return c.install, c.update, c.remove, c.errs, c.ok
+}
+
+// computeCounts counts the planner's actions: CLIs to install (nothing
+// managed yet) or update (a managed version exists), CLIs removed (once per
+// tool), and krew plugins, helm repos and helm plugins installed or removed,
+// and the plan's errors (the confirm screen opens for those too). ok is
+// false until the state is known.
+func (m Model) computeCounts() applyCount {
+	if m.st == nil {
+		return applyCount{}
+	}
+	var install, update, remove int
 	p := plan.Build(m.draft, *m.st, plan.Apply, m.Removals())
 	changed, removed := map[string]bool{}, map[string]bool{}
 	for _, a := range p.Actions {
@@ -80,7 +97,7 @@ func (m Model) applyCounts() (install, update, remove, errs int, ok bool) {
 			remove++
 		}
 	}
-	return install, update, remove, len(p.Errors), true
+	return applyCount{install, update, remove, len(p.Errors), true}
 }
 
 func (m Model) tabCount(tab int) int {
@@ -182,6 +199,9 @@ func (m Model) View() tea.View {
 	}
 	v := tea.NewView(strings.Join(lines, "\n"))
 	v.AltScreen = true
+	if m.d.Mouse {
+		v.MouseMode = tea.MouseModeCellMotion // no events on plain movement
+	}
 	v.WindowTitle = "dittybag"
 	return v
 }
@@ -195,7 +215,7 @@ func (m Model) screenLines() []string {
 	if l.framed {
 		lines = append(lines, m.topBorder(l))
 	} else {
-		lines = append(lines, m.tabsLine(), m.tabRule())
+		lines = append(lines, m.tabsLine(l), m.tabRule(l))
 	}
 	lines = append(lines, m.bodyLines(l)...)
 	return append(lines, m.bottomRule(l), m.messageLine(), m.keyBar())
@@ -337,12 +357,22 @@ func (l layout) sepX() int {
 	return l.details.x - 1
 }
 
-// topBorder is the panel's top edge with the tabs drawn into it.
-func (m Model) topBorder(l layout) string {
-	s := m.sty
+// tabSpans lays out the tab labels: in the top border when framed (full
+// names, else short ones, else short ones without counts, ending before the
+// details separator so its tee is drawn), else on their own line.
+func (m Model) tabSpans(l layout) (labels []string, spans []rect) {
 	w := l.width
-	// The tabs end before the details separator so its tee is drawn: full
-	// names, else short ones, else short ones without counts.
+	if !l.framed {
+		x := 1
+		for i, name := range m.tabNamesFor(m.width-2, 1) {
+			label := m.tabLabel(i, name)
+			lw := lipgloss.Width(label)
+			labels = append(labels, label)
+			spans = append(spans, rect{x: x, y: l.tabsY, w: lw, h: 1})
+			x += lw + 1
+		}
+		return labels, spans
+	}
 	limit := w - 2
 	if sx := l.sepX(); sx > 0 {
 		limit = sx
@@ -365,8 +395,6 @@ func (m Model) topBorder(l layout) string {
 			break
 		}
 	}
-	var b strings.Builder
-	b.WriteString(s.rule.Render("╭"))
 	x := 1
 	for i, name := range pick.names {
 		label := m.tabLabelN(i, name, pick.count)
@@ -375,14 +403,31 @@ func (m Model) topBorder(l layout) string {
 			if x+2+lw > w-2 {
 				break
 			}
-			b.WriteString(s.rule.Render("──"))
 			x += 2
 		}
 		if x+lw > w-2 {
 			break
 		}
-		b.WriteString(label)
+		labels = append(labels, label)
+		spans = append(spans, rect{x: x, y: l.tabsY, w: lw, h: 1})
 		x += lw
+	}
+	return labels, spans
+}
+
+// topBorder is the panel's top edge with the tabs drawn into it.
+func (m Model) topBorder(l layout) string {
+	s := m.sty
+	w := l.width
+	var b strings.Builder
+	b.WriteString(s.rule.Render("╭"))
+	x := 1
+	for i, label := range l.tabLabels {
+		if i > 0 {
+			b.WriteString(s.rule.Render("──"))
+		}
+		b.WriteString(label)
+		x = l.tabs[i].x + l.tabs[i].w
 	}
 	b.WriteString(m.junction(w-1-x, x, l.sepX(), "┬"))
 	b.WriteString(s.rule.Render("╮"))
@@ -390,26 +435,22 @@ func (m Model) topBorder(l layout) string {
 }
 
 // tabsLine is the unframed tab bar.
-func (m Model) tabsLine() string {
+func (m Model) tabsLine(l layout) string {
 	var b strings.Builder
 	b.WriteString(" ")
-	for i, name := range m.tabNamesFor(m.width-2, 1) {
-		b.WriteString(m.tabLabel(i, name) + " ")
+	for _, label := range l.tabLabels {
+		b.WriteString(label + " ")
 	}
 	return b.String()
 }
 
 // tabRule is the unframed rule under the tabs, accented under the active
 // one.
-func (m Model) tabRule() string {
+func (m Model) tabRule(l layout) string {
 	s := m.sty
 	w := max(1, m.width)
-	x := 1
-	names := m.tabNamesFor(m.width-2, 1)
-	for i := 0; i < m.tab; i++ {
-		x += lipgloss.Width(m.tabLabel(i, names[i])) + 1
-	}
-	aw := lipgloss.Width(m.tabLabel(m.tab, names[m.tab]))
+	at := l.tabs[m.tab]
+	x, aw := at.x, at.w
 	if x >= w {
 		return s.rule.Render(strings.Repeat("─", w))
 	}
@@ -647,6 +688,9 @@ func (m Model) keyItems() []keyItem {
 			if r.ticked {
 				out = append(out, keyItem{"p", "policy", false})
 			}
+			if m.bump(r.name).changed {
+				out = append(out, keyItem{"u", "update", false})
+			}
 		}
 	case tabRepos, tabPlugins:
 		out = append(out, keyItem{"a", "add", false})
@@ -657,6 +701,9 @@ func (m Model) keyItems() []keyItem {
 		out = append(out, keyItem{"s", "apply", true})
 	case !known || inst+upd+rm+errs > 0:
 		out = append(out, keyItem{"s", "apply", false})
+	}
+	if len(m.undo) > 0 {
+		out = append(out, keyItem{"ctrl+z", "undo", false})
 	}
 	if ok && !m.wide() {
 		out = append(out, keyItem{"i", "details", false})
@@ -688,17 +735,37 @@ func (m Model) keyBar() string {
 	if m.mode == modeBrowse {
 		tail = []string{render(keyItem{"?", "help", false})}
 	}
-	for n := len(items); n >= 0; n-- {
+	for {
 		var parts []string
-		for _, it := range items[:n] {
+		for _, it := range items {
 			parts = append(parts, render(it))
 		}
 		line := " " + m.sep(append(parts, tail...))
 		if lipgloss.Width(line) <= w {
 			return line
 		}
+		if len(items) == 0 {
+			return ""
+		}
+		// Drop the least important key, the last of equals; outside browse
+		// that is simply the last one.
+		drop := len(items) - 1
+		if m.mode == modeBrowse {
+			for i, it := range items {
+				if browsePrio[it.key] >= browsePrio[items[drop].key] {
+					drop = i
+				}
+			}
+		}
+		items = slices.Delete(slices.Clone(items), drop, drop+1)
 	}
-	return ""
+}
+
+// browsePrio orders the browse keys for a narrow key bar: the highest
+// number gives way first.
+var browsePrio = map[string]int{
+	"space": 1, "s": 1, "a": 2, "esc": 2, "ctrl+z": 2,
+	"enter": 3, "u": 3, "p": 4, "i": 5, "/": 6, "r": 7, "tab": 8, "q": 9,
 }
 
 // helpGroup is a titled set of keys on the help screen.
@@ -707,32 +774,44 @@ type helpGroup struct {
 	keys  [][2]string
 }
 
+// helpGroups are the help screen's groups; the first helpLeft groups form
+// the left column.
 var helpGroups = []helpGroup{
 	{"Move", [][2]string{
 		{"j k  ↑ ↓", "move"},
 		{"g G", "first, last row"},
 		{"pgup pgdn", "page (ctrl+u, ctrl+d)"},
 		{fmt.Sprintf("tab 1-%d", numTabs), "switch tab (h, l)"},
+		{"mouse", "click row or tab, wheel"},
 	}},
 	{"Select", [][2]string{
 		{"space", "tick or untick (x)"},
-		{"enter", "pick an exact version"},
+		{"A N", "tick, untick all shown"},
+		{"enter v", "pick an exact version"},
 		{"p", "cycle pin, minor, latest"},
+		{"u U", "update in major (U: all)"},
 		{"a", "add a helm repo or plugin"},
 	}},
 	{"View", [][2]string{
 		{"/", "filter; esc clears"},
 		{"i", "details of the row"},
+		{"o", "open its web page"},
+		{"c", "copy path or URL"},
 		{"r", "check versions again"},
 	}},
 	{"Apply", [][2]string{
 		{"s", "review and apply"},
+		{"w", "save, install nothing"},
 	}},
 	{"Other", [][2]string{
+		{"ctrl+z", "undo"},
+		{"ctrl+y", "redo"},
 		{"q", "quit"},
 		{"?", "this help"},
 	}},
 }
+
+const helpLeft = 2
 
 // helpColW is the width of one help column.
 const helpColW = 40
@@ -742,19 +821,22 @@ const helpColW = 40
 func (m Model) helpLines(w int) []string {
 	s := m.sty
 	const keyW = 11
-	group := func(g helpGroup) []string {
-		out := []string{" " + s.section.Render(g.title)}
-		for _, k := range g.keys {
-			out = append(out, "  "+s.key.Render(pad(k[0], keyW))+s.dim.Render(truncate(k[1], max(1, w-keyW-2))))
+	group := func(col []string, g helpGroup) []string {
+		if len(col) > 0 {
+			col = append(col, "") // a blank line between groups
 		}
-		return append(out, "")
+		col = append(col, " "+s.section.Render(g.title))
+		for _, k := range g.keys {
+			col = append(col, "  "+s.key.Render(pad(k[0], keyW))+s.dim.Render(truncate(k[1], max(1, w-keyW-2))))
+		}
+		return col
 	}
 	var leftCol, rightCol []string
 	for i, g := range helpGroups {
-		if i < 2 {
-			leftCol = append(leftCol, group(g)...)
+		if i < helpLeft {
+			leftCol = group(leftCol, g)
 		} else {
-			rightCol = append(rightCol, group(g)...)
+			rightCol = group(rightCol, g)
 		}
 	}
 	out := []string{""}
@@ -771,9 +853,11 @@ func (m Model) helpLines(w int) []string {
 		}
 	} else {
 		out = append(out, leftCol...)
+		out = append(out, "")
 		out = append(out, rightCol...)
 	}
-	note := "Nothing changes until you press s and confirm. Unticking something installed removes it on apply."
+	out = append(out, "")
+	note := "Nothing changes until s and y. Unticking installed items removes them."
 	for _, l := range wrapLines(s.dim, note, max(10, w-2), 3) {
 		out = append(out, " "+l)
 	}

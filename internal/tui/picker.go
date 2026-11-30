@@ -221,12 +221,14 @@ func (m Model) updatePicker(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 // pin ticks the CLI if needed and pins it to v.
 func (m Model) pin(tool string, v version.V) Model {
+	before := m.snap()
 	if _, ok := m.draft.CLIs[tool]; !ok {
 		m.tick(itemKey{kindCLI, tool})
 		m.justTicked = nil // a pin needs no release lookup
 	}
 	m.draft.CLIs[tool] = config.Policy{Kind: config.Pin, Pin: v}
-	m.rowsOK = false
+	m.invalidate()
+	m.record(before, fmt.Sprintf("pin %s %s", tool, v))
 	m.setStatus(fmt.Sprintf("%s pinned to %s", tool, v), toneAccent)
 	m.mode = modeBrowse
 	return m

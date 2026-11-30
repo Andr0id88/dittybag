@@ -99,6 +99,11 @@ func (m *Model) scrollPage(k string, n int) {
 	m.run.offset = max(0, min(m.run.offset+step, n-h))
 }
 
+// scrollBy moves the confirm or result screen by d lines.
+func (m *Model) scrollBy(d, n int) {
+	m.run.offset = max(0, min(m.run.offset+d, n-m.bodyHeight()))
+}
+
 // gotSaved runs the plan once the config is on disk: Apply resolves helm and
 // krew from the saved config.
 func (m Model) gotSaved(msg savedMsg) (tea.Model, tea.Cmd) {
@@ -192,6 +197,8 @@ func (m Model) updateResult(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	restore := m.holdCursor()
 	m.draft = cloneConfig(m.saved)
 	m.unticked = m.pendingRemovals()
+	m.invalidate()
+	m.undo, m.redo = nil, nil // the steps were relative to the old selection
 	restore()
 	m.scroll()
 	return m.refresh()
