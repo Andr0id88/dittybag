@@ -449,8 +449,8 @@ func TestFirstRunBanner(t *testing.T) {
 	if !strings.Contains(v, "First run: found 1 CLI and 1 krew plugin on this machine. Nothing changes until you press s.") {
 		t.Fatalf("no first-run banner:\n%s", view(m))
 	}
-	if !strings.Contains(view(m), "adopted") {
-		t.Fatalf("adopted rows not labelled:\n%s", view(m))
+	if strings.Contains(view(m), "adopted") {
+		t.Fatalf("rows still carry an adopted label:\n%s", view(m))
 	}
 }
 
@@ -552,7 +552,7 @@ func TestViewFitsWindow(t *testing.T) {
 		}
 	}
 
-	// First run with an adopted system copy: fits, and "adopted" stays visible.
+	// First run with an adopted system copy: fits, with no adopted label.
 	sd, sst := systemState(t)
 	v := plain(view(newTestModel(t, sd, sst)))
 	lines := strings.Split(v, "\n")
@@ -564,8 +564,8 @@ func TestViewFitsWindow(t *testing.T) {
 			t.Fatalf("first run: line width %d: %q", w, l)
 		}
 	}
-	if !strings.Contains(v, "adopted") {
-		t.Fatalf("first run: adopted label clipped at 80x24:\n%s", v)
+	if strings.Contains(v, "adopted") || !strings.Contains(v, "will install 3.19.2") {
+		t.Fatalf("first run at 80x24:\n%s", v)
 	}
 }
 
@@ -812,9 +812,9 @@ func kubectlState(t *testing.T) plan.CLIState {
 	return plan.CLIState{Installed: []version.V{v}, Active: &v}
 }
 
-// At 80 columns a long "will install" status gives up the bin dir so the
-// adopted label stays visible.
-func TestAdoptedVisibleAt80(t *testing.T) {
+// The "will install" status shows the bin dir when it fits and falls back to
+// the short form on narrow terminals; rows carry no adopted label.
+func TestWillInstallStatusWidths(t *testing.T) {
 	d, st := systemState(t)
 	m := newTestModel(t, d, st)
 	var line string
@@ -823,11 +823,17 @@ func TestAdoptedVisibleAt80(t *testing.T) {
 			line = l
 		}
 	}
-	if !strings.Contains(line, "will install 3.19.2") || !strings.Contains(line, "adopted") {
+	if !strings.Contains(line, "will install 3.19.2 to ~/.local/bin") || strings.Contains(line, "adopted") {
 		t.Fatalf("helm row at 80 cols: %q", line)
 	}
-	m = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 30})
-	if v := plain(view(m)); !strings.Contains(v, "will install 3.19.2 to ~/.local/bin  adopted") {
-		t.Fatalf("wide:\n%s", v)
+	m = update(t, m, tea.WindowSizeMsg{Width: 70, Height: 24})
+	line = ""
+	for _, l := range strings.Split(plain(view(m)), "\n") {
+		if strings.Contains(l, " helm ") {
+			line = l
+		}
+	}
+	if !strings.Contains(line, "will install 3.19.2") || strings.Contains(line, "to ~/") {
+		t.Fatalf("helm row at 70 cols: %q", line)
 	}
 }

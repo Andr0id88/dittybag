@@ -95,7 +95,6 @@ type Model struct {
 	initial *config.Config // the selection the session started with (row order)
 	draft   *config.Config // the working selection
 
-	adopted  map[itemKey]bool
 	unticked map[itemKey]bool // unticked this session; removed on apply if installed
 	// justTicked lists CLIs ticked by the current key, to look up releases.
 	justTicked []string
@@ -140,7 +139,6 @@ func New(d Deps) Model {
 		initial:  cloneConfig(cfg),
 		draft:    cloneConfig(cfg),
 		saved:    cloneConfig(cfg),
-		adopted:  map[itemKey]bool{},
 		unticked: map[itemKey]bool{},
 		versions: map[string][]version.V{},
 		stash:    stash{clis: map[string]config.Policy{}, repos: map[string]string{}, plugins: map[string]string{}},
@@ -154,13 +152,6 @@ func New(d Deps) Model {
 	}
 	if d.FirstRun {
 		m.saved = cloneConfig(&config.Config{Version: 1, BinDir: cfg.BinDir})
-	}
-	for _, a := range d.Adopted {
-		prefix, name, _ := strings.Cut(a, ":")
-		k, ok := map[string]kind{"cli": kindCLI, "krew": kindKrew, "helm-repo": kindRepo, "helm-plugin": kindPlugin}[prefix]
-		if ok {
-			m.adopted[itemKey{k, name}] = true
-		}
 	}
 	m.input = textinput.New()
 	m.input.Prompt = "/ "

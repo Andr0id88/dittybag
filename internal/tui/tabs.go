@@ -70,13 +70,12 @@ func (s styles) tone(t tone) lipgloss.Style {
 	return s.text
 }
 
-// cell is one column of a row. suffix is drawn dim after text. short, if
-// set, replaces text when text and suffix do not both fit but short does.
+// cell is one column of a row. short, if set, replaces text when text does
+// not fit the column but short does.
 type cell struct {
-	text   string
-	tone   tone
-	suffix string
-	short  string
+	text  string
+	tone  tone
+	short string
 }
 
 // row is one line of a tab.
@@ -175,13 +174,6 @@ func (m Model) rows(tab int) []row {
 	return m.pluginRows()
 }
 
-func (m Model) adoptedSuffix(k itemKey) string {
-	if m.adopted[k] {
-		return "adopted"
-	}
-	return ""
-}
-
 func (m Model) cliRows() []row {
 	names := map[string]bool{}
 	desc := map[string]string{}
@@ -202,7 +194,6 @@ func (m Model) cliRows() []row {
 			policy = cell{text: policyLabel(pol), tone: toneText}
 		}
 		st := m.cliStatus(k, pol, ticked, cs)
-		st.suffix = m.adoptedSuffix(k)
 		out = append(out, row{
 			key: k, name: name, ticked: ticked, desc: desc[name],
 			cells: []cell{policy, {text: installedLabel(cs), tone: toneDim}, st},
@@ -322,7 +313,6 @@ func (m Model) krewRows() []row {
 		default:
 			st = cell{text: "not installed", tone: toneText}
 		}
-		st.suffix = m.adoptedSuffix(k)
 		out = append(out, row{
 			key: k, name: name, ticked: ticked, desc: desc[name],
 			cells: []cell{{text: ver, tone: toneDim}, st, {text: desc[name], tone: toneDim}},
@@ -374,7 +364,6 @@ func (m Model) repoRows() []row {
 		default:
 			st = cell{text: "not added", tone: toneText}
 		}
-		st.suffix = m.adoptedSuffix(k)
 		out = append(out, row{
 			key: k, name: name, ticked: ticked, desc: url,
 			cells: []cell{st, {text: url, tone: toneDim}},
@@ -424,7 +413,6 @@ func (m Model) pluginRows() []row {
 		default:
 			st = cell{text: "not installed", tone: toneText}
 		}
-		st.suffix = m.adoptedSuffix(k)
 		urlCell := cell{text: url, tone: toneDim}
 		if url == "" {
 			urlCell = cell{text: "URL unknown, update only", tone: toneFaint}
@@ -558,11 +546,7 @@ func layout(tab int, rows []row, w int) (nameW int, widths []int) {
 }
 
 func cellWidth(c cell) int {
-	n := lipgloss.Width(c.text)
-	if c.suffix != "" {
-		n += 2 + lipgloss.Width(c.suffix)
-	}
-	return n
+	return lipgloss.Width(c.text)
 }
 
 // renderHeader is the dim column title line.
@@ -610,21 +594,12 @@ func (m Model) renderRow(r row, selected bool, nameW int, widths []int) string {
 		}
 		b.WriteString(strings.Repeat(" ", colGap))
 		full := c.text
-		if c.short != "" && c.suffix != "" && cellWidth(c) > w &&
-			lipgloss.Width(c.short)+2+lipgloss.Width(c.suffix) <= w {
+		if c.short != "" && cellWidth(c) > w && lipgloss.Width(c.short) <= w {
 			full = c.short
 		}
 		text := truncate(full, w)
 		out := s.tone(c.tone).Render(text)
 		used := lipgloss.Width(text)
-		if c.suffix != "" && used+2+lipgloss.Width(c.suffix) <= w {
-			sep := "  "
-			if text == "" {
-				sep = ""
-			}
-			out += sep + s.dim.Italic(true).Render(c.suffix)
-			used += len(sep) + lipgloss.Width(c.suffix)
-		}
 		b.WriteString(out)
 		if i < len(r.cells)-1 {
 			b.WriteString(strings.Repeat(" ", max(0, w-used)))
