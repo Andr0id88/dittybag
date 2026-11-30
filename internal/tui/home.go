@@ -238,7 +238,7 @@ func (m Model) computeSteps() []homeStep {
 	}
 	if m.d.FirstRun {
 		out = append(out, homeStep{stepFirstRun, cell{text: "+", tone: toneAccent},
-			"First run: review what is ticked on the CLIs tab", "enter", "go to CLIs"})
+			"Nothing saved yet: press s to apply or w to keep your selection", "enter", "go to CLIs"})
 	}
 	if len(out) > maxSteps {
 		out = out[:maxSteps]

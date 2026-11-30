@@ -20,6 +20,9 @@ import (
 type Prefs struct {
 	Theme string
 	Mouse *bool
+	// WelcomeSeen is set once the first-run welcome was dismissed, so it
+	// is not shown again while nothing is saved yet.
+	WelcomeSeen bool
 	// extra keeps keys this version does not know, so saving does not
 	// drop what a newer version wrote.
 	extra map[string]any
@@ -52,6 +55,12 @@ func Load(path string) (Prefs, error) {
 				return Prefs{}, fmt.Errorf("%s: mouse must be true or false", path)
 			}
 			p.Mouse = &b
+		case "welcomeSeen":
+			b, ok := v.(bool)
+			if !ok {
+				return Prefs{}, fmt.Errorf("%s: welcomeSeen must be true or false", path)
+			}
+			p.WelcomeSeen = b
 		default:
 			if p.extra == nil {
 				p.extra = map[string]any{}
@@ -75,6 +84,9 @@ func Save(path string, p Prefs) error {
 	}
 	if p.Mouse != nil {
 		out["mouse"] = *p.Mouse
+	}
+	if p.WelcomeSeen {
+		out["welcomeSeen"] = true
 	}
 	data, err := yaml.Marshal(out)
 	if err != nil {

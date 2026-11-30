@@ -155,9 +155,9 @@ The header shows the version and a summary: how many items are in the config, wh
   enter  show updates   j/k  move   r  recheck   tab  next tab   q  quit   ?  help
 ```
 
-Five cards: tools managed, updates available, health, cron and the last sync. Status values carry a glyph (`✓`, `↑`, `!`, `○`), so nothing depends on colour alone. Below them, up to five next steps: changes ready to apply, items that can't be applied, updates on the CLIs tab, old copies that shadow a managed tool, health checks that need a look, cron being off, and on the first run a reminder to review what is ticked. `enter` on a step goes where it says (the review screen, the CLIs tab, the Health tab or the takeover commands); it never applies anything by itself.
+Five cards: tools managed, updates available, health, cron and the last sync. Status values carry a glyph (`✓`, `↑`, `!`, `○`), so nothing depends on colour alone. Below them, up to five next steps: changes ready to apply, items that can't be applied, updates on the CLIs tab, old copies that shadow a managed tool, health checks that need a look, cron being off, and, while nothing is saved yet, a reminder that `s` applies and `w` keeps the selection. `enter` on a step goes where it says (the review screen, the CLIs tab, the Health tab or the takeover commands); it never applies anything by itself.
 
-On the very first run kgear starts with a welcome card instead: what it found on the machine and what happens next. Any key continues to the CLIs tab, where a reminder stays until the first apply or save.
+On the very first run kgear starts with a welcome card instead: what it found on the machine and what happens next. Any key continues to the CLIs tab, where a reminder stays until the first apply or save. The welcome is shown once (`ui.yaml` remembers it); until you save, each start looks for installed tools again, and quitting says that nothing was saved.
 
 ### CLIs and the details pane
 
@@ -555,7 +555,7 @@ The config is a wish list, not a removal list: something installed but missing f
 
 Editing it while the TUI is open is safe: the TUI never saves over a config that changed on disk since it loaded it. It says `config changed outside kgear; press r to reload`, and `r` loads the new config, asking first when you have unsaved changes.
 
-The screen's own preferences (the theme `T` picked, and `mouse: false` to start without the mouse) live in `ui.yaml` next to it, so `sync` and older versions never see them.
+The screen's own preferences (the theme `T` picked, `mouse: false` to start without the mouse, and whether the welcome was seen) live in `ui.yaml` next to it, so `sync` and older versions never see them.
 
 | What | Default | Override |
 |---|---|---|

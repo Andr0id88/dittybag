@@ -22,6 +22,21 @@ const welcomeMaxW = 80
 func (m Model) leaveWelcome() (tea.Model, tea.Cmd) {
 	m.mode, m.tab = modeBrowse, tabCLIs
 	m.scroll()
+	save := m.d.SaveWelcomeSeen
+	if save == nil {
+		return m, nil
+	}
+	return m, func() tea.Msg { return welcomeSavedMsg{err: save()} }
+}
+
+// welcomeSavedMsg is the outcome of recording that the welcome was seen.
+type welcomeSavedMsg struct{ err error }
+
+// gotWelcomeSaved notes a failed record; the welcome may then show again.
+func (m Model) gotWelcomeSaved(msg welcomeSavedMsg) (tea.Model, tea.Cmd) {
+	if msg.err != nil {
+		m.setStatus("ui.yaml not written, the welcome may show again: "+oneLine(msg.err.Error()), toneWarn)
+	}
 	return m, nil
 }
 

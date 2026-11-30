@@ -68,7 +68,7 @@ func runTUI(cmd *cobra.Command, v BuildInfo) error {
 		return exitError{exitConfig}
 	}
 	if firstRun {
-		fmt.Fprintln(stderr, "First run: looking for tools already on this machine...")
+		fmt.Fprintln(stderr, startMessage(ui.welcomeSeen))
 		var cfg *config.Config
 		cfg, adopted, err = adoptMachine(ctx, d)
 		if err == nil {
@@ -79,7 +79,7 @@ func runTUI(cmd *cobra.Command, v BuildInfo) error {
 			return exitError{exitFailed}
 		}
 	}
-	td := tuiDeps(ctx, d, firstRun, adopted)
+	td := withUI(tuiDeps(ctx, d, firstRun, adopted), ui, d.Paths.UIFile())
 	td.Version = tuiVersion(v)
 	td.Mouse = ui.mouse
 	td.Theme, td.NoColor, td.Notice = ui.theme, ui.noColor, ui.notice
@@ -97,10 +97,51 @@ func runTUI(cmd *cobra.Command, v BuildInfo) error {
 	return nil
 }
 
-// printExitHint tells the user, after the TUI exits, that old copies still
-// shadow managed tools. It only lists directories (takeover.Find): no
-// owner is probed. A read error prints nothing; takeover reports it.
+// startMessage is what a start without a config says while it looks for
+// installed tools: a first run until the welcome was seen, then that
+// nothing is saved yet.
+func startMessage(welcomeSeen bool) string {
+	if welcomeSeen {
+		return "No saved selection yet: looking for tools on this machine..."
+	}
+	return "First run: looking for tools already on this machine..."
+}
+
+// withUI adds what ui.yaml decides about the start to td: whether the
+// welcome was seen, and how to record that it was.
+func withUI(td tui.Deps, ui uiPrefs, uiFile string) tui.Deps {
+	td.WelcomeSeen = ui.welcomeSeen
+	td.SaveWelcomeSeen = saveWelcomeSeen(uiFile)
+	return td
+}
+
+// saveWelcomeSeen records in ui.yaml that the welcome was dismissed,
+// keeping the rest of the file. An unreadable file is left alone.
+func saveWelcomeSeen(path string) func() error {
+	return func() error {
+		p, err := uiprefs.Load(path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return errors.New("ui.yaml is unreadable, so it was left as it is")
+		}
+		if p.WelcomeSeen {
+			return nil
+		}
+		p.WelcomeSeen = true
+		return uiprefs.Save(path, p)
+	}
+}
+
+// nothingSaved is the exit line when no config is on disk.
+const nothingSaved = "Nothing was saved. Run kgear and press w to keep this selection, or s to apply it."
+
+// printExitHint tells the user, after the TUI exits, that nothing was
+// saved (no config on disk) and that old copies still shadow managed
+// tools. It only lists directories (takeover.Find): no owner is probed. A
+// read error prints nothing; takeover reports it.
 func printExitHint(w io.Writer, d *Deps, cfg *config.Config, getenv func(string) string) {
+	if _, err := os.Stat(d.Paths.ConfigFile()); errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintln(w, nothingSaved)
+	}
 	if n, _ := takeoverHint(d.withConfig(cfg), getenv); n > 0 {
 		fmt.Fprintln(w, "Old copies still shadow managed tools: run kgear takeover")
 	}
@@ -129,6 +170,8 @@ type uiPrefs struct {
 	noColor bool
 	mouse   bool
 	notice  string // a ui.yaml that could not be used, for the status line
+	// welcomeSeen: the first-run welcome was dismissed before.
+	welcomeSeen bool
 }
 
 // uiSettings resolves the theme and the mouse. ui.yaml is never fatal: a
@@ -150,6 +193,7 @@ func uiSettings(path, themeFlag string, noMouse bool, getenv func(string) string
 	}
 	out.theme, out.noColor = theme, getenv("NO_COLOR") != ""
 	out.mouse = mouseOn(noMouse, getenv, p.Mouse)
+	out.welcomeSeen = p.WelcomeSeen
 	return out, nil
 }
 

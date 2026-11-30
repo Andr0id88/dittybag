@@ -136,3 +136,27 @@ func TestSaveDanglingSymlink(t *testing.T) {
 		t.Fatalf("target: %q %v", data, err)
 	}
 }
+
+// welcomeSeen is kept, and not written until it is set.
+func TestWelcomeSeen(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "ui.yaml")
+	if err := Save(p, Prefs{Theme: "mono"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p); strings.Contains(string(b), "welcome") {
+		t.Fatalf("written unset:\n%s", b)
+	}
+	if err := Save(p, Prefs{Theme: "mono", WelcomeSeen: true}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(p)
+	if err != nil || !got.WelcomeSeen || got.Theme != "mono" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if err := os.WriteFile(p, []byte("welcomeSeen: yes please\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(p); err == nil {
+		t.Fatal("bad welcomeSeen accepted")
+	}
+}

@@ -95,7 +95,7 @@ func TestFirstRunReminder(t *testing.T) {
 	f := &fakes{}
 	d = f.deps(d)
 	m := newTestModel(t, d, st)
-	const rem = "First run: nothing is saved yet"
+	const rem = "Nothing saved yet: s applies"
 	if v := plain(view(m)); m.tab != tabCLIs || !strings.Contains(v, rem) {
 		t.Fatalf("no reminder on CLIs:\n%s", v)
 	}

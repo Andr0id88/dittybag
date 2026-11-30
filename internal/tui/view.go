@@ -180,7 +180,7 @@ func joinAnd(parts []string) string {
 
 // firstRunReminder is the line above the CLIs table until the first
 // apply or save; the welcome said the rest.
-const firstRunReminder = "First run: nothing is saved yet. s applies, w saves without installing."
+const firstRunReminder = "Nothing saved yet: s applies, w keeps your selection without installing."
 
 // bannerLines is the first-run reminder above the CLIs table, one dim
 // line.

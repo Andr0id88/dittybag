@@ -27,12 +27,19 @@ import (
 
 // Deps is what the TUI needs from the outside world.
 type Deps struct {
-	Config    *config.Config // as loaded, or as adopted on first run
-	FirstRun  bool
-	Adopted   []string // "cli:kubectl", "krew:neat", "helm-repo:x", "helm-plugin:y"
-	Observe   func(ctx context.Context, cfg *config.Config) plan.State
-	KrewIndex func(ctx context.Context) ([]krew.IndexEntry, error)
-	Catalog   *catalog.Catalog
+	Config   *config.Config // as loaded, or as adopted on first run
+	FirstRun bool
+	// WelcomeSeen skips the first-run welcome: it was dismissed on an
+	// earlier start that saved nothing.
+	WelcomeSeen bool
+	// SaveWelcomeSeen records that the welcome was dismissed (in ui.yaml);
+	// it runs off the UI loop, and a failure is only a note. nil records
+	// nothing.
+	SaveWelcomeSeen func() error
+	Adopted         []string // "cli:kubectl", "krew:neat", "helm-repo:x", "helm-plugin:y"
+	Observe         func(ctx context.Context, cfg *config.Config) plan.State
+	KrewIndex       func(ctx context.Context) ([]krew.IndexEntry, error)
+	Catalog         *catalog.Catalog
 	// BinDir is where kgear installs CLIs, as shown to the user (~ for $HOME).
 	BinDir string
 	// BinDirAbs is the same directory as an absolute path, for copying a
@@ -321,8 +328,11 @@ func New(d Deps) Model {
 	}
 	if d.FirstRun {
 		m.saved = cloneConfig(&config.Config{Version: 1, BinDir: cfg.BinDir})
-		// The welcome first, then the CLIs tab to review what is ticked.
-		m.mode, m.tab = modeWelcome, tabCLIs
+		// The welcome first (once), then the CLIs tab to review what is ticked.
+		m.tab = tabCLIs
+		if !d.WelcomeSeen {
+			m.mode = modeWelcome
+		}
 	}
 	if d.Takeover == nil {
 		m.tkHintKnown = true // nothing will tell; there is nothing to wait for
@@ -670,6 +680,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case themeSavedMsg:
 		return m.gotThemeSaved(msg)
+	case welcomeSavedMsg:
+		return m.gotWelcomeSaved(msg)
 	case stateMsg:
 		if msg.seq != m.obsSeq {
 			return m, nil // a newer observe is on its way
