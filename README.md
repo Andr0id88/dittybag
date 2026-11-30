@@ -421,7 +421,7 @@ A release published today can be broken, or even malicious if an upstream projec
 
 ```yaml
 version: 1
-minAge: 3d        # whole days (3d) or hours (36h); 0 or absent is off, at most 365d
+minAge: 3d        # whole days (3d) or hours (36h); 0, empty or absent is off, at most 365d
 clis:
   kubectl: { track: latest }
 ```

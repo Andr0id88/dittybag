@@ -17,6 +17,8 @@ func TestMinAgeParse(t *testing.T) {
 		"minAge: 36h\n":    36 * time.Hour,
 		"minAge: 365d\n":   365 * 24 * time.Hour,
 		"minAge: \"2d\"\n": 48 * time.Hour,
+		"minAge:\n":        0, // a bare key is off, like an absent one
+		"minAge: ~\n":      0,
 	} {
 		c, err := Load(writeFile(t, "version: 1\n"+body))
 		if err != nil || time.Duration(c.MinAge) != want {

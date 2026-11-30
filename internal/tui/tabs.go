@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"charm.land/lipgloss/v2"
 
@@ -361,6 +362,11 @@ func (m Model) cliStatus(k itemKey, pol config.Policy, ticked bool, cs plan.CLIS
 	case !ok:
 		return cell{text: "no release matches " + policyLabel(pol), tone: toneErr, mark: markAlert}
 	case !installed:
+		if left, ok := m.syncWaits(pol, cs, target); ok {
+			// Apply installs it now; sync would install nothing yet.
+			return cell{text: "→ " + target.String() + " on apply · sync waits " + plan.DaysLeft(left),
+				short: "will install " + target.String(), tone: toneText, mark: markAdd}
+		}
 		return cell{text: m.willInstall(target), short: "will install " + target.String(), tone: toneText, mark: markAdd}
 	case cs.Active == nil:
 		return cell{text: "inactive, " + target.String() + " on apply", tone: toneAccent, mark: markAdd}
@@ -379,6 +385,29 @@ func (m Model) cliStatus(k itemKey, pol config.Policy, ticked bool, cs plan.CLIS
 		return cell{text: text, tone: toneWarn, mark: markUpdate}
 	}
 	return cell{text: "→ " + target.String() + " on apply", tone: toneAccent, mark: markAdd}
+}
+
+// syncWaits reports, for a tracked tool, that minAge holds back every
+// release matching pol: sync would install nothing until target, young
+// for another left, is old enough.
+func (m Model) syncWaits(pol config.Policy, cs plan.CLIState, target version.V) (left time.Duration, ok bool) {
+	if m.draft.MinAge <= 0 || pol.Kind == config.Pin {
+		return 0, false
+	}
+	left, young := plan.WaitLeft(cs, target, m.draft.MinAge, m.now())
+	if !young {
+		return 0, false
+	}
+	var old []version.V
+	for _, v := range cs.Available {
+		if _, y := plan.WaitLeft(cs, v, m.draft.MinAge, m.now()); !y {
+			old = append(old, v)
+		}
+	}
+	if _, _, found := pol.Resolve(old, cs.Current()); found {
+		return 0, false
+	}
+	return left, true
 }
 
 // notInstalled is the status of an unticked CLI that is nowhere on this

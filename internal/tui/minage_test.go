@@ -86,3 +86,28 @@ func TestCronCardSaysMinAge(t *testing.T) {
 		t.Fatalf("card %+v", c)
 	}
 }
+
+// Not installed and every matching release still young: apply installs
+// it now, sync would wait.
+func TestStatusNotInstalledYoung(t *testing.T) {
+	d, st := talosMinAge(t)
+	cs := st.CLIs["talosctl"]
+	cs.Installed, cs.Active = nil, nil
+	cs.Available = []version.V{mustV(t, "1.11.3")}
+	st.CLIs["talosctl"] = cs
+	m := atTestNow(resize(t, newTestModel(t, d, st), 150, 40))
+	m.invalidate()
+	m.cacheRows()
+	if l := rowLine(plain(view(m)), "talosctl"); !strings.Contains(l, "→ 1.11.3 on apply · sync waits 2 days") {
+		t.Fatalf("row %q", l)
+	}
+	// An older release old enough: sync installs that, no wait to tell.
+	cs.Available = []version.V{mustV(t, "1.11.3"), mustV(t, "1.11.2")}
+	st.CLIs["talosctl"] = cs
+	m = atTestNow(resize(t, newTestModel(t, d, st), 150, 40))
+	m.invalidate()
+	m.cacheRows()
+	if l := rowLine(plain(view(m)), "talosctl"); strings.Contains(l, "waits") || !strings.Contains(l, "will install 1.11.3") {
+		t.Fatalf("row %q", l)
+	}
+}

@@ -26,7 +26,8 @@ func parseAge(node *yaml.Node) (Age, error) {
 	if node.Kind != yaml.ScalarNode {
 		return bad()
 	}
-	if node.Value == "0" {
+	// 0 and a bare or null key are off, like an absent one.
+	if node.Value == "0" || (node.Kind == yaml.ScalarNode && node.Tag == "!!null") {
 		return 0, nil
 	}
 	m := ageRE.FindStringSubmatch(node.Value)
