@@ -346,3 +346,30 @@ func TestCachedReleasesReadsOnlyTheDisk(t *testing.T) {
 		t.Error("no cache dir accepted")
 	}
 }
+
+func TestNewestOf(t *testing.T) {
+	rs := []Release{
+		{Tag: "v0.1.0-rc.2", Prerelease: true},
+		{Tag: "not-a-version"},
+		{Tag: "v0.1.0-rc.10", Prerelease: true},
+		{Tag: "v0.0.9"},
+		{Tag: "v0.0.10"},
+	}
+	if got, ok := NewestOf(rs, false); !ok || got.Tag != "v0.0.10" {
+		t.Errorf("stable: %+v %v", got, ok)
+	}
+	if got, ok := NewestOf(rs, true); !ok || got.Tag != "v0.1.0-rc.10" {
+		t.Errorf("with prereleases: %+v %v", got, ok)
+	}
+	// A tag with a prerelease suffix counts as one even when GitHub's flag
+	// says otherwise.
+	if got, ok := NewestOf([]Release{{Tag: "v1.0.0-rc.1"}}, false); ok {
+		t.Errorf("unflagged prerelease tag taken as stable: %+v", got)
+	}
+	if _, ok := NewestOf([]Release{{Tag: "v1.0.0-rc.1", Prerelease: true}}, false); ok {
+		t.Error("only prereleases: want none stable")
+	}
+	if _, ok := NewestOf(nil, true); ok {
+		t.Error("no releases: want none")
+	}
+}

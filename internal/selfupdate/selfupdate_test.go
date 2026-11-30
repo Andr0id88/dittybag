@@ -168,3 +168,92 @@ func TestSelfUpdateUnwritableDir(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// releases serves the given release list, newest first as GitHub orders
+// it, with a good asset for every tag whose binary is "bin <tag>".
+func releases(t *testing.T, list []github.Release) (*github.Client, string) {
+	t.Helper()
+	mux := http.NewServeMux()
+	items := []map[string]any{}
+	for _, r := range list {
+		items = append(items, map[string]any{"tag_name": r.Tag, "prerelease": r.Prerelease})
+		asset := fmt.Sprintf("kgear_%s_linux_amd64.tar.gz", strings.TrimPrefix(r.Tag, "v"))
+		data := tarball(t, "bin "+r.Tag)
+		h := sha256.Sum256(data)
+		sum := hex.EncodeToString(h[:])
+		mux.HandleFunc("/dl/"+r.Tag+"/"+asset, func(w http.ResponseWriter, _ *http.Request) {
+			if _, err := w.Write(data); err != nil {
+				t.Error(err)
+			}
+		})
+		mux.HandleFunc("/dl/"+r.Tag+"/checksums.txt", func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprintf(w, "%s  %s\n", sum, asset)
+		})
+	}
+	mux.HandleFunc("/repos/Andr0id88/kgear/releases", func(w http.ResponseWriter, _ *http.Request) {
+		if err := json.NewEncoder(w).Encode(items); err != nil {
+			t.Error(err)
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return &github.Client{BaseURL: srv.URL, HTTP: srv.Client()}, srv.URL + "/dl"
+}
+
+// A prerelease build moves to the newest release, prereleases included; a
+// stable build only ever moves to a newer stable release.
+func TestSelfUpdatePrereleases(t *testing.T) {
+	rc1 := github.Release{Tag: "v0.1.0-rc1", Prerelease: true}
+	rc2 := github.Release{Tag: "v0.1.0-rc2", Prerelease: true}
+	v010 := github.Release{Tag: "v0.1.0"}
+	rc020 := github.Release{Tag: "v0.2.0-rc1", Prerelease: true}
+	for _, c := range []struct {
+		name    string
+		current string
+		force   bool
+		list    []github.Release
+		want    string // "" means already up to date
+	}{
+		{"rc1 to rc2", "v0.1.0-rc1", false, []github.Release{rc2, rc1}, "0.1.0-rc2"},
+		{"rc2 to stable", "0.1.0-rc2", false, []github.Release{v010, rc2, rc1}, "0.1.0"},
+		{"rc2 is newest", "v0.1.0-rc2", false, []github.Release{rc2, rc1}, ""},
+		{"stable ignores prereleases", "v0.1.0", false, []github.Release{rc020, v010, rc2}, ""},
+		{"stable with only prereleases", "v0.0.9", false, []github.Release{rc2, rc1}, ""},
+		{"stable to stable past a prerelease", "v0.0.9", false, []github.Release{rc020, v010}, "0.1.0"},
+		{"forced dev build prefers stable", "(devel)", true, []github.Release{rc020, v010}, "0.1.0"},
+		{"forced dev build, only prereleases", "(devel)", true, []github.Release{rc2, rc1}, "0.1.0-rc2"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p, exe := setup(t)
+			gh, dl := releases(t, c.list)
+			got, err := Update(t.Context(), gh, http.DefaultClient, p, c.current, exe, tg, c.force, dl)
+			if err != nil || got != c.want {
+				t.Fatalf("got %q, %v; want %q", got, err, c.want)
+			}
+			b, _ := os.ReadFile(exe)
+			want := "old"
+			if c.want != "" {
+				want = "bin v" + c.want
+			}
+			if string(b) != want {
+				t.Fatalf("exe = %q, want %q", b, want)
+			}
+		})
+	}
+}
+
+// With no release published at all, self-update says so and changes
+// nothing.
+func TestSelfUpdateNoRelease(t *testing.T) {
+	for _, cur := range []string{"v0.1.0-rc1", "v0.1.0"} {
+		p, exe := setup(t)
+		gh, dl := releases(t, nil)
+		got, err := Update(t.Context(), gh, http.DefaultClient, p, cur, exe, tg, false, dl)
+		if err == nil || got != "" || !strings.Contains(err.Error(), "no kgear release has been published yet") {
+			t.Fatalf("%s: got %q, %v", cur, got, err)
+		}
+		if b, _ := os.ReadFile(exe); string(b) != "old" {
+			t.Fatalf("%s: exe changed", cur)
+		}
+	}
+}

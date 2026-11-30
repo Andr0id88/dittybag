@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Andr0id88/kgear/internal/runner"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 // Release is one published release.
@@ -235,4 +236,22 @@ func (c *Client) Latest(ctx context.Context, repo string) (Release, error) {
 		}
 	}
 	return Release{}, fmt.Errorf("github %s: no stable release found", repo)
+}
+
+// NewestOf returns the release with the highest version in rs, by semver
+// rather than GitHub's order. Tags that are not versions are skipped, and
+// prereleases (by flag or by tag) unless includePre. ok is false when
+// nothing qualifies.
+func NewestOf(rs []Release, includePre bool) (newest Release, ok bool) {
+	var best version.V
+	for _, r := range rs {
+		v, err := version.Parse(r.Tag)
+		if err != nil || (!includePre && (r.Prerelease || v.IsPre())) {
+			continue
+		}
+		if !ok || best.Less(v) {
+			newest, best, ok = r, v, true
+		}
+	}
+	return newest, ok
 }

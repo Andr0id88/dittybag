@@ -22,6 +22,7 @@ func newSelfUpdateCmd(v BuildInfo) *cobra.Command {
 		Use:   "self-update",
 		Short: "Replace this binary with the latest release",
 		Long: "Download the latest kgear release, verify its sha256 and replace the running binary. " +
+			"A stable build moves to newer stable releases only; a prerelease build (such as an rc) also takes newer prereleases. " +
 			"Does nothing when already up to date. A development build is refused unless --force is given.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

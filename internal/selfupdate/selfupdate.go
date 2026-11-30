@@ -26,11 +26,16 @@ const (
 	DefaultDownloadBase = "https://github.com/" + repo + "/releases/download"
 )
 
+// ErrNoRelease means nothing has been published to update to.
+var ErrNoRelease = errors.New("no kgear release has been published yet (see https://github.com/" + repo + "/releases)")
+
 // ErrDevBuild means the running binary has no release version to compare.
 var ErrDevBuild = errors.New("development build; reinstall with install.sh")
 
-// Update installs the latest release over exe when it is newer than current
+// Update installs the newest release over exe when it is newer than current
 // and returns its version; "" with a nil error means already up to date. A
+// stable current version considers stable releases only; a prerelease one
+// considers prereleases too, so an rc reaches the next rc or the release. A
 // current version that is empty, "(devel)" or unparseable is refused unless
 // force is set. downloadBase "" means DefaultDownloadBase; assets are fetched
 // from <downloadBase>/<tag>/<asset>. Nothing replaces exe unless the archive
@@ -43,9 +48,25 @@ func Update(ctx context.Context, gh *github.Client, hc *http.Client, p paths.Pat
 	if cerr != nil && !force {
 		return "", ErrDevBuild
 	}
-	rel, err := gh.Latest(ctx, repo)
+	rs, err := gh.Releases(ctx, repo)
 	if err != nil {
 		return "", err
+	}
+	if len(rs) == 0 {
+		return "", ErrNoRelease
+	}
+	// A prerelease build follows prereleases to the next stable release; a
+	// stable build never moves to a prerelease. A forced development build
+	// takes the newest stable release, else the newest prerelease.
+	rel, ok := github.NewestOf(rs, cerr == nil && cur.IsPre())
+	if !ok && cerr != nil {
+		rel, ok = github.NewestOf(rs, true)
+	}
+	if !ok {
+		if cerr == nil && !cur.IsPre() {
+			return "", nil // only prereleases are published: none is for a stable build
+		}
+		return "", fmt.Errorf("no release of %s has a version tag", repo)
 	}
 	latest, err := version.Parse(rel.Tag)
 	if err != nil {
