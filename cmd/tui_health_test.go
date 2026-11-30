@@ -73,14 +73,25 @@ func TestTUIDepsCronInstallRefusesTemporaryBuild(t *testing.T) {
 }
 
 // Doctor runs the same checks as `dittybag doctor`, through the fake
-// runner: only the crontab is read, no cluster is asked.
+// runner. The local scope reads only the crontab; kubectl is asked only in
+// the cluster scope.
 func TestTUIDepsDoctor(t *testing.T) {
 	d := testDeps(t, k9sLatest, &fakeSrc{})
-	f := &runner.Fake{Results: map[string]runner.Result{"crontab -l": {Stdout: otherCron}}}
+	if err := os.MkdirAll(d.Paths.Bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d.Paths.Bin, "kubectl"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const kube = "kubectl version -o json --request-timeout=5s"
+	f := &runner.Fake{Results: map[string]runner.Result{
+		"crontab -l": {Stdout: otherCron},
+		kube:         {Stdout: `{"clientVersion":{"gitVersion":"v1.34.2"},"serverVersion":{"gitVersion":"v1.34.1"}}`},
+	}}
 	d.Runner = f
 	env := map[string]string{"PATH": d.Paths.Bin, "SHELL": "/bin/sh"}
 	td := tuiDepsEnv(context.Background(), d, false, nil, func(k string) string { return env[k] })
-	checks, err := td.Doctor(context.Background())
+	checks, err := td.Doctor(context.Background(), doctor.Local)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,15 +102,25 @@ func TestTUIDepsDoctor(t *testing.T) {
 	if got["config"] != doctor.OK || got["path-bin"] != doctor.OK || got["cron"] != doctor.WARN {
 		t.Fatalf("checks %+v", checks)
 	}
+	if _, ok := got["kube-skew"]; ok {
+		t.Fatal("local scope ran kube-skew")
+	}
 	for _, c := range f.Calls {
 		if c != "crontab -l" {
-			t.Fatalf("ran %q", c)
+			t.Fatalf("local scope ran %q", c)
 		}
+	}
+	checks, err = td.Doctor(context.Background(), doctor.Cluster)
+	if err != nil || len(checks) != 1 || checks[0].Name != "kube-skew" || checks[0].Status != doctor.OK {
+		t.Fatalf("cluster scope: %+v %v", checks, err)
+	}
+	if f.Calls[len(f.Calls)-1] != kube {
+		t.Fatalf("calls %v", f.Calls)
 	}
 	// A cancelled context is an error, not a list of failures.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := td.Doctor(ctx); err == nil {
+	if _, err := td.Doctor(ctx, doctor.Local); err == nil {
 		t.Fatal("cancelled run without an error")
 	}
 }

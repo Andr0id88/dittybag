@@ -63,7 +63,28 @@ type Deps struct {
 	// ConfigErr is why the config could not be loaded; Config is then nil
 	// and the checks that need it are skipped.
 	ConfigErr error
+	// Scope picks the checks to run; the zero value runs them all.
+	Scope Scope
 }
+
+// Scope selects checks by whether they ask a cluster.
+type Scope int
+
+const (
+	// All runs every check, as `dittybag doctor` does.
+	All Scope = iota
+	// Local runs the checks that only read this machine.
+	Local
+	// Cluster runs only the checks that ask a cluster (kube-skew,
+	// talos-skew).
+	Cluster
+)
+
+// clusterChecks are the checks that ask a cluster.
+var clusterChecks = map[string]bool{"kube-skew": true, "talos-skew": true}
+
+// IsCluster reports whether the named check asks a cluster.
+func IsCluster(name string) bool { return clusterChecks[name] }
 
 const (
 	staleAfter  = 7 * 24 * time.Hour
@@ -87,9 +108,11 @@ func Run(ctx context.Context, d Deps) []Check {
 		{"talos-skew", talosSkew},
 	}
 	var out []Check
-	if d.ConfigErr != nil || d.Config == nil {
+	switch {
+	case d.Scope == Cluster:
+	case d.ConfigErr != nil || d.Config == nil:
 		out = append(out, configCheck(d))
-	} else {
+	default:
 		out = append(out, Check{Name: "config", Status: OK, Detail: "config loaded"})
 	}
 	needsConfig := map[string]bool{
@@ -97,6 +120,9 @@ func Run(ctx context.Context, d Deps) []Check {
 	}
 	for _, s := range steps {
 		if d.Config == nil && needsConfig[s.name] {
+			continue
+		}
+		if (d.Scope == Local && clusterChecks[s.name]) || (d.Scope == Cluster && !clusterChecks[s.name]) {
 			continue
 		}
 		out = append(out, safely(ctx, d, s.name, s.fn)...)

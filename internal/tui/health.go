@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -13,61 +14,118 @@ import (
 	"github.com/Andr0id88/dittybag/internal/doctor"
 )
 
-// health is what the Health tab knows about the last doctor run.
-type health struct {
+// doctorRun is one kind of doctor run: the local checks, or the cluster
+// checks (kube-skew, talos-skew), which only run on the Health tab.
+type doctorRun struct {
 	checks  []doctor.Check
 	err     error
 	loading bool
-	seq     int // the run whose result is applied; older ones are dropped
+	done    bool // a run of this kind succeeded this session
+	seq     int  // the run whose result is applied; older ones are dropped
+	cancel  context.CancelFunc
+}
+
+// health is what the Health tab knows about the doctor runs.
+type health struct {
+	local, cluster doctorRun
+	// clusterAsked is set once the cluster checks were started: on the
+	// first visit to the Health tab, then only by r there.
+	clusterAsked bool
+}
+
+// checks are the local checks followed by the cluster ones; a local run
+// never discards cluster results.
+func (h health) checks() []doctor.Check {
+	var out []doctor.Check
+	for _, c := range h.local.checks {
+		if !doctor.IsCluster(c.Name) {
+			out = append(out, c)
+		}
+	}
+	for _, c := range h.cluster.checks {
+		if doctor.IsCluster(c.Name) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (h health) loading() bool { return h.local.loading || h.cluster.loading }
+
+func (h health) err() error {
+	if h.local.err != nil {
+		return h.local.err
+	}
+	return h.cluster.err
 }
 
 // doctorMsg is the outcome of one doctor run.
 type doctorMsg struct {
-	seq    int
-	checks []doctor.Check
-	err    error
+	cluster bool
+	seq     int
+	checks  []doctor.Check
+	err     error
 }
 
-// errNoChecks is a doctor run that returned nothing: shown as an error,
+// errNoChecks is a local run that returned nothing: shown as an error,
 // never as an empty list.
 var errNoChecks = errors.New("doctor returned no checks")
 
-// doctorCmd runs the checks of run seq in the background. Cluster checks
-// keep their own timeouts.
-func (m Model) doctorCmd() tea.Cmd {
-	doc, ctx, seq := m.d.Doctor, m.ctx, m.health.seq
-	if doc == nil {
-		return nil
+// run is the state of the local or the cluster runs.
+func (h *health) run(cluster bool) *doctorRun {
+	if cluster {
+		return &h.cluster
 	}
-	return func() tea.Msg {
-		checks, err := doc(ctx)
-		return doctorMsg{seq: seq, checks: checks, err: err}
-	}
+	return &h.local
 }
 
-// runDoctor starts a new doctor run; a run still going is superseded.
-func (m Model) runDoctor() (Model, tea.Cmd) {
-	if m.d.Doctor == nil {
+// runDoctor starts a local or a cluster run and cancels the one of the
+// same kind still going, so repeated r never stacks probes. Cluster
+// checks keep their own timeouts.
+func (m Model) runDoctor(cluster bool) (Model, tea.Cmd) {
+	doc := m.d.Doctor
+	if doc == nil {
 		return m, nil
 	}
-	m.health.seq++
-	m.health.loading = true
-	return m, tea.Batch(m.spin.Tick, m.doctorCmd())
+	if cluster {
+		m.health.clusterAsked = true
+	}
+	r := m.health.run(cluster)
+	if r.cancel != nil {
+		r.cancel()
+	}
+	ctx, cancel := context.WithCancel(m.ctx)
+	r.seq++
+	r.loading, r.cancel = true, cancel
+	seq, scope := r.seq, doctor.Local
+	if cluster {
+		scope = doctor.Cluster
+	}
+	return m, tea.Batch(m.spin.Tick, func() tea.Msg {
+		checks, err := doc(ctx, scope)
+		return doctorMsg{cluster: cluster, seq: seq, checks: checks, err: err}
+	})
 }
 
-// gotDoctor applies the result of the newest run.
+// gotDoctor applies the result of the newest run of its kind.
 func (m Model) gotDoctor(msg doctorMsg) (tea.Model, tea.Cmd) {
-	if msg.seq != m.health.seq {
+	r := m.health.run(msg.cluster)
+	if msg.seq != r.seq {
 		return m, nil // a newer run is on its way
 	}
 	restore := m.holdCursor()
-	m.health.loading = false
-	m.health.checks, m.health.err = msg.checks, msg.err
-	if msg.err == nil && len(msg.checks) == 0 {
-		m.health.err = errNoChecks
+	if r.cancel != nil {
+		r.cancel() // release the context
 	}
-	if m.health.err != nil {
-		m.health.checks = nil
+	r.loading, r.cancel = false, nil
+	r.err = msg.err
+	if msg.err == nil && len(msg.checks) == 0 && !msg.cluster {
+		r.err = errNoChecks
+	}
+	if r.err == nil {
+		r.checks, r.done = msg.checks, true
+	} else if !msg.cluster {
+		r.checks = nil
 	}
 	m.invalidate()
 	restore()
@@ -75,17 +133,41 @@ func (m Model) gotDoctor(msg doctorMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// recheck is r: versions (except on the Health tab), the crontab and the
-// health checks.
+// recheck is r: on the Health tab every check, local and cluster;
+// elsewhere versions as before plus the local checks. The crontab is read
+// again either way.
 func (m Model) recheck() (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
-	if m.tab != tabHealth {
-		var c tea.Cmd
+	var c tea.Cmd
+	if m.tab == tabHealth {
+		m, c = m.runDoctor(true)
+	} else {
 		m, c = m.refresh()
-		cmds = append(cmds, c)
 	}
-	m, c := m.runDoctor()
+	cmds = append(cmds, c)
+	m, c = m.runDoctor(false)
 	return m, tea.Batch(append(cmds, c, m.loadCron())...)
+}
+
+// clusterPending lists the cluster checks that would apply but have not
+// run yet: kubectl managed or on this system, talosctl configured.
+func (m Model) clusterPending() []string {
+	if m.d.Doctor == nil || m.health.cluster.done {
+		return nil
+	}
+	var out []string
+	_, kube := m.saved.CLIs["kubectl"]
+	if m.st != nil {
+		cs := m.st.CLIs["kubectl"]
+		kube = kube || cs.Active != nil || cs.System != nil
+	}
+	if kube {
+		out = append(out, "kube-skew")
+	}
+	if _, ok := m.saved.CLIs["talosctl"]; ok {
+		out = append(out, "talos-skew")
+	}
+	return out
 }
 
 // Health sections: the cron row (no header), then the checks to look at,
@@ -94,6 +176,7 @@ const (
 	secCron = iota
 	secAttention
 	secPassing
+	secPending // cluster checks not run yet
 )
 
 // statusRank orders checks: FAIL, WARN, UNREACHABLE, OK.
@@ -126,7 +209,7 @@ func statusTone(s doctor.Status) tone { return statusGlyph(s).tone }
 
 // cronCheck is the doctor's cron check of the last run, if any.
 func (m Model) cronCheck() (doctor.Check, bool) {
-	for _, c := range m.health.checks {
+	for _, c := range m.health.checks() {
 		if c.Name == "cron" {
 			return c, true
 		}
@@ -135,13 +218,17 @@ func (m Model) cronCheck() (doctor.Check, bool) {
 }
 
 // healthBadge is the number on the Health tab: checks that need a look
-// (UNREACHABLE counts as a warning), "…" while running, "" when none.
+// (UNREACHABLE counts as a warning), "…" while running, "!" when a run
+// failed, "" when none. Cluster checks not run yet do not count.
 func (m Model) healthBadge() string {
-	if m.health.loading {
+	switch {
+	case m.health.loading():
 		return "…"
+	case m.health.err() != nil:
+		return "!"
 	}
 	n := 0
-	for _, c := range m.health.checks {
+	for _, c := range m.health.checks() {
 		if c.Status != doctor.OK {
 			n++
 		}
@@ -166,7 +253,7 @@ func cronSchedule(line string) string {
 func (m Model) healthRows() []row {
 	out := []row{m.cronRow()}
 	var checks []doctor.Check
-	for _, c := range m.health.checks {
+	for _, c := range m.health.checks() {
 		if c.Name != "cron" {
 			checks = append(checks, c)
 		}
@@ -192,6 +279,17 @@ func (m Model) healthRows() []row {
 			cells: []cell{{text: string(c.Status), tone: statusTone(c.Status)}, {text: oneLine(c.Detail), tone: toneDim}},
 		})
 	}
+	for _, name := range m.clusterPending() {
+		detail := "not checked yet (press r here)"
+		if m.health.cluster.loading {
+			detail = "checking..."
+		}
+		out = append(out, row{
+			key: itemKey{kindCheck, name}, name: name, section: secPending, desc: detail,
+			glyph: cell{text: "○", tone: toneFaint},
+			cells: []cell{{text: "-", tone: toneFaint}, {text: detail, tone: toneDim}},
+		})
+	}
 	return out
 }
 
@@ -201,7 +299,7 @@ func (m Model) check(r row) (doctor.Check, bool) {
 		return m.cronCheck()
 	}
 	seen := map[string]int{}
-	for _, c := range m.health.checks {
+	for _, c := range m.health.checks() {
 		if c.Name == "cron" {
 			continue
 		}
@@ -261,17 +359,27 @@ func (m Model) cronRow() row {
 // healthNotes are the lines above the Health table.
 func (m Model) healthNotes(w int) []string {
 	s := m.sty
-	switch {
-	case m.d.Doctor == nil:
+	if m.d.Doctor == nil {
 		return noteLines(s.dim, "health checks are not available", w)
-	case m.health.loading && len(m.health.checks) == 0:
-		return []string{"  " + m.spin.View() + " " + s.dim.Render("running health checks...")}
-	case m.health.loading:
-		return []string{"  " + m.spin.View() + " " + s.dim.Render("running the checks again...")}
-	case m.health.err != nil:
-		return noteLines(s.err, "health checks failed: "+oneLine(m.health.err.Error())+"; r runs them again", w)
 	}
-	return nil
+	h := m.health
+	spin := func(t string) []string { return []string{"  " + m.spin.View() + " " + s.dim.Render(t)} }
+	var out []string
+	switch {
+	case h.local.loading && !h.local.done:
+		out = append(out, spin("running health checks...")...)
+	case h.local.loading:
+		out = append(out, spin("running the checks again...")...)
+	case h.local.err != nil:
+		out = append(out, noteLines(s.err, "health checks failed: "+oneLine(h.local.err.Error())+"; r runs them again", w)...)
+	}
+	switch {
+	case h.cluster.loading && !h.local.loading:
+		out = append(out, spin("asking the cluster...")...)
+	case !h.cluster.loading && h.cluster.err != nil:
+		out = append(out, noteLines(s.err, "cluster checks failed: "+oneLine(h.cluster.err.Error())+"; r runs them again", w)...)
+	}
+	return out
 }
 
 // healthDetails describes a Health row in w cells: its status, the full
@@ -305,7 +413,7 @@ func (m Model) healthDetails(r row, w int) []string {
 		hints = append(hints, "enter removes the cron line")
 	case r.key.kind == kindCron && m.cron == cronOff:
 		hints = append(hints, "enter installs the cron line")
-	case takeoverRow(r):
+	case m.takeoverRow(r):
 		hints = append(hints, "enter shows how to remove the old copies")
 	}
 	if ok && c.Fix != "" {
@@ -322,9 +430,19 @@ func (m Model) healthDetails(r row, w int) []string {
 	return out
 }
 
-// takeoverRow reports whether enter on r opens the takeover screen.
-func takeoverRow(r row) bool {
+// takeoverName reports whether r is a check about old copies.
+func takeoverName(r row) bool {
 	return r.key.kind == kindCheck && (r.name == "shadowed" || r.name == "old-versioned")
+}
+
+// takeoverRow reports whether enter on r opens the takeover screen: an
+// old-copies check that is not OK.
+func (m Model) takeoverRow(r row) bool {
+	if !takeoverName(r) {
+		return false
+	}
+	c, found := m.check(r)
+	return !found || c.Status != doctor.OK
 }
 
 // healthEnter is enter on the Health tab.
@@ -335,8 +453,10 @@ func (m Model) healthEnter() (tea.Model, tea.Cmd) {
 		return m, nil
 	case r.key.kind == kindCron:
 		return m.openCron()
-	case takeoverRow(r):
+	case m.takeoverRow(r):
 		return m.openTakeover(modeBrowse)
+	case takeoverName(r):
+		m.setStatus("nothing to take over", toneDim)
 	}
 	return m, nil
 }
@@ -457,7 +577,7 @@ func (m Model) gotCronDone(msg cronDoneMsg) (tea.Model, tea.Cmd) {
 	default:
 		m.setStatus("cron line removed; sync now runs only when you start it", toneOK)
 	}
-	m, c := m.runDoctor()
+	m, c := m.runDoctor(false)
 	return m, tea.Batch(c, m.loadCron())
 }
 

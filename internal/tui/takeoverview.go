@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -18,6 +19,15 @@ type takeoverView struct {
 	err     error
 	offset  int
 	seq     int
+	cancel  context.CancelFunc // stops the owner probes of the open screen
+}
+
+// stop cancels the owner probes still running.
+func (v *takeoverView) stop() {
+	if v.cancel != nil {
+		v.cancel()
+		v.cancel = nil
+	}
 }
 
 // takeoverMsg is the outcome of the owner probes.
@@ -38,7 +48,9 @@ func (m Model) openTakeover(back mode) (tea.Model, tea.Cmd) {
 		m.setStatus("run dittybag takeover after quitting to see the commands", toneDim)
 		return m, nil
 	}
-	m.tk = takeoverView{back: back, loading: true, seq: m.tk.seq + 1}
+	m.tk.stop() // never two probes at once
+	ctx, cancel := context.WithCancel(ctx)
+	m.tk = takeoverView{back: back, loading: true, seq: m.tk.seq + 1, cancel: cancel}
 	m.mode = modeTakeover
 	m.status = ""
 	seq := m.tk.seq
@@ -52,6 +64,7 @@ func (m Model) gotTakeover(msg takeoverMsg) (tea.Model, tea.Cmd) {
 	if msg.seq != m.tk.seq {
 		return m, nil
 	}
+	m.tk.stop() // release the context
 	m.tk.loading = false
 	m.tk.text, m.tk.err = msg.text, msg.err
 	if msg.err == nil && strings.TrimSpace(msg.text) == "" {
@@ -69,6 +82,8 @@ func (m Model) updateTakeover(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	h := m.bodyHeight()
 	switch k := msg.String(); k {
 	case "esc", "q", "backspace":
+		m.tk.stop()
+		m.tk.loading = false
 		m.mode = m.tk.back
 		m.status = ""
 	case "c":
@@ -110,24 +125,84 @@ func (m Model) takeoverLines() []string {
 	out = append(out, "")
 	cw := max(10, w-4)
 	for _, l := range strings.Split(strings.TrimRight(m.tk.text, "\n"), "\n") {
-		st, cont := s.text, "    "
-		if strings.HasPrefix(l, "#") {
-			// A wrapped comment stays a comment, so a pasted selection is safe.
-			st, cont = s.dim, "  # "
-		}
-		if l == "" {
+		switch {
+		case l == "":
 			out = append(out, "")
-			continue
-		}
-		for i, p := range strings.Split(lipgloss.Wrap(l, cw, " /"), "\n") {
-			ind := "  "
-			if i > 0 {
-				ind = cont
+		case strings.HasPrefix(l, "#"):
+			// A wrapped comment stays a comment, so a pasted selection is safe.
+			for i, p := range strings.Split(lipgloss.Wrap(l, cw, " /"), "\n") {
+				ind := "  "
+				if i > 0 {
+					ind = "  # "
+				}
+				out = append(out, ind+s.dim.Render(strings.TrimRight(p, " ")))
 			}
-			out = append(out, ind+st.Render(strings.TrimRight(p, " ")))
+		default:
+			for _, p := range shellWrap(l, cw) {
+				out = append(out, "  "+s.text.Render(p))
+			}
 		}
 	}
 	return out
+}
+
+// shellWrap wraps a command to w cells the way takeover.Render does:
+// only at spaces outside quotes, every line but the last ending in " \"
+// and the next indented, so a selection copied off the screen is still
+// the same command. A word longer than the line stays whole.
+func shellWrap(line string, w int) []string {
+	if lipgloss.Width(line) <= w {
+		return []string{line}
+	}
+	var breaks []int // spaces outside quotes
+	var quote byte
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case quote == '\'' && c == '\'':
+			quote = 0
+		case quote == '\'':
+		case c == '\\' && i+1 < len(line):
+			i++
+		case quote == '"' && c == '"':
+			quote = 0
+		case quote == '"':
+		case c == '\'' || c == '"':
+			quote = c
+		case c == ' ' && i > 0 && line[i-1] != ' ':
+			breaks = append(breaks, i)
+		}
+	}
+	const cont = "    "
+	var out []string
+	start, prefix := 0, ""
+	for {
+		rest := prefix + line[start:]
+		if lipgloss.Width(rest) <= w {
+			return append(out, rest)
+		}
+		// The last break that keeps the line and " \" within w, else the
+		// first break after start.
+		cut := -1
+		for _, b := range breaks {
+			if b <= start {
+				continue
+			}
+			if cut >= 0 && lipgloss.Width(prefix+line[start:b])+2 > w {
+				break
+			}
+			cut = b
+		}
+		if cut < 0 {
+			return append(out, rest) // no space left to break at
+		}
+		out = append(out, prefix+line[start:cut]+" \\")
+		start = cut + 1
+		for start < len(line) && line[start] == ' ' {
+			start++
+		}
+		prefix = cont
+	}
 }
 
 // takeoverPage is the visible part of the takeover screen.

@@ -324,6 +324,9 @@ func (m Model) tabLabelN(i int, name string, withCount bool) string {
 		st, cs = s.tabActive, s.accent
 	}
 	b := m.tabBadge(i)
+	if i == tabHealth && b == "!" {
+		cs = s.warn.Bold(true)
+	}
 	if !withCount || b == "" {
 		return " " + st.Render(name) + " "
 	}
@@ -817,7 +820,7 @@ func (m Model) healthKeys() []keyItem {
 		out = append(out, keyItem{"enter", "remove cron", false})
 	case ok && r.key.kind == kindCron && m.cron == cronOff:
 		out = append(out, keyItem{"enter", "install cron", false})
-	case ok && takeoverRow(r):
+	case ok && m.takeoverRow(r):
 		out = append(out, keyItem{"enter", "show commands", false})
 	}
 	if ok {

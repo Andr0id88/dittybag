@@ -69,10 +69,11 @@ type Deps struct {
 	// binary as the CLI does.
 	CronInstall func(ctx context.Context, bin string) error
 	CronRemove  func(ctx context.Context) error
-	// Doctor runs the health checks of `dittybag doctor` (read-only; the
-	// cluster checks keep their own timeouts). An error is shown on the
-	// Health tab; nil leaves the tab without checks.
-	Doctor func(ctx context.Context) ([]doctor.Check, error)
+	// Doctor runs the health checks of `dittybag doctor` in scope
+	// (doctor.Local or doctor.Cluster; read-only, the cluster checks keep
+	// their own timeouts). An error is shown on the Health tab; nil leaves
+	// the tab without checks.
+	Doctor func(ctx context.Context, scope doctor.Scope) ([]doctor.Check, error)
 	// TakeoverPlan renders `dittybag takeover`'s block, probing who owns
 	// each old copy. The TUI only shows and copies it.
 	TakeoverPlan func(ctx context.Context) (string, error)
@@ -170,6 +171,7 @@ type Model struct {
 	cronBusy    bool     // a crontab change is running
 	cronAsk     cronAsk
 	health      health
+	startDoctor tea.Cmd // the first local doctor run, for Init
 	tk          takeoverView
 	versions    map[string][]version.V // releases fetched for the picker
 
@@ -242,7 +244,8 @@ func New(d Deps) Model {
 	if d.CronStatus == nil {
 		m.cron = cronAbsent
 	}
-	m.health.loading = d.Doctor != nil
+	// The local checks start with the program; Init sends the command.
+	m, m.startDoctor = m.runDoctor(false)
 	return m
 }
 
@@ -358,7 +361,7 @@ func (m Model) edited() bool {
 
 // Init starts the async loads.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(tea.RequestBackgroundColor, m.spin.Tick, m.observe(), m.loadKrewIndex(), m.loadLastSync(), m.loadCron(), m.doctorCmd())
+	return tea.Batch(tea.RequestBackgroundColor, m.spin.Tick, m.observe(), m.loadKrewIndex(), m.loadLastSync(), m.loadCron(), m.startDoctor)
 }
 
 func (m Model) loadCron() tea.Cmd {
@@ -423,6 +426,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.rowsOK = false
 	nm, cmd := m.update(msg)
 	out := nm.(Model)
+	if out.tab == tabHealth && !out.health.clusterAsked && out.d.Doctor != nil {
+		// The first visit to Health asks the cluster; nothing else does.
+		var c tea.Cmd
+		out, c = out.runDoctor(true)
+		cmd = tea.Batch(cmd, c)
+	}
 	out.cacheRows()
 	if !out.countsOK {
 		out.counts, out.countsOK = out.computeCounts(), true
@@ -552,7 +561,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case spinner.TickMsg:
-		if !m.loading && m.krewIdxDone && !m.pick.loading && !m.health.loading && !m.tk.loading {
+		if !m.loading && m.krewIdxDone && !m.pick.loading && !m.health.loading() && !m.tk.loading {
 			return m, nil
 		}
 		var cmd tea.Cmd

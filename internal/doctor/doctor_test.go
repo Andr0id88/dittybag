@@ -478,3 +478,36 @@ func TestConfigInvalidFails(t *testing.T) {
 	}
 	want(t, e.check("path-krew"), OK)
 }
+
+// Local leaves out the cluster checks, so nothing asks a cluster; Cluster
+// runs only them. The default (All) is what `dittybag doctor` runs.
+func TestScopeSplitsClusterChecks(t *testing.T) {
+	e := kubeEnv(t)
+	e.fake.Results[kubeKey] = runner.Result{Stdout: strings.Replace(kubeJSON, "%d", "33", 1)}
+	names := func(cs []Check) []string {
+		var out []string
+		for _, c := range cs {
+			out = append(out, c.Name)
+		}
+		return out
+	}
+	e.d.Scope = Local
+	local := Run(context.Background(), e.d)
+	for _, c := range local {
+		if c.Name == "kube-skew" || c.Name == "talos-skew" {
+			t.Fatalf("local run has %s", c.Name)
+		}
+	}
+	if len(e.fake.Calls) != 0 {
+		t.Fatalf("local run ran %v", e.fake.Calls)
+	}
+	e.d.Scope = Cluster
+	if got := names(Run(context.Background(), e.d)); strings.Join(got, ",") != "kube-skew" {
+		t.Fatalf("cluster run %v", got)
+	}
+	e.d.Scope = All
+	all := names(Run(context.Background(), e.d))
+	if len(all) != len(local)+1 || all[len(all)-1] != "kube-skew" {
+		t.Fatalf("all %v, local %v", all, names(local))
+	}
+}

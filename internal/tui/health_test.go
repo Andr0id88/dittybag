@@ -24,6 +24,10 @@ type healthFakes struct {
 	checks      []doctor.Check
 	err         error
 	doctorCalls int
+	scopes      []doctor.Scope
+	doctorCtxs  []context.Context
+	planCtxs    []context.Context
+	planLive    []bool // whether each probe's context was live when it ran
 
 	cron       []string // the dittybag lines in the crontab
 	cronErr    error
@@ -54,11 +58,19 @@ func sampleChecks() []doctor.Check {
 }
 
 func (f *healthFakes) deps(d Deps) Deps {
-	d.Doctor = func(context.Context) ([]doctor.Check, error) {
+	d.Doctor = func(ctx context.Context, scope doctor.Scope) ([]doctor.Check, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.doctorCalls++
-		return append([]doctor.Check(nil), f.checks...), f.err
+		f.scopes = append(f.scopes, scope)
+		f.doctorCtxs = append(f.doctorCtxs, ctx)
+		var out []doctor.Check
+		for _, c := range f.checks {
+			if (scope == doctor.Cluster) == doctor.IsCluster(c.Name) {
+				out = append(out, c)
+			}
+		}
+		return out, f.err
 	}
 	d.CronStatus = func(context.Context) ([]string, error) {
 		f.mu.Lock()
@@ -84,10 +96,12 @@ func (f *healthFakes) deps(d Deps) Deps {
 		f.cron = nil
 		return nil
 	}
-	d.TakeoverPlan = func(context.Context) (string, error) {
+	d.TakeoverPlan = func(ctx context.Context) (string, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.planCalls++
+		f.planCtxs = append(f.planCtxs, ctx)
+		f.planLive = append(f.planLive, ctx.Err() == nil)
 		return f.plan, f.planErr
 	}
 	d.Observe = nil
@@ -101,7 +115,7 @@ func healthModel(t *testing.T, f *healthFakes) Model {
 	d, st := kubectlInstalled(t)
 	m := newTestModel(t, f.deps(d), st)
 	m = drive(t, m, m.Init())
-	return press(t, m, fmt.Sprint(tabHealth+1))
+	return pressDrive(t, m, fmt.Sprint(tabHealth+1)) // the first visit asks the cluster
 }
 
 func healthNames(m Model) []string {
@@ -149,18 +163,28 @@ func TestHealthRowsOrderAndBadge(t *testing.T) {
 func TestHealthLoadingAndError(t *testing.T) {
 	f := &healthFakes{checks: sampleChecks()}
 	d, st := kubectlInstalled(t)
-	m := newTestModel(t, f.deps(d), st)
-	m = press(t, m, fmt.Sprint(tabHealth+1))
+	m0 := newTestModel(t, f.deps(d), st)
+	m, open := pressCmd(t, m0, fmt.Sprint(tabHealth+1))
 	v := plain(view(m))
 	if !strings.Contains(strings.Split(v, "\n")[1], "Health …") || !strings.Contains(v, "running health checks") {
 		t.Fatalf("loading:\n%s", v)
 	}
-	// An error is shown in the body; the cron row stays.
+	// An error is shown in the body; the cron row stays, and the label
+	// says something failed: never bare "Health", which reads all OK.
 	f.err = errors.New("doctor exploded")
-	m = drive(t, m, m.Init())
+	m = drive(t, m, tea.Batch(m0.Init(), open))
 	v = plain(view(m))
-	if !strings.Contains(v, "doctor exploded") || len(m.visibleRows()) != 1 || m.visibleRows()[0].name != "cron" {
+	if !strings.Contains(v, "doctor exploded") || m.visibleRows()[0].name != "cron" {
 		t.Fatalf("error:\n%s", v)
+	}
+	for _, r := range m.visibleRows()[1:] {
+		if r.name != "kube-skew" || r.cells[0].text != "-" {
+			t.Fatalf("row %s after an error", r.name)
+		}
+	}
+	label := plain(m.layout().tabLabels[tabHealth])
+	if strings.TrimSpace(label) != "Health !" {
+		t.Fatalf("label after an error %q", label)
 	}
 	// No checks and no error is an error too, never an empty list.
 	f.err = nil
@@ -169,15 +193,18 @@ func TestHealthLoadingAndError(t *testing.T) {
 	if v := plain(view(m)); !strings.Contains(v, "no checks") {
 		t.Fatalf("empty result:\n%s", v)
 	}
+	if label := strings.TrimSpace(plain(m.layout().tabLabels[tabHealth])); label != "Health !" {
+		t.Fatalf("label after an empty result %q", label)
+	}
 }
 
 func TestHealthStaleRunIgnored(t *testing.T) {
 	f := &healthFakes{checks: sampleChecks()}
 	m := healthModel(t, f)
-	old := m.health.seq
+	old := m.health.local.seq
 	m, _ = pressCmd(t, m, "r")
-	if m.health.seq == old || !m.health.loading {
-		t.Fatalf("r did not start a run: seq %d loading %v", m.health.seq, m.health.loading)
+	if m.health.local.seq == old || !m.health.local.loading {
+		t.Fatalf("r did not start a run: seq %d loading %v", m.health.local.seq, m.health.local.loading)
 	}
 	m = update(t, m, doctorMsg{seq: old, checks: []doctor.Check{{Name: "stale", Status: doctor.FAIL}}})
 	for _, n := range healthNames(m) {
@@ -185,12 +212,13 @@ func TestHealthStaleRunIgnored(t *testing.T) {
 			t.Fatal("a stale run overwrote a newer one")
 		}
 	}
-	if !m.health.loading {
+	if !m.health.local.loading {
 		t.Fatal("stale result ended the newer run")
 	}
-	m = update(t, m, doctorMsg{seq: m.health.seq, checks: []doctor.Check{{Name: "fresh", Status: doctor.OK}}})
-	if got := healthNames(m); len(got) != 2 || got[1] != "fresh" || m.health.loading {
-		t.Fatalf("rows %v loading %v", got, m.health.loading)
+	m = update(t, m, doctorMsg{seq: m.health.local.seq, checks: []doctor.Check{{Name: "fresh", Status: doctor.OK}}})
+	// The cluster result of the earlier run stays.
+	if got := healthNames(m); strings.Join(got, ",") != "cron,kube-skew,fresh" || m.health.local.loading {
+		t.Fatalf("rows %v loading %v", got, m.health.local.loading)
 	}
 }
 
@@ -235,8 +263,9 @@ func healthPos(t *testing.T, m Model, name string) (x, y int) {
 	return 0, 0
 }
 
-// r on the Health tab re-runs only the checks; elsewhere it also checks
-// versions as before.
+// The cluster is asked only on the Health tab: on the first visit and by
+// r there. Start, r elsewhere, an apply and a cron change run the local
+// checks only.
 func TestHealthRecheck(t *testing.T) {
 	f := &healthFakes{checks: sampleChecks()}
 	d, st := kubectlInstalled(t)
@@ -245,19 +274,197 @@ func TestHealthRecheck(t *testing.T) {
 	d.Observe = func(context.Context, *config.Config) plan.State { observes++; return st }
 	m := newTestModel(t, d, st)
 	m = drive(t, m, m.Init())
+	scopes := func() string {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return fmt.Sprint(f.scopes)
+	}
+	L, C := doctor.Local, doctor.Cluster
+	if got, want := scopes(), fmt.Sprint([]doctor.Scope{L}); got != want || observes != 1 {
+		t.Fatalf("start: scopes %s want %s, observe %d", got, want, observes)
+	}
+	m = pressDrive(t, m, fmt.Sprint(tabHealth+1))
+	if got, want := scopes(), fmt.Sprint([]doctor.Scope{L, C}); got != want {
+		t.Fatalf("first visit: %s want %s", got, want)
+	}
+	// Leaving and coming back does not ask again.
+	m = pressDrive(t, pressDrive(t, m, "1"), fmt.Sprint(tabHealth+1))
+	if got, want := scopes(), fmt.Sprint([]doctor.Scope{L, C}); got != want {
+		t.Fatalf("second visit: %s want %s", got, want)
+	}
+	m = pressDrive(t, m, "r")
+	if got := scopes(); !strings.HasSuffix(got, "1 2 2 1]") && !strings.HasSuffix(got, "1 2 1 2]") {
+		t.Fatalf("r on Health: %s", got)
+	}
+	if observes != 1 {
+		t.Fatalf("r on Health checked versions")
+	}
+	n := len(f.scopes)
+	m = pressDrive(t, press(t, m, "1"), "r")
+	if len(f.scopes) != n+1 || f.scopes[n] != L || observes != 2 {
+		t.Fatalf("r on CLIs: scopes %v observe %d", f.scopes, observes)
+	}
+	// The local run kept the cluster result.
+	m = press(t, m, fmt.Sprint(tabHealth+1))
+	if r, ok := m.check(row{key: itemKey{kindCheck, "kube-skew"}, name: "kube-skew"}); !ok || r.Status != doctor.UNREACHABLE {
+		t.Fatalf("kube-skew lost after a local run: %+v %v", r, ok)
+	}
+}
+
+// Until the cluster checks ran, the ones that apply are dim rows that do
+// not count in the badge.
+func TestClusterChecksPendingRows(t *testing.T) {
+	f := &healthFakes{checks: []doctor.Check{{Name: "config", Status: doctor.OK, Detail: "config loaded"}}}
+	d, st := kubectlInstalled(t)
+	d.Config.CLIs["talosctl"] = d.Config.CLIs["k9s"]
+	m := newTestModel(t, f.deps(d), st)
+	m = drive(t, m, m.Init())
+	m, open := pressCmd(t, m, fmt.Sprint(tabHealth+1))
+	v := plain(view(m))
+	if !strings.Contains(v, "kube-skew") || !strings.Contains(v, "talos-skew") || !strings.Contains(v, "NOT CHECKED") {
+		t.Fatalf("no pending rows:\n%s", v)
+	}
+	// Pending rows are not counted: every local check passed.
+	idle := m
+	idle.health.cluster.loading = false
+	if b := idle.healthBadge(); b != "" {
+		t.Fatalf("badge counts pending rows: %q", b)
+	}
+	// A failed cluster run leaves them waiting for r, and says it failed.
+	f.err = errors.New("cancelled")
+	m = drive(t, m, open)
+	if v := plain(view(m)); !strings.Contains(v, "not checked yet (press r here)") || !strings.Contains(v, "cluster checks failed") {
+		t.Fatalf("pending text:\n%s", v)
+	}
+	if b := m.healthBadge(); b != "!" {
+		t.Fatalf("badge with a failed cluster run %q", b)
+	}
+	// Without kubectl or talosctl nothing is pending.
+	d2, st2 := kubectlInstalled(t)
+	delete(d2.Config.CLIs, "kubectl")
+	st2.CLIs["kubectl"] = plan.CLIState{}
+	m2 := newTestModel(t, (&healthFakes{}).deps(d2), st2)
+	if p := m2.clusterPending(); len(p) != 0 {
+		t.Fatalf("pending %v without kubectl", p)
+	}
+}
+
+// A new run cancels the one it supersedes, so r never stacks probes.
+func TestSupersededRunsCancelled(t *testing.T) {
+	f := &healthFakes{checks: sampleChecks(), plan: sampleBlock}
+	m := healthModel(t, f)
+	m, first := pressCmd(t, m, "r")
+	m, second := pressCmd(t, m, "r")
+	m = drive(t, m, tea.Batch(first, second))
 	f.mu.Lock()
-	calls, obs := f.doctorCalls, observes
+	ctxs := f.doctorCtxs[len(f.doctorCtxs)-4:]
 	f.mu.Unlock()
-	if calls != 1 || obs != 1 {
-		t.Fatalf("start: doctor %d observe %d", calls, obs)
+	// first: cluster and local of the first r; both superseded.
+	cancelled := 0
+	for _, c := range ctxs {
+		if c.Err() != nil {
+			cancelled++
+		}
 	}
-	m = pressDrive(t, press(t, m, fmt.Sprint(tabHealth+1)), "r")
-	if f.doctorCalls != 2 || observes != 1 {
-		t.Fatalf("r on Health: doctor %d observe %d", f.doctorCalls, observes)
+	if cancelled != 4 { // the second pair is released once applied
+		t.Fatalf("%d of 4 contexts done", cancelled)
 	}
-	_ = pressDrive(t, press(t, m, "1"), "r")
-	if f.doctorCalls != 3 || observes != 2 {
-		t.Fatalf("r on CLIs: doctor %d observe %d", f.doctorCalls, observes)
+	if m.health.local.cancel != nil || m.health.cluster.cancel != nil {
+		t.Fatal("a finished run kept its cancel func")
+	}
+	// The takeover probes stop on esc and when the screen opens again.
+	m = moveTo(t, m, "shadowed")
+	m, p1 := pressCmd(t, m, "enter")
+	m = drive(t, press(t, m, "esc"), p1)
+	f.mu.Lock()
+	live := f.planLive[0]
+	f.mu.Unlock()
+	if live {
+		t.Fatal("esc left the owner probes running")
+	}
+	m, p2 := pressCmd(t, m, "enter")
+	m, p3 := pressCmd(t, press(t, m, "esc"), "enter")
+	_ = drive(t, m, tea.Batch(p2, p3))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.planCtxs) != 3 || f.planCtxs[0].Err() == nil || f.planCtxs[1].Err() == nil {
+		t.Fatalf("takeover probes not cancelled: %d calls", len(f.planCtxs))
+	}
+}
+
+// A result that reorders the checks keeps the cursor on the same check.
+func TestHealthCursorFollowsCheck(t *testing.T) {
+	f := &healthFakes{checks: sampleChecks()}
+	m := moveTo(t, healthModel(t, f), "unmanaged")
+	m, _ = pressCmd(t, m, "r")
+	checks := sampleChecks()
+	for i := range checks {
+		if checks[i].Name == "unmanaged" {
+			checks[i].Status = doctor.FAIL
+		}
+	}
+	m = update(t, m, doctorMsg{seq: m.health.local.seq, checks: checks})
+	if r, _ := m.currentRow(); r.name != "unmanaged" {
+		t.Fatalf("cursor on %s", r.name)
+	}
+	if healthNames(m)[1] != "path-bin" || m.cursor[tabHealth] == 6 {
+		t.Fatalf("order did not change: %v", healthNames(m))
+	}
+}
+
+func TestTakeoverEnterOnOKRow(t *testing.T) {
+	checks := sampleChecks()
+	for i := range checks {
+		if checks[i].Name == "shadowed" {
+			checks[i] = doctor.Check{Name: "shadowed", Status: doctor.OK, Detail: "no managed binary is shadowed"}
+		}
+	}
+	f := &healthFakes{checks: checks, plan: sampleBlock}
+	m := press(t, moveTo(t, healthModel(t, f), "shadowed"), "enter")
+	if m.mode != modeBrowse || m.status != "nothing to take over" || f.planCalls != 0 {
+		t.Fatalf("mode %v status %q calls %d", m.mode, m.status, f.planCalls)
+	}
+	if strings.Contains(keyBar(m), "show commands") {
+		t.Fatalf("bar offers takeover: %q", keyBar(m))
+	}
+}
+
+// Live lines wrap only at spaces outside quotes, with " \" continuations,
+// so text selected off the screen is the same command.
+func TestShellWrap(t *testing.T) {
+	line := "sudo rm /usr/local/bin/kubectl '/opt/My Tools/helm' /usr/local/bin/k9s /usr/local/bin/flux \"my \\\"x\\\" y\""
+	for _, w := range []int{20, 30, 45} {
+		parts := shellWrap(line, w)
+		if len(parts) < 2 {
+			t.Fatalf("w %d: not wrapped", w)
+		}
+		for i, p := range parts[:len(parts)-1] {
+			if !strings.HasSuffix(p, " \\") {
+				t.Fatalf("w %d: line %d without continuation: %q", w, i, p)
+			}
+		}
+		joined := strings.Join(parts, "\n")
+		joined = strings.ReplaceAll(joined, " \\\n    ", " ")
+		if joined != line {
+			t.Fatalf("w %d: rejoined\n%q\nwant\n%q", w, joined, line)
+		}
+		for _, p := range parts {
+			if strings.Count(p, "'")%2 != 0 {
+				t.Fatalf("w %d: broke inside quotes: %q", w, p)
+			}
+		}
+	}
+	if got := shellWrap("short", 20); len(got) != 1 || got[0] != "short" {
+		t.Fatalf("short: %q", got)
+	}
+	// On screen, c still copies the unwrapped block.
+	f := &healthFakes{checks: sampleChecks(), plan: "# head\n" + line + "\n"}
+	m := pressDrive(t, moveTo(t, resize(t, healthModel(t, f), 60, 15), "shadowed"), "enter")
+	if v := plain(view(m)); !strings.Contains(v, " \\") {
+		t.Fatalf("no continuation on screen:\n%s", v)
+	}
+	if _, cmd := pressCmd(t, m, "c"); clipboardText(t, cmd) != f.plan {
+		t.Fatal("c did not copy the block as printed")
 	}
 }
 
@@ -514,8 +721,8 @@ func TestTakeoverScreenScrolls(t *testing.T) {
 func TestDoctorRerunsAfterApply(t *testing.T) {
 	f := &healthFakes{checks: sampleChecks(), plan: sampleBlock}
 	m := resultWithCopies(t, f)
-	if m.mode != modeResult || f.doctorCalls != 2 {
-		t.Fatalf("mode %v doctor calls %d, want a run after the apply", m.mode, f.doctorCalls)
+	if m.mode != modeResult || f.doctorCalls != 2 || fmt.Sprint(f.scopes) != fmt.Sprint([]doctor.Scope{doctor.Local, doctor.Local}) {
+		t.Fatalf("mode %v doctor scopes %v, want a local run after the apply", m.mode, f.scopes)
 	}
 }
 

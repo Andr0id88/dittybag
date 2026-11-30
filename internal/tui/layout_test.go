@@ -651,7 +651,7 @@ func TestTopBorderJunction(t *testing.T) {
 	for i := range 250 {
 		d.Config.Helm.Repos[fmt.Sprintf("r%03d", i)] = "https://x.example"
 	}
-	d.Doctor = func(context.Context) ([]doctor.Check, error) {
+	d.Doctor = func(context.Context, doctor.Scope) ([]doctor.Check, error) {
 		return []doctor.Check{{Name: "path-bin", Status: doctor.FAIL, Detail: "not on PATH"}}, nil
 	}
 	for _, loaded := range []bool{false, true} {

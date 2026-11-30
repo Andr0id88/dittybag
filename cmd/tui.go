@@ -377,13 +377,16 @@ func tuiDepsEnv(ctx context.Context, d *Deps, firstRun bool, adopted []string, g
 			_, err = cron.Remove(ctx, r)
 			return err
 		},
-		// Doctor runs the checks of `dittybag doctor` with the last saved
-		// config; the cluster checks keep their own timeouts.
-		Doctor: func(ctx context.Context) ([]doctor.Check, error) {
+		// Doctor runs the checks of `dittybag doctor` in scope with the last
+		// saved config: the TUI asks the cluster only on the Health tab, and
+		// the cluster checks keep their own timeouts.
+		Doctor: func(ctx context.Context, scope doctor.Scope) ([]doctor.Check, error) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			checks := doctor.Run(ctx, doctorDeps(ctx, cur(), getenv))
+			dd := doctorDeps(ctx, cur(), getenv)
+			dd.Scope = scope
+			checks := doctor.Run(ctx, dd)
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}

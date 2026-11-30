@@ -164,7 +164,7 @@ func (m Model) applyDone(msg applyDoneMsg) (tea.Model, tea.Cmd) {
 	m.run.res, m.run.err, m.run.takeover = msg.res, msg.err, msg.takeover
 	m.run.offset = 0
 	m.mode = modeResult
-	return m.runDoctor() // the Health tab shows the machine as it is now
+	return m.runDoctor(false) // the Health tab shows the machine as it is now
 }
 
 // cancelRun handles ctrl+c while saving or applying: the first stops after
