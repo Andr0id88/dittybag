@@ -312,3 +312,43 @@ func TestMoveAsideRunsBeforeLinksWithParallel(t *testing.T) {
 		t.Errorf("moved-aside copy: %q %v", b, err)
 	}
 }
+
+func TestCancelledPreDownloadNamesTheTool(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	env := parallelEnv(t, &slowSource{}, 1)
+	dl := startDownloads(ctx, env, installAndSwitch("k9s"), func(Event) {})
+	defer dl.finish(env.Store)
+	d := dl.byAction[0]
+	if d == nil {
+		t.Fatal("no download for k9s")
+	}
+	err := d.wait()
+	if !errors.Is(err, context.Canceled) || err.Error() != "fetch k9s 1.0.0: context canceled" {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestCancelKeepsVersionDirsThatExistedBefore(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	src := &slowSource{block: map[string]bool{"k9s": true}}
+	env := parallelEnv(t, src, 2)
+	yq, _ := env.Catalog.Get("yq")
+	if err := env.Store.Download(context.Background(), src, yq, version.V{Major: 1}, env.Target, nil); err != nil {
+		t.Fatal(err)
+	}
+	src.onStart = func(name string) {
+		if name == "k9s" {
+			cancel()
+		}
+	}
+	res := Execute(ctx, env, installAndSwitch("k9s", "yq"), nil)
+	if len(res.Done) != 0 || len(res.Failed) == 0 {
+		t.Fatalf("%+v", res)
+	}
+	if _, err := os.Stat(env.Store.P.ToolDir("yq", "1.0.0")); err != nil {
+		t.Errorf("pre-existing yq 1.0.0 removed by a cancelled run: %v", err)
+	}
+	noVersionDir(t, env, "k9s")
+}

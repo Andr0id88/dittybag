@@ -234,7 +234,7 @@ func startDownloads(ctx context.Context, env Env, p plan.Plan, emit func(Event))
 			case <-ctx.Done():
 			}
 			if err := ctx.Err(); err != nil {
-				d.err = err
+				d.err = fmt.Errorf("fetch %s %s: %w", d.t.Name, d.v, err)
 				close(d.done)
 				continue
 			}
