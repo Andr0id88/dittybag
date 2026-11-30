@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	"github.com/Andr0id88/dittybag/internal/apply"
 	"github.com/Andr0id88/dittybag/internal/config"
 	"github.com/Andr0id88/dittybag/internal/paths"
@@ -286,6 +288,18 @@ func TestCloseNames(t *testing.T) {
 	for in, want := range cases {
 		if got := closeNames(d.Catalog, in); !slices.Equal(got, want) {
 			t.Errorf("closeNames(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Cobra's own argument errors exit 1, so the help of use, install and
+// remove must not promise exit 2 for bad arguments.
+func TestQuickExitCodesText(t *testing.T) {
+	env := func(string) string { return "" }
+	for _, c := range []*cobra.Command{newUseCmd(env), newInstallCmd(env), newRemoveCmd(env)} {
+		if strings.Contains(c.Long, "bad arguments") ||
+			!strings.Contains(c.Long, "2 a bad tool or version, or the config missing or invalid") {
+			t.Errorf("%s help: %q", c.Name(), c.Long)
 		}
 	}
 }

@@ -21,7 +21,7 @@ import (
 	"github.com/Andr0id88/dittybag/internal/version"
 )
 
-const quickExitCodes = "Exit codes: 0 ok, 1 a lookup or change failed, 2 bad arguments or config missing or invalid, " +
+const quickExitCodes = "Exit codes: 0 ok, 1 a lookup or change failed, 2 a bad tool or version, or the config missing or invalid, " +
 	"3 another dittybag is running."
 
 func newUseCmd(getenv func(string) string) *cobra.Command {
