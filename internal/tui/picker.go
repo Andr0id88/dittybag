@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/Andr0id88/kgear/internal/config"
 	"github.com/Andr0id88/kgear/internal/plan"
@@ -18,6 +20,7 @@ type picker struct {
 	installed []version.V
 	active    *version.V
 	avail     []version.V
+	released  map[version.V]time.Time // release dates, where known
 	loading   bool
 	err       error
 	showPre   bool
@@ -33,9 +36,10 @@ type pickItem struct {
 
 // versionsMsg carries releases fetched for the picker.
 type versionsMsg struct {
-	tool string
-	vs   []version.V
-	err  error
+	tool     string
+	vs       []version.V
+	released map[version.V]time.Time
+	err      error
 }
 
 // items lists the installed versions, newest first, then the other
@@ -55,6 +59,38 @@ func (p picker) items() []pickItem {
 			continue
 		}
 		out = append(out, pickItem{v: v})
+	}
+	return out
+}
+
+// marks names the picker's landmark releases: "latest" on the newest
+// stable release, "newest 1.36" on the newest stable release of every
+// other minor line the picker shows.
+func (p picker) marks() map[version.V]string {
+	out := map[version.V]string{}
+	var latest *version.V
+	for _, v := range append(slices.Clone(p.avail), p.installed...) {
+		if !v.IsPre() && (latest == nil || latest.Less(v)) {
+			latest = &v
+		}
+	}
+	type line struct{ major, minor int }
+	newest := map[line]version.V{}
+	for _, it := range p.items() {
+		v := it.v
+		l := line{v.Major, v.Minor}
+		if cur, ok := newest[l]; !v.IsPre() && (!ok || cur.Less(v)) {
+			newest[l] = v
+		}
+	}
+	for l, v := range newest {
+		if latest != nil && l == (line{latest.Major, latest.Minor}) {
+			continue
+		}
+		out[v] = fmt.Sprintf("newest %d.%d", l.major, l.minor)
+	}
+	if latest != nil {
+		out[*latest] = "latest"
 	}
 	return out
 }
@@ -91,19 +127,23 @@ func (m Model) openPicker() (tea.Model, tea.Cmd) {
 	if m.st != nil {
 		cs = m.st.CLIs[r.name]
 	}
-	p := picker{tool: r.name, installed: cs.Installed, active: cs.Active, avail: cs.Available}
+	p := picker{tool: r.name, installed: cs.Installed, active: cs.Active, avail: cs.Available, released: cs.Released}
 	if len(p.avail) == 0 {
-		p.avail = m.versions[r.name]
+		p.avail, p.released = m.versions[r.name], m.released[r.name]
 	}
 	var cmd tea.Cmd
 	switch {
 	case len(p.avail) > 0:
 	case m.d.Versions != nil:
 		p.loading = true
-		fetch, ctx, tool := m.d.Versions, m.ctx, r.name
+		fetch, dates, ctx, tool := m.d.Versions, m.d.Released, m.ctx, r.name
 		cmd = tea.Batch(m.spin.Tick, func() tea.Msg {
 			vs, err := fetch(ctx, tool)
-			return versionsMsg{tool: tool, vs: vs, err: err}
+			msg := versionsMsg{tool: tool, vs: vs, err: err}
+			if err == nil && dates != nil {
+				msg.released = dates(tool)
+			}
+			return msg
 		})
 	case cs.Err != nil:
 		p.err = cs.Err
@@ -236,13 +276,13 @@ func (m Model) pin(tool string, v version.V) Model {
 
 func (m Model) gotVersions(msg versionsMsg) (tea.Model, tea.Cmd) {
 	if msg.err == nil {
-		m.versions[msg.tool] = msg.vs
+		m.versions[msg.tool], m.released[msg.tool] = msg.vs, msg.released
 	}
 	if m.mode != modePicker || m.pick.tool != msg.tool || !m.pick.loading {
 		return m, nil
 	}
 	m.pick.loading = false
-	m.pick.avail, m.pick.err = msg.vs, msg.err
+	m.pick.avail, m.pick.released, m.pick.err = msg.vs, msg.released, msg.err
 	m.pickFocus()
 	return m, nil
 }
@@ -262,24 +302,38 @@ func (m Model) pickerLines(w, h int) []string {
 	if pol, ok := m.draft.CLIs[p.tool]; ok && pol.Kind == config.Pin {
 		pinned = &pol.Pin
 	}
-	vw := 0
+	marks := p.marks()
+	now := m.now()
+	short := false
+	vw, cw, aw := 0, 0, 0
 	for _, it := range items {
 		vw = max(vw, len(it.v.String()))
+		cw = max(cw, len(channel(it.v)))
+		aw = max(aw, len(releaseAge(now, p.released[it.v], false)))
+	}
+	// Too narrow for the labels beside the long ages: the short ones, and
+	// single gaps between the columns.
+	gap := "  "
+	if w-(3+vw+2+cw+2+aw) < 16 {
+		short, aw, gap = true, 0, " "
+		for _, it := range items {
+			aw = max(aw, len(releaseAge(now, p.released[it.v], true)))
+		}
 	}
 	for i := p.offset; i < len(items) && i < p.offset+lh; i++ {
 		it := items[i]
 		var labels []string
-		if it.installed {
-			labels = append(labels, "installed")
-		}
 		if it.active {
 			labels = append(labels, "active")
 		}
 		if pinned != nil && *pinned == it.v {
 			labels = append(labels, "pinned")
 		}
-		if it.v.IsPre() {
-			labels = append(labels, "(prerelease)")
+		if it.installed {
+			labels = append(labels, "installed")
+		}
+		if mk := marks[it.v]; mk != "" {
+			labels = append(labels, mk)
 		}
 		sel := i == p.cursor
 		pt := &painter{sel: sel, sty: s}
@@ -290,13 +344,28 @@ func (m Model) pickerLines(w, h int) []string {
 		} else {
 			pt.add(s.text, "  "+pad(it.v.String(), vw))
 		}
+		// Each piece is cut to what is left of the row, so the row never
+		// runs past w.
+		piece := func(st lipgloss.Style, text string, width int) {
+			if room := w - pt.w; room > 0 && text != "" {
+				pt.add(st, truncate(pad(text, width), room))
+			}
+		}
+		ch := channel(it.v)
+		piece(s.text, gap, len(gap))
+		piece(s.tone(channelTone(ch)), ch, cw)
+		if aw > 0 {
+			piece(s.text, gap, len(gap))
+			piece(s.dim, releaseAge(now, p.released[it.v], short), aw)
+		}
 		if len(labels) > 0 {
-			pt.add(s.dim, truncate("  "+strings.Join(labels, ", "), max(0, w-3-vw)))
+			piece(s.text, gap, len(gap))
+			piece(s.dim, strings.Join(labels, ", "), 0)
 		}
 		if sel {
 			out = append(out, pt.line(w))
 		} else {
-			out = append(out, pt.b.String())
+			out = append(out, strings.TrimRight(pt.b.String(), " "))
 		}
 	}
 	return append(out, m.pickStatusLines(w)...)

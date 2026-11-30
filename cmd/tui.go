@@ -29,6 +29,7 @@ import (
 	"github.com/Andr0id88/kgear/internal/plan"
 	"github.com/Andr0id88/kgear/internal/probe"
 	"github.com/Andr0id88/kgear/internal/runner"
+	"github.com/Andr0id88/kgear/internal/source"
 	"github.com/Andr0id88/kgear/internal/takeover"
 	"github.com/Andr0id88/kgear/internal/tui"
 	"github.com/Andr0id88/kgear/internal/uiprefs"
@@ -501,6 +502,14 @@ func tuiDepsEnv(ctx context.Context, d *Deps, firstRun bool, adopted []string, g
 				return nil, fmt.Errorf("unknown tool %s", tool)
 			}
 			return d.Source.Versions(ctx, t)
+		},
+		// Released reads the dates Versions left in the release cache.
+		Released: func(tool string) map[version.V]time.Time {
+			t, ok := d.Catalog.Get(tool)
+			if !ok {
+				return nil
+			}
+			return source.CachedDates(d.Paths.Cache, t)
 		},
 	}
 }

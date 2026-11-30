@@ -354,7 +354,7 @@ func TestDetailsVersions(t *testing.T) {
 	st.CLIs["kubectl"] = plan.CLIState{Installed: []version.V{a, b}, Active: &a, Available: []version.V{pre, c, a, b, mustV(t, "1.34.1")}}
 	m := moveTo(t, resize(t, newTestModel(t, d, st), 150, 40), "kubectl")
 	v := paneText(m)
-	for _, want := range []string{"versions ● 1.34.2 active ○ 1.33.0", "available 1.35.0 1.34.1", "keys space untick enter pick a version p change policy"} {
+	for _, want := range []string{"versions ● 1.34.2 active · stable ○ 1.33.0 stable", "available 1.35.0 stable 1.34.1 stable", "keys space untick enter pick a version p change policy"} {
 		if !strings.Contains(v, want) {
 			t.Fatalf("missing %q:\n%s", want, plain(view(m)))
 		}

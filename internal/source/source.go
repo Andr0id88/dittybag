@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Andr0id88/kgear/internal/catalog"
 	"github.com/Andr0id88/kgear/internal/fetch"
@@ -25,6 +26,13 @@ type Source interface {
 	Fetch(ctx context.Context, t catalog.Tool, v version.V, tg catalog.Target, destDir string, onProgress func(done, total int64)) error
 }
 
+// Dated is a Source that also knows when each version was released.
+type Dated interface {
+	// VersionsDated is Versions with the release dates that are known,
+	// keyed by version.
+	VersionsDated(ctx context.Context, t catalog.Tool) ([]version.V, map[version.V]time.Time, error)
+}
+
 type src struct {
 	gh *github.Client
 	hc *http.Client
@@ -36,7 +44,14 @@ func New(gh *github.Client, hc *http.Client) Source { return &src{gh: gh, hc: hc
 // versionsFrom keeps releases whose tag matches tagPrefix, parses them and
 // returns them newest first. Unparsable tags are skipped.
 func versionsFrom(releases []github.Release, tagPrefix string) []version.V {
+	vs, _ := datedFrom(releases, tagPrefix)
+	return vs
+}
+
+// datedFrom is versionsFrom with the known release dates.
+func datedFrom(releases []github.Release, tagPrefix string) ([]version.V, map[version.V]time.Time) {
 	var out []version.V
+	dates := map[version.V]time.Time{}
 	for _, r := range releases {
 		if r.Draft {
 			continue
@@ -53,9 +68,12 @@ func versionsFrom(releases []github.Release, tagPrefix string) []version.V {
 			continue
 		}
 		out = append(out, v)
+		if !r.PublishedAt.IsZero() {
+			dates[v] = r.PublishedAt
+		}
 	}
 	version.Sort(out)
-	return out
+	return out, dates
 }
 
 // CachedVersions lists t's versions, newest first, from the release cache
@@ -67,6 +85,26 @@ func CachedVersions(cacheDir string, t catalog.Tool) []version.V {
 		return nil
 	}
 	return versionsFrom(rels, t.TagPrefix)
+}
+
+// CachedDates is the release date of each of t's versions that the cache
+// under cacheDir knows; it never touches the network.
+func CachedDates(cacheDir string, t catalog.Tool) map[version.V]time.Time {
+	rels, ok := github.CachedReleases(cacheDir, t.Repo)
+	if !ok {
+		return nil
+	}
+	_, dates := datedFrom(rels, t.TagPrefix)
+	return dates
+}
+
+func (s *src) VersionsDated(ctx context.Context, t catalog.Tool) ([]version.V, map[version.V]time.Time, error) {
+	rels, err := s.gh.Releases(ctx, t.Repo)
+	if err != nil {
+		return nil, nil, err
+	}
+	vs, dates := datedFrom(rels, t.TagPrefix)
+	return vs, dates, nil
 }
 
 func (s *src) Versions(ctx context.Context, t catalog.Tool) ([]version.V, error) {

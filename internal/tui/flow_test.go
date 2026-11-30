@@ -157,7 +157,7 @@ func TestPickerHidesPrereleaseByDefault(t *testing.T) {
 		t.Fatalf("no hint for prereleases:\n%s", plain(view(m)))
 	}
 	m = press(t, m, "ctrl+p")
-	if l := pickerLine(m, "1.12.0-beta.1"); !strings.Contains(l, "(prerelease)") {
+	if l := pickerLine(m, "1.12.0-beta.1"); !strings.Contains(l, "1.12.0-beta.1  beta") {
 		t.Fatalf("prerelease not marked: %q\n%s", l, plain(view(m)))
 	}
 	m = press(t, pickTo(t, m, "1.12.0-beta.1"), "enter")

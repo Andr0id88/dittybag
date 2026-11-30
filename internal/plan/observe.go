@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/Andr0id88/kgear/internal/catalog"
 	"github.com/Andr0id88/kgear/internal/config"
@@ -13,6 +14,7 @@ import (
 	"github.com/Andr0id88/kgear/internal/runner"
 	"github.com/Andr0id88/kgear/internal/source"
 	"github.com/Andr0id88/kgear/internal/store"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 // maxFetches bounds the concurrent release lookups in Observe.
@@ -90,14 +92,21 @@ func ObserveWith(ctx context.Context, opts ObserveOptions, cfg *config.Config, c
 			sem <- struct{}{}
 			go func() {
 				defer func() { <-sem; wg.Done() }()
-				av, err := src.Versions(ctx, t)
+				var av []version.V
+				var dates map[version.V]time.Time
+				var err error
+				if ds, ok := src.(source.Dated); ok {
+					av, dates, err = ds.VersionsDated(ctx, t)
+				} else {
+					av, err = src.Versions(ctx, t)
+				}
 				switch {
 				case err != nil && pin:
 					cs.AvailableErr = err
 				case err != nil:
 					cs.Err = err
 				default:
-					cs.Available = av
+					cs.Available, cs.Released = av, dates
 				}
 			}()
 		}

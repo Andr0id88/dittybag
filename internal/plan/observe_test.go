@@ -328,3 +328,20 @@ func TestObserveIncludePinned(t *testing.T) {
 		t.Fatalf("tracked lookup failure lost: %+v", st.CLIs["k9s"])
 	}
 }
+
+type datedSrc struct{ fakeSrc }
+
+func (d *datedSrc) VersionsDated(ctx context.Context, t catalog.Tool) ([]version.V, map[version.V]time.Time, error) {
+	vs, err := d.Versions(ctx, t)
+	return vs, map[version.V]time.Time{v("1.0.0"): time.Unix(100, 0)}, err
+}
+
+// A source that knows release dates passes them to the state.
+func TestObserveKeepsReleaseDates(t *testing.T) {
+	cat, _ := catalog.Load()
+	cfg := &config.Config{Version: 1, CLIs: map[string]config.Policy{"k9s": {Kind: config.TrackLatest}}}
+	st := Observe(context.Background(), cfg, cat, testStore(t), &datedSrc{fakeSrc{called: map[string]bool{}}}, nil, nil, noPath, nil)
+	if cs := st.CLIs["k9s"]; len(cs.Available) != 1 || !cs.Released[v("1.0.0")].Equal(time.Unix(100, 0)) {
+		t.Fatalf("%+v", cs)
+	}
+}

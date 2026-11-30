@@ -15,6 +15,7 @@ All notable changes to kgear are documented here. The format follows
 - `kgear doctor`, a read-only health check for PATH, shadowed binaries, completions, cron, the last sync and version skew against the current cluster.
 - `kgear cleanup` to remove old CLI versions, `kgear takeover` to print the commands that retire system copies, `kgear cron install` and `kgear cron remove` to manage the crontab line, and `kgear self-update`.
 - Quick commands that skip the TUI: `kgear use`, `install`, `remove`, `list` and `outdated`.
+- The version picker and the details pane say each release's channel (stable, alpha, beta, rc) and age, and mark the latest stable release and the newest of each minor line.
 - A first run that finds what is already on the machine and ticks it.
 - A one-line installer that verifies the release checksum, and prebuilt binaries for Linux and macOS on amd64 and arm64.
 

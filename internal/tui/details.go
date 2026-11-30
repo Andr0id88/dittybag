@@ -105,11 +105,17 @@ func (m Model) cliDetails(r row, w int, field func(string, lipgloss.Style, strin
 			case cs.Active != nil && *cs.Active == target:
 				field("on apply", s.dim, "no change")
 			case slices.Contains(cs.Installed, target):
-				field("on apply", s.accent, "switch to "+target.String())
+				field("on apply", s.accent, "switch to "+target.String()+m.ageNote(cs, target))
 			case cs.Active != nil && cs.Active.Less(target):
-				field("on apply", s.accent, "update to "+target.String())
+				field("on apply", s.accent, "update to "+target.String()+m.ageNote(cs, target))
 			default:
-				field("on apply", s.accent, "install "+target.String())
+				field("on apply", s.accent, "install "+target.String()+m.ageNote(cs, target))
+			}
+		}
+		// A pin stays put; say how old the newer release of its major is.
+		if pol.Kind == config.Pin && cs.Active != nil && *cs.Active == pol.Pin {
+			if v, ok := newestStable(cs.Available, pol.Pin.Major); ok && pol.Pin.Less(v) {
+				field("newer", s.dim, v.String()+m.ageNote(cs, v))
 			}
 		}
 	}
@@ -144,15 +150,32 @@ const maxNewest = 5
 // the TUI's Observe looks pinned tools up too, and nothing is fetched here.
 func (m Model) versionLines(name string, cs plan.CLIState, w int) []string {
 	s := m.sty
+	now := m.now()
+	// about is a version's channel and age, "stable · 3 days ago", in
+	// room cells: with the short age ("3d") when the long one does not
+	// fit, and without an age when neither does.
+	about := func(v version.V, room int) string {
+		out := channel(v)
+		if a := releaseAge(now, cs.Released[v], false); a != "" {
+			if len(out)+3+len(a) > room {
+				a = releaseAge(now, cs.Released[v], true)
+			}
+			if len(out)+3+len(a) <= room { // else the channel alone
+				out += " · " + a
+			}
+		}
+		return out
+	}
+	room := func(v version.V, extra int) int { return w - labelW - 2 - len(v.String()) - 2 - extra }
 	var items []string
 	if cs.Active != nil {
-		items = append(items, s.accentBold.Render("●")+" "+s.text.Render(cs.Active.String())+"  "+s.dim.Render("active"))
+		items = append(items, s.accentBold.Render("●")+" "+s.text.Render(cs.Active.String())+"  "+s.dim.Render("active · "+about(*cs.Active, room(*cs.Active, len("active · ")))))
 	}
 	inst := slices.Clone(cs.Installed)
 	version.Sort(inst) // newest first
 	for _, v := range inst {
 		if cs.Active == nil || v != *cs.Active {
-			items = append(items, s.faint.Render("○")+" "+s.dim.Render(v.String()))
+			items = append(items, s.faint.Render("○")+" "+s.dim.Render(v.String()+"  "+about(v, room(v, 0))))
 		}
 	}
 	if cs.Active == nil && len(inst) > 0 {
@@ -174,25 +197,28 @@ func (m Model) versionLines(name string, cs plan.CLIState, w int) []string {
 	showPre := m.pick.tool == name && m.pick.showPre
 	av := slices.Clone(cs.Available)
 	version.Sort(av)
-	var newest []string
+	n := 0
 	for _, v := range av {
-		if len(newest) == maxNewest {
+		if n == maxNewest {
 			break
 		}
 		if slices.Contains(cs.Installed, v) || (v.IsPre() && !showPre) {
 			continue
 		}
-		newest = append(newest, v.String())
-	}
-	if len(newest) == 0 {
-		return out
-	}
-	// The releases side by side, wrapped under the label.
-	lines := strings.Split(lipgloss.Wrap(strings.Join(newest, "  "), max(1, w-labelW), " "), "\n")
-	for i, l := range lines {
-		out = append(out, label(i, "available")+s.dim.Render(strings.TrimSpace(l)))
+		ch := channel(v)
+		text := s.text.Render(v.String()) + "  " + s.tone(channelTone(ch)).Render(truncate(about(v, room(v, -2)), max(1, w-labelW-len(v.String())-2)))
+		out = append(out, label(n, "available")+text)
+		n++
 	}
 	return out
+}
+
+// ageNote is " · 3 days ago" for v when its release date is known.
+func (m Model) ageNote(cs plan.CLIState, v version.V) string {
+	if a := releaseAge(m.now(), cs.Released[v], false); a != "" {
+		return " · " + a
+	}
+	return ""
 }
 
 // detailKeys are the keys that act on the row, for the pane's keys block:

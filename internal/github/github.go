@@ -23,6 +23,8 @@ type Release struct {
 	Tag        string
 	Prerelease bool
 	Draft      bool
+	// PublishedAt is when the release was published; zero when unknown.
+	PublishedAt time.Time `json:",omitzero"`
 }
 
 // ErrRateLimited is returned when GitHub refuses a request because the
@@ -68,9 +70,17 @@ type apiRelease struct {
 	TagName    string `json:"tag_name"`
 	Prerelease bool   `json:"prerelease"`
 	Draft      bool   `json:"draft"`
+	// PublishedAt is null for drafts; a null leaves it zero.
+	PublishedAt time.Time `json:"published_at"`
 }
 
+// cacheSchema is the cache entry layout. Entries from before release dates
+// were kept have none; they are not revalidated, since a 304 would keep
+// the releases without dates.
+const cacheSchema = 2
+
 type cacheEntry struct {
+	Schema   int       `json:"schema,omitempty"`
 	ETag     string    `json:"etag"`
 	Releases []Release `json:"releases"`
 }
@@ -160,6 +170,7 @@ func (c *Client) Releases(ctx context.Context, repo string) ([]Release, error) {
 		return nil, fmt.Errorf("invalid repo %q: want owner/name", repo)
 	}
 	cached, haveCache := c.loadCache(repo)
+	haveCache = haveCache && cached.Schema >= cacheSchema
 	var all []Release
 	etag := ""
 	for page := 1; page <= maxPages; page++ {
@@ -212,14 +223,14 @@ func (c *Client) Releases(ctx context.Context, repo string) ([]Release, error) {
 			if it.Draft {
 				continue
 			}
-			all = append(all, Release{Tag: it.TagName, Prerelease: it.Prerelease})
+			all = append(all, Release{Tag: it.TagName, Prerelease: it.Prerelease, PublishedAt: it.PublishedAt})
 		}
 		if len(items) < perPage {
 			break
 		}
 	}
 	if etag != "" {
-		c.saveCache(repo, cacheEntry{ETag: etag, Releases: all})
+		c.saveCache(repo, cacheEntry{Schema: cacheSchema, ETag: etag, Releases: all})
 	}
 	return all, nil
 }

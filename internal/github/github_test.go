@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Andr0id88/kgear/internal/runner"
 )
@@ -371,5 +372,63 @@ func TestNewestOf(t *testing.T) {
 	}
 	if _, ok := NewestOf(nil, true); ok {
 		t.Error("no releases: want none")
+	}
+}
+
+// The release date comes through, also from a cache revalidated with 304.
+func TestReleasesCarryPublishedAt(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") == `"d"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"d"`)
+		fmt.Fprint(w, `[{"tag_name":"v1.36.7","published_at":"2026-11-25T10:00:00Z"},{"tag_name":"v1.0.0","published_at":null}]`)
+	}))
+	defer srv.Close()
+	c := newClient(srv, t)
+	want := time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)
+	for i := range 2 {
+		got, err := c.Releases(context.Background(), "o/r")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 2 || !got[0].PublishedAt.Equal(want) || !got[1].PublishedAt.IsZero() {
+			t.Fatalf("call %d: %+v", i, got)
+		}
+	}
+	if rs, ok := CachedReleases(c.CacheDir, "o/r"); !ok || !rs[0].PublishedAt.Equal(want) {
+		t.Fatalf("cached: %+v %v", rs, ok)
+	}
+}
+
+// A cache written before dates were kept is not revalidated: a 304 would
+// keep the releases without dates forever.
+func TestOldCacheWithoutDatesIsRefetched(t *testing.T) {
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("If-None-Match"))
+		if r.Header.Get("If-None-Match") != "" {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"new"`)
+		fmt.Fprint(w, `[{"tag_name":"v1.2.3","published_at":"2026-11-25T10:00:00Z"}]`)
+	}))
+	defer srv.Close()
+	c := newClient(srv, t)
+	p := filepath.Join(c.CacheDir, "releases", "o_r.json")
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(`{"etag":"\"old\"","releases":[{"Tag":"v1.2.3"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Releases(context.Background(), "o/r")
+	if err != nil || len(got) != 1 || got[0].PublishedAt.IsZero() {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if !reflect.DeepEqual(seen, []string{""}) {
+		t.Fatalf("If-None-Match seen = %q", seen)
 	}
 }

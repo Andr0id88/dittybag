@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/Andr0id88/kgear/internal/catalog"
 	"github.com/Andr0id88/kgear/internal/fetch"
@@ -196,5 +197,28 @@ func TestCachedVersions(t *testing.T) {
 	vs := CachedVersions(cache, catalog.Tool{Repo: "acme/demo"})
 	if len(vs) != 2 || vs[0].String() != "1.1.0" || vs[1].String() != "1.0.0" {
 		t.Fatalf("got %v", vs)
+	}
+}
+
+// Release dates reach the version list, keyed by version, and the cache.
+func TestVersionsDated(t *testing.T) {
+	cache := t.TempDir()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"e"`)
+		fmt.Fprint(w, `[{"tag_name":"v1.36.7","published_at":"2026-11-25T10:00:00Z"},{"tag_name":"v1.35.0"}]`)
+	}))
+	defer api.Close()
+	s := New(&github.Client{BaseURL: api.URL, CacheDir: cache}, http.DefaultClient)
+	ds, ok := s.(Dated)
+	if !ok {
+		t.Fatal("source has no release dates")
+	}
+	vs, dates, err := ds.VersionsDated(context.Background(), catalog.Tool{Repo: "acme/demo"})
+	want := time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)
+	if err != nil || len(vs) != 2 || !dates[mustV(t, "1.36.7")].Equal(want) || len(dates) != 1 {
+		t.Fatalf("got %v %v %v", vs, dates, err)
+	}
+	if got := CachedDates(cache, catalog.Tool{Repo: "acme/demo"}); !got[mustV(t, "1.36.7")].Equal(want) || len(got) != 1 {
+		t.Fatalf("cached dates %v", got)
 	}
 }

@@ -215,7 +215,7 @@ What the STATUS column of a CLI says:
 
 #### Version picker and policies
 
-`enter` on a CLI lists its releases; `enter` again pins the one under the cursor (`ctrl+p` shows prereleases). `p` cycles between the three policies:
+`enter` on a CLI lists its releases; `enter` again pins the one under the cursor (`ctrl+p` shows prereleases). Each release says its channel (`stable`, or `alpha`, `beta`, `rc`, `pre` for prereleases) and how long ago it was published; `latest` marks the newest stable release and `newest 1.36` the newest of each other minor line. `p` cycles between the three policies:
 
 ```yaml
 clis:

@@ -59,6 +59,9 @@ type Deps struct {
 	// Versions fetches a tool's releases for the version picker when
 	// Observe did not (pinned or unticked tools).
 	Versions func(ctx context.Context, tool string) ([]version.V, error)
+	// Released returns the release dates Versions last learned for a
+	// tool, from disk only; nil, or a nil map, shows no ages.
+	Released func(tool string) map[version.V]time.Time
 	// Takeover counts, after an apply, the old copies that still shadow
 	// managed tools and whether PATH would still miss the bin dir; nil
 	// skips the hint.
@@ -224,7 +227,8 @@ type Model struct {
 	// like rowsBuf; stepsOK is false whenever they may have changed.
 	stepsBuf []homeStep
 	stepsOK  bool
-	versions map[string][]version.V // releases fetched for the picker
+	versions map[string][]version.V             // releases fetched for the picker
+	released map[string]map[version.V]time.Time // and their dates
 
 	// rowsBuf caches the current tab's visible rows for one update and its
 	// render; rowsOK is false whenever something they depend on changed.
@@ -292,6 +296,7 @@ func New(d Deps) Model {
 		saved:    cloneConfig(cfg),
 		unticked: map[itemKey]bool{},
 		versions: map[string][]version.V{},
+		released: map[string]map[version.V]time.Time{},
 		stash:    stash{clis: map[string]config.Policy{}, repos: map[string]string{}, plugins: map[string]string{}},
 		loading:  true,
 		width:    80, height: 24, termWidth: 80,
@@ -521,6 +526,7 @@ func (m Model) refresh() (Model, tea.Cmd) {
 	m.obsSeq++
 	m.loading = true
 	m.versions = map[string][]version.V{} // the picker fetches releases again
+	m.released = map[string]map[version.V]time.Time{}
 	return m, tea.Batch(m.spin.Tick, m.observe())
 }
 

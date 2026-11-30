@@ -18,6 +18,7 @@ import (
 	"github.com/Andr0id88/kgear/internal/plan"
 	"github.com/Andr0id88/kgear/internal/runner"
 	"github.com/Andr0id88/kgear/internal/tui"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 func TestRootWithoutTerminal(t *testing.T) {
@@ -621,5 +622,28 @@ func TestFirstRunOnlyWithoutConfig(t *testing.T) {
 	_, err = loadConfig(d.Paths, d.Catalog)
 	if first, err = isFirstRun(err); err == nil || first {
 		t.Fatalf("broken config: first run %v, err %v", first, err)
+	}
+}
+
+// Released reads the release dates the GitHub cache holds; nothing is
+// fetched.
+func TestTUIDepsReleased(t *testing.T) {
+	d := testDeps(t, k9sLatest, &fakeSrc{})
+	dir := filepath.Join(d.Paths.Cache, "releases")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cat, _ := d.Catalog.Get("k9s")
+	body := `{"schema":2,"etag":"\"e\"","releases":[{"Tag":"v0.50.6","PublishedAt":"2026-11-25T10:00:00Z"}]}`
+	if err := os.WriteFile(filepath.Join(dir, strings.ReplaceAll(cat.Repo, "/", "_")+".json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	td := tuiDeps(context.Background(), d, false, nil)
+	got := td.Released("k9s")
+	if at := got[version.V{Major: 0, Minor: 50, Patch: 6}]; !at.Equal(time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)) {
+		t.Fatalf("dates %v", got)
+	}
+	if td.Released("nosuchtool") != nil {
+		t.Fatal("dates for an unknown tool")
 	}
 }

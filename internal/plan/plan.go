@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/Andr0id88/kgear/internal/config"
 	"github.com/Andr0id88/kgear/internal/version"
@@ -17,6 +18,9 @@ type CLIState struct {
 	Installed []version.V
 	Active    *version.V
 	Available []version.V
+	// Released is when each available version was published, where the
+	// source knows it. The plan never reads it; the TUI shows ages.
+	Released  map[version.V]time.Time
 	Conflicts []string
 	// VersionedConflicts are unowned versioned names (talosctl-1-11-3) in the
 	// bin dir, keyed by dashed version; they block installing that version.
