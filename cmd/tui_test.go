@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Andr0id88/dittybag/internal/apply"
 	"github.com/Andr0id88/dittybag/internal/config"
@@ -264,5 +268,58 @@ func TestMouseSetting(t *testing.T) {
 	}
 	if newRootCmd(BuildInfo{}).Flags().Lookup("no-mouse") == nil {
 		t.Fatal("no --no-mouse flag")
+	}
+}
+
+// The TUI's Observe looks up releases for pinned tools; a failure is
+// recorded beside the state, never as an error.
+func TestTUIDepsObservePinned(t *testing.T) {
+	src := &fakeSrc{versions: map[string][]string{"k9s": {"0.50.6", "0.50.9"}}}
+	d := testDeps(t, "version: 1\nclis:\n  k9s: {pin: 0.50.6}\n", src)
+	install(t, d, src, "k9s", "0.50.6")
+	td := tuiDeps(context.Background(), d, false, nil)
+	if cs := td.Observe(context.Background(), td.Config).CLIs["k9s"]; len(cs.Available) != 2 || cs.Err != nil {
+		t.Fatalf("k9s state = %+v", cs)
+	}
+	src.versErr = errors.New("rate limited")
+	if cs := td.Observe(context.Background(), td.Config).CLIs["k9s"]; cs.Err != nil || cs.AvailableErr == nil {
+		t.Fatalf("k9s state = %+v", cs)
+	}
+}
+
+// An opener that keeps running (a browser started in the foreground) does
+// not hold up o: the process is started detached and o reports it opened.
+func TestBrowserOpenerDoesNotWait(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	slow := filepath.Join(dir, "xdg-open")
+	if err := os.WriteFile(slow, []byte("#!/bin/sh\necho $$ > "+pidFile+"\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for range 50 {
+			if b, err := os.ReadFile(pidFile); err == nil {
+				if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+					if p, err := os.FindProcess(pid); err == nil {
+						_ = p.Kill()
+					}
+					return
+				}
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
+	open := browserOpener(runner.New(), "linux", func(k string) string {
+		if k == "DISPLAY" {
+			return ":0"
+		}
+		return ""
+	}, func(string) (string, error) { return slow, nil })
+	start := time.Now()
+	if err := open(context.Background(), "https://helm.sh"); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("open waited %v", d)
 	}
 }

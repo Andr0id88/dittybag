@@ -3,6 +3,7 @@ package tui
 import (
 	"maps"
 	"reflect"
+	"slices"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -23,6 +24,7 @@ type snapshot struct {
 	label    string
 	key      itemKey
 	hasKey   bool
+	seq      int // when it was recorded; w drops the steps up to its press
 }
 
 func cloneStash(s stash) stash {
@@ -52,11 +54,21 @@ func (m *Model) record(before snapshot, label string) {
 		return
 	}
 	before.label = label
+	m.undoSeq++
+	before.seq = m.undoSeq
 	m.undo = append(m.undo, before)
 	if len(m.undo) > maxUndo {
 		m.undo = m.undo[len(m.undo)-maxUndo:]
 	}
 	m.redo = nil
+}
+
+// forgetUntil drops the undo and redo steps recorded up to seq: they lead
+// back to a selection before the one now saved.
+func (m *Model) forgetUntil(seq int) {
+	keep := func(s snapshot) bool { return s.seq <= seq }
+	m.undo = slices.DeleteFunc(m.undo, keep)
+	m.redo = slices.DeleteFunc(m.redo, keep)
 }
 
 // undoStep restores the selection before the last change.
@@ -88,7 +100,7 @@ func (m Model) redoStep() (tea.Model, tea.Cmd) {
 // current is the selection now, labelled like the step it swaps with.
 func (m Model) current(s snapshot) snapshot {
 	c := m.snap()
-	c.label, c.key, c.hasKey = s.label, s.key, s.hasKey
+	c.label, c.key, c.hasKey, c.seq = s.label, s.key, s.hasKey, s.seq
 	return c
 }
 

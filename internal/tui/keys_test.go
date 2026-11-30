@@ -524,3 +524,119 @@ func TestHelpListsNewKeys(t *testing.T) {
 		}
 	}
 }
+
+// Pinned rows say what is newer in their major (the TUI's Observe looks
+// pinned tools up too); apply never moves a pin, so the header does not
+// count it as an update.
+func TestPinnedStatuses(t *testing.T) {
+	d, st := helmState(t, pinned(t, "3.19.0"))
+	m := newTestModel(t, d, st)
+	if c := rowCells(t, m, "helm")[2]; c.text != "pinned · 3.20.1 available" || c.tone != toneAccent {
+		t.Fatalf("newer in major: %q tone %v", c.text, c.tone)
+	}
+	if v := plain(view(m)); strings.Contains(strings.Split(v, "\n")[0], "update") {
+		t.Fatalf("pin counted as an update: %q", strings.Split(v, "\n")[0])
+	}
+	hs := st.CLIs["helm"]
+	hs.Available = []version.V{mustV(t, "4.0.0"), mustV(t, "3.19.0")}
+	st.CLIs["helm"] = hs
+	if c := rowCells(t, newTestModel(t, d, st), "helm")[2]; c.text != "✓ pinned" || c.tone != toneOK {
+		t.Fatalf("newest in major: %q tone %v", c.text, c.tone)
+	}
+	hs.Available, hs.AvailableErr = nil, errors.New("rate limited")
+	st.CLIs["helm"] = hs
+	m = newTestModel(t, d, st)
+	if c := rowCells(t, m, "helm")[2]; c.text != "pinned · versions could not be checked" || c.tone != toneDim {
+		t.Fatalf("lookup failed: %q tone %v", c.text, c.tone)
+	}
+	if m = press(t, moveTo(t, m, "helm"), "u"); !strings.Contains(m.status, "versions could not be checked") {
+		t.Fatalf("u: %q", m.status)
+	}
+	for _, e := range plan.Build(m.draft, *m.st, plan.Apply, m.Removals()).Errors {
+		if strings.Contains(e.Error(), "helm") {
+			t.Fatalf("lookup failure blocks apply: %v", e)
+		}
+	}
+}
+
+// s waits for a w that is still writing.
+func TestApplyWaitsForSave(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	f := &fakes{}
+	m := press(t, moveTo(t, newTestModel(t, f.deps(d), st), "k9s"), "space")
+	m, _ = pressCmd(t, m, "w")
+	if m = press(t, m, "s"); m.mode != modeBrowse || m.status != "still saving, try again" {
+		t.Fatalf("s during w: mode %v status %q", m.mode, m.status)
+	}
+}
+
+// With cron on, w says the next sync installs what was saved.
+func TestSaveMentionsCron(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		d, st := kubectlInstalled(t)
+		f := &fakes{}
+		m := newTestModel(t, f.deps(d), st)
+		m = update(t, m, cronMsg{on: on})
+		m = pressDrive(t, press(t, moveTo(t, m, "argocd"), "space"), "w")
+		want := "selection saved, nothing installed"
+		if on {
+			want += "; the next sync installs it"
+		}
+		if m.status != want {
+			t.Fatalf("cron %v: status %q, want %q", on, m.status, want)
+		}
+	}
+}
+
+// Changes made while w is writing stay undoable; only the steps that
+// existed when w was pressed are dropped.
+func TestUndoAfterSaveKeepsLaterSteps(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	f := &fakes{}
+	m := press(t, moveTo(t, newTestModel(t, f.deps(d), st), "argocd"), "space")
+	m, cmd := pressCmd(t, m, "w")
+	m = press(t, moveTo(t, m, "stern"), "space")
+	m = update(t, m, cmd())
+	if len(m.undo) != 1 || m.undo[0].label != "tick stern" {
+		t.Fatalf("undo after w: %+v", m.undo)
+	}
+	if m = press(t, m, "ctrl+z"); m.inDraft(itemKey{kindCLI, "stern"}) || !m.inDraft(itemKey{kindCLI, "argocd"}) {
+		t.Fatalf("undo of the later step: %+v", m.Draft().CLIs)
+	}
+}
+
+// Clicks outside the rows, in the details pane or on the first-run banner,
+// do nothing; a click after scrolling selects the row drawn there.
+func TestMouseEdges(t *testing.T) {
+	d, st := systemState(t) // first run: a banner above the table
+	m := resize(t, newTestModel(t, d, st), 120, 30)
+	l := m.layout()
+	if l.details.w == 0 || len(l.banner) == 0 {
+		t.Fatalf("layout %+v", l)
+	}
+	before := m.cursor
+	for _, c := range [][2]int{
+		{l.details.x + 3, l.rows.y + 1},
+		{l.details.x + 3, l.body.y},
+		{l.list.x + 5, l.body.y},     // banner
+		{l.list.x + 2, l.body.y + 1}, // banner, at the marker column
+	} {
+		if m = update(t, m, click(c[0], c[1])); m.cursor != before || !reflect.DeepEqual(selOf(m), selOf(newTestModel(t, d, st))) {
+			t.Fatalf("click at %v changed the screen", c)
+		}
+	}
+	// Scroll to the end at 80x24, then click the row drawn near the bottom.
+	m = press(t, resize(t, newTestModel(t, d, st), 80, 24), "G")
+	if m.offset[m.tab] == 0 {
+		t.Fatal("no scrolling at 80x24")
+	}
+	x, y := screenPos(t, m, "kyverno")
+	if m = update(t, m, click(x, y)); func() string { r, _ := m.currentRow(); return r.name }() != "kyverno" {
+		t.Fatal("click after scroll missed kyverno")
+	}
+	x, y = screenPos(t, m, "kind")
+	m = update(t, m, click(x, y))
+	if r, _ := m.currentRow(); r.name != "kind" || m.offset[m.tab] == 0 {
+		t.Fatalf("click after scroll selected %s offset %d", r.name, m.offset[m.tab])
+	}
+}

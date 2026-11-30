@@ -285,3 +285,30 @@ func TestObserveIgnoresLinkToManagedLink(t *testing.T) {
 		t.Fatalf("link to the managed link reported as system copy: %+v", cs.System)
 	}
 }
+
+// The TUI asks for pinned tools' releases too, so it can say what is newer;
+// a failed lookup is not an error there, since the pin needs no release list.
+func TestObserveIncludePinned(t *testing.T) {
+	cat, _ := catalog.Load()
+	cfg := &config.Config{Version: 1, CLIs: map[string]config.Policy{"k9s": {Kind: config.Pin, Pin: v("0.50.6")}}}
+	src := &fakeSrc{called: map[string]bool{}}
+	st := ObserveWith(context.Background(), ObserveOptions{IncludePinned: true}, cfg, cat, testStore(t), src, nil, nil, noPath, nil)
+	if cs := st.CLIs["k9s"]; !src.called["k9s"] || len(cs.Available) != 1 || cs.Err != nil || cs.AvailableErr != nil {
+		t.Fatalf("%+v called=%v", cs, src.called)
+	}
+	src = &fakeSrc{called: map[string]bool{}, err: errors.New("rate limited")}
+	st = ObserveWith(context.Background(), ObserveOptions{IncludePinned: true}, cfg, cat, testStore(t), src, nil, nil, noPath, nil)
+	cs := st.CLIs["k9s"]
+	if cs.Err != nil || cs.AvailableErr == nil || len(cs.Available) != 0 {
+		t.Fatalf("failed lookup for a pin: %+v", cs)
+	}
+	if p := Build(cfg, st, Apply, Removals{}); len(p.Errors) != 0 || len(p.Actions) != 2 {
+		t.Fatalf("a failed lookup blocks the pin: %+v", p)
+	}
+	// Tracked tools still fail as before.
+	cfg.CLIs["k9s"] = config.Policy{Kind: config.TrackLatest}
+	st = ObserveWith(context.Background(), ObserveOptions{IncludePinned: true}, cfg, cat, testStore(t), src, nil, nil, noPath, nil)
+	if st.CLIs["k9s"].Err == nil {
+		t.Fatalf("tracked lookup failure lost: %+v", st.CLIs["k9s"])
+	}
+}

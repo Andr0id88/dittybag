@@ -6,8 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGuardBlocksClusterWrites(t *testing.T) {
@@ -182,3 +184,55 @@ func TestGuardedRunStdinChecksAndForwards(t *testing.T) {
 }
 
 func gr2(r Runner) StdinRunner { return Guarded(r).(StdinRunner) }
+
+func TestGuardedStartChecks(t *testing.T) {
+	f := &Fake{Results: map[string]Result{"xdg-open https://x.example": {}}}
+	s := Guarded(f).(Starter)
+	for _, args := range [][]string{{"apply", "-f", "x"}, {"--context", "a", "delete", "pod", "x"}} {
+		if err := s.Start(context.Background(), "kubectl", args...); !errors.Is(err, ErrForbidden) {
+			t.Fatalf("kubectl %v: %v", args, err)
+		}
+	}
+	if err := s.Start(context.Background(), "talosctl", "reset"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("talosctl reset: %v", err)
+	}
+	if len(f.Calls) != 0 {
+		t.Fatalf("forbidden starts reached the runner: %v", f.Calls)
+	}
+	if err := s.Start(context.Background(), "xdg-open", "https://x.example"); err != nil || len(f.Calls) != 1 {
+		t.Fatalf("allowed start: %v %v", err, f.Calls)
+	}
+}
+
+// Start returns as soon as the process runs; it never waits for it.
+func TestExecStartDoesNotWait(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	script := filepath.Join(dir, "slow")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho $$ > "+pidFile+"\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for range 50 {
+			if b, err := os.ReadFile(pidFile); err == nil {
+				if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+					if p, err := os.FindProcess(pid); err == nil {
+						_ = p.Kill()
+					}
+					return
+				}
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
+	start := time.Now()
+	if err := New().(Starter).Start(context.Background(), script, "https://x.example"); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("Start waited %v", d)
+	}
+	if err := (Exec{}).Start(context.Background(), filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("starting a missing binary succeeded")
+	}
+}

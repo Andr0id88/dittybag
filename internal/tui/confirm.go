@@ -53,6 +53,10 @@ type hint struct {
 
 // startApply builds the plan and opens the confirm screen.
 func (m Model) startApply() (tea.Model, tea.Cmd) {
+	if m.saving {
+		m.setStatus("still saving, try again", toneDim)
+		return m, nil
+	}
 	if m.st == nil || m.loading {
 		m.setStatus("still checking versions, try again in a moment", toneWarn)
 		return m, nil

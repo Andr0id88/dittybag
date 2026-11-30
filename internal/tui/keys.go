@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/Andr0id88/dittybag/internal/config"
+	"github.com/Andr0id88/dittybag/internal/plan"
 	"github.com/Andr0id88/dittybag/internal/version"
 )
 
@@ -53,9 +54,13 @@ func (m Model) bump(name string) bumpResult {
 	if !ticked {
 		return bumpResult{next: pol, why: "tick " + name + " first"}
 	}
-	var avail []version.V
+	var cs plan.CLIState
 	if m.st != nil {
-		avail = m.st.CLIs[name].Available
+		cs = m.st.CLIs[name]
+	}
+	avail := cs.Available
+	if len(avail) == 0 && cs.AvailableErr != nil {
+		return bumpResult{next: pol, unchecked: true, why: name + ": versions could not be checked"}
 	}
 	if len(avail) == 0 {
 		return bumpResult{next: pol, unchecked: true, why: name + ": versions not checked yet"}
@@ -235,7 +240,7 @@ func (m Model) write() (tea.Model, tea.Cmd) {
 		m.setStatus("nothing to save; the config already matches", toneDim)
 		return m, nil
 	}
-	m.saving = true
+	m.saving, m.savingSeq = true, m.undoSeq
 	save, cfg := m.d.SaveConfig, cloneConfig(m.draft)
 	return m, func() tea.Msg {
 		if save == nil {
@@ -255,14 +260,18 @@ func (m Model) gotWritten(msg writtenMsg) (tea.Model, tea.Cmd) {
 	}
 	m.saved = cloneConfig(msg.cfg)
 	m.d.FirstRun = false
-	m.undo, m.redo = nil, nil
+	m.forgetUntil(m.savingSeq) // changes made while saving stay undoable
 	m.invalidate()
 	m.scroll()
 	r := m.Removals()
 	n := len(r.CLIs) + len(r.KrewPlugins) + len(r.HelmRepos) + len(r.HelmPlugins)
 	switch n {
 	case 0:
-		m.setStatus("selection saved, nothing installed", toneOK)
+		msg := "selection saved, nothing installed"
+		if m.cron == cronOn {
+			msg += "; the next sync installs it"
+		}
+		m.setStatus(msg, toneOK)
 	case 1:
 		m.setStatus("saved; 1 removal still needs s", toneWarn)
 	default:

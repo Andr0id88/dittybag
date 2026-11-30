@@ -24,6 +24,10 @@ type CLIState struct {
 	// System is the copy found on PATH outside dittybag's links, if any.
 	System *SystemCopy
 	Err    error
+	// AvailableErr is why a pinned tool's releases could not be looked up
+	// (ObserveOptions.IncludePinned). A pin needs no release list, so it is
+	// not an error: the plan ignores it.
+	AvailableErr error
 }
 
 // SystemCopy is a tool binary on PATH that dittybag does not own.

@@ -91,8 +91,10 @@ func mouseOn(noMouse bool, getenv func(string) string) bool {
 }
 
 // browserOpener opens a web URL with xdg-open (Linux and the BSDs, only with
-// a display) or open (macOS), through the guarded runner. Any other case is
-// an error, and the TUI shows and copies the URL instead.
+// a display) or open (macOS), started detached through the guarded runner:
+// it returns once the opener runs, so a browser it keeps in the foreground
+// holds nothing up. Any other case is an error, and the TUI shows and
+// copies the URL instead.
 func browserOpener(r runner.Runner, goos string, getenv func(string) string, look func(string) (string, error)) func(context.Context, string) error {
 	return func(ctx context.Context, u string) error {
 		if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
@@ -109,12 +111,15 @@ func browserOpener(r runner.Runner, goos string, getenv func(string) string, loo
 		default:
 			return fmt.Errorf("opening a browser is not supported on %s", goos)
 		}
+		s, ok := r.(runner.Starter)
+		if !ok {
+			return fmt.Errorf("runner %T cannot start an opener", r)
+		}
 		bin, err := look(name)
 		if err != nil {
 			return fmt.Errorf("%s not found: %w", name, err)
 		}
-		_, _, err = r.Run(ctx, nil, bin, u)
-		return err
+		return s.Start(ctx, bin, u)
 	}
 }
 
@@ -249,7 +254,9 @@ func tuiDeps(ctx context.Context, d *Deps, firstRun bool, adopted []string) tui.
 		Observe: func(ctx context.Context, cfg *config.Config) plan.State {
 			dd := d.withConfig(cfg)
 			sys := &plan.SystemProbe{R: dd.runner(), LookPath: dd.sysLookPath()}
-			return plan.Observe(ctx, cfg, dd.Catalog, dd.Store, dd.Source, observableKrew(dd), observableHelm(dd), dd.lookPath(), sys)
+			// Pinned tools' releases too, so the TUI can show what is newer
+			// in their major and u can move the pin.
+			return plan.ObserveWith(ctx, plan.ObserveOptions{IncludePinned: true}, cfg, dd.Catalog, dd.Store, dd.Source, observableKrew(dd), observableHelm(dd), dd.lookPath(), sys)
 		},
 		KrewIndex: func(ctx context.Context) ([]krew.IndexEntry, error) {
 			k := observableKrew(cur())

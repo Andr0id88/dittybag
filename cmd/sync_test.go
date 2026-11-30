@@ -515,3 +515,15 @@ func TestSyncOutputUnchangedWithParallel(t *testing.T) {
 		t.Errorf("max downloads in flight = %d, want 2 (sync uses the parallel default)", src.maxFlight)
 	}
 }
+
+// sync never looks up releases for a pinned tool: a rate limit cannot fail
+// a pin that is already right.
+func TestSyncNeverFetchesForPins(t *testing.T) {
+	src := &fakeSrc{versions: map[string][]string{"k9s": {"0.50.6"}}}
+	d := testDeps(t, "version: 1\nclis:\n  k9s: {pin: 0.50.6}\n", src)
+	install(t, d, src, "k9s", "0.50.6")
+	src.versErr = errors.New("rate limited")
+	if code, out, errOut := run(t, d); code != 0 || errOut != "" {
+		t.Fatalf("code %d out %q err %q", code, out, errOut)
+	}
+}

@@ -161,7 +161,9 @@ type Model struct {
 	helpOff  int // help scroll
 
 	undo, redo []snapshot // selection changes of this session, newest last
+	undoSeq    int        // the last step's seq
 	saving     bool       // w is writing the config
+	savingSeq  int        // undoSeq when w was pressed
 
 	tab    int
 	cursor [numTabs]int

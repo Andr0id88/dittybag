@@ -274,6 +274,8 @@ func (m Model) cliStatus(k itemKey, pol config.Policy, ticked bool, cs plan.CLIS
 		return cell{text: m.willInstall(target), short: "will install " + target.String(), tone: toneText}
 	case cs.Active == nil:
 		return cell{text: "inactive, " + target.String() + " on apply", tone: toneAccent}
+	case *cs.Active == target && pol.Kind == config.Pin:
+		return pinnedStatus(pol.Pin, cs)
 	case *cs.Active == target && newer != nil:
 		return cell{text: "major " + newer.String() + " available", tone: toneWarn}
 	case *cs.Active == target:
@@ -282,6 +284,19 @@ func (m Model) cliStatus(k itemKey, pol config.Policy, ticked bool, cs plan.CLIS
 		return cell{text: "↑ " + target.String() + " available", tone: toneAccent}
 	}
 	return cell{text: "→ " + target.String() + " on apply", tone: toneAccent}
+}
+
+// pinnedStatus is the status of a pin that is active: whether a newer
+// stable release of its major exists (u moves the pin there). A failed
+// lookup is not an error; the pin needs no release list.
+func pinnedStatus(pin version.V, cs plan.CLIState) cell {
+	if cs.AvailableErr != nil {
+		return cell{text: "pinned · versions could not be checked", tone: toneDim}
+	}
+	if v, ok := newestStable(cs.Available, pin.Major); ok && pin.Less(v) {
+		return cell{text: "pinned · " + v.String() + " available", tone: toneAccent}
+	}
+	return cell{text: "✓ pinned", tone: toneOK}
 }
 
 // willInstall is the status of a ticked CLI with nothing managed yet.

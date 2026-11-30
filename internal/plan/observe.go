@@ -40,6 +40,21 @@ type SystemProbe struct {
 // error.
 func Observe(ctx context.Context, cfg *config.Config, cat *catalog.Catalog, s store.Store, src source.Source,
 	k *krew.Krew, h *helm.Helm, lookPath func(string) (string, error), sys *SystemProbe) State {
+	return ObserveWith(ctx, ObserveOptions{}, cfg, cat, s, src, k, h, lookPath, sys)
+}
+
+// ObserveOptions are opt-ins to Observe.
+type ObserveOptions struct {
+	// IncludePinned also looks up releases for pinned CLIs, so the TUI can
+	// say what is newer. A failed lookup for a pin goes to
+	// CLIState.AvailableErr, not Err. sync leaves it off: a rate limit
+	// must never fail a pin that is already right.
+	IncludePinned bool
+}
+
+// ObserveWith is Observe with options.
+func ObserveWith(ctx context.Context, opts ObserveOptions, cfg *config.Config, cat *catalog.Catalog, s store.Store, src source.Source,
+	k *krew.Krew, h *helm.Helm, lookPath func(string) (string, error), sys *SystemProbe) State {
 	st := State{CLIs: map[string]CLIState{}}
 	tools := cat.Tools()
 	states := make([]CLIState, len(tools))
@@ -69,13 +84,21 @@ func Observe(ctx context.Context, cfg *config.Config, cat *catalog.Catalog, s st
 		}
 		cs.Conflicts = s.Conflicts(t)
 		cs.VersionedConflicts = s.VersionedConflicts(t)
-		if pol, ok := cfg.CLIs[t.Name]; ok && cs.Err == nil && pol.Kind != config.Pin {
+		if pol, ok := cfg.CLIs[t.Name]; ok && cs.Err == nil && (pol.Kind != config.Pin || opts.IncludePinned) {
+			pin := pol.Kind == config.Pin
 			wg.Add(1)
 			sem <- struct{}{}
 			go func() {
 				defer func() { <-sem; wg.Done() }()
 				av, err := src.Versions(ctx, t)
-				cs.Available, cs.Err = av, err
+				switch {
+				case err != nil && pin:
+					cs.AvailableErr = err
+				case err != nil:
+					cs.Err = err
+				default:
+					cs.Available = av
+				}
 			}()
 		}
 	}

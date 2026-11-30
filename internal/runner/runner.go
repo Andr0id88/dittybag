@@ -28,8 +28,32 @@ type StdinRunner interface {
 	RunStdin(ctx context.Context, stdin []byte, name string, args ...string) (stdout, stderr []byte, err error)
 }
 
+// Starter starts a command without waiting for it: for programs that
+// outlive the call, like a browser opener.
+type Starter interface {
+	Start(ctx context.Context, name string, args ...string) error
+}
+
 // Exec runs real processes.
 type Exec struct{}
+
+// Start implements Starter. The process gets the null device for stdin,
+// stdout and stderr and its own session where the OS has one, so neither
+// a terminal signal nor dittybag exiting reaches it. Start returns once
+// the process is running and reaps it in the background. ctx only stops a
+// start that has not happened yet.
+func (Exec) Start(ctx context.Context, name string, args ...string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	cmd := exec.Command(name, args...) // not CommandContext: never killed
+	detach(cmd)
+	if err := cmd.Start(); err != nil {
+		return &cmdError{msg: fmt.Sprintf("%s: %v", filepath.Base(name), err), err: err}
+	}
+	go func() { _ = cmd.Wait() }() // reap it, so no zombie remains
+	return nil
+}
 
 const stderrTail = 500
 
@@ -159,6 +183,19 @@ func (g guarded) Run(ctx context.Context, env []string, name string, args ...str
 	return g.inner.Run(ctx, env, name, args...)
 }
 
+// Start implements Starter with the same checks as Run; it fails if r
+// itself cannot start detached commands.
+func (g guarded) Start(ctx context.Context, name string, args ...string) error {
+	if err := check(name, args); err != nil {
+		return err
+	}
+	s, ok := g.inner.(Starter)
+	if !ok {
+		return fmt.Errorf("runner %T cannot start detached commands", g.inner)
+	}
+	return s.Start(ctx, name, args...)
+}
+
 // RunStdin implements StdinRunner.
 func (g guarded) RunStdin(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, []byte, error) {
 	if err := check(name, args); err != nil {
@@ -236,6 +273,14 @@ func (f *Fake) run(env []string, name string, args []string) ([]byte, []byte, er
 		return nil, nil, fmt.Errorf("fake: unexpected call: %s", key)
 	}
 	return []byte(res.Stdout), []byte(res.Stderr), res.Err
+}
+
+// Start implements Starter: it records and answers like Run.
+func (f *Fake) Start(_ context.Context, name string, args ...string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, _, err := f.run(nil, name, args)
+	return err
 }
 
 // RunStdin implements StdinRunner and records stdin in Stdin.
