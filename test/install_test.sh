@@ -265,27 +265,57 @@ fi
 
 # 14. latest resolved through a stubbed curl redirect
 REAL_CURL=$(command -v curl)
-make_curl_stub() { # <url_effective to print>
+# make_curl_stub <url_effective to print> [release list body file]: the
+# list request (KGEAR_API_URL/releases?per_page=1) prints the file, or
+# fails like curl -f on a 404 when there is none.
+make_curl_stub() {
 	mkdir -p "$CASE/stubs"
 	cat >"$CASE/stubs/curl" <<STUB
 #!/bin/sh
 for a in "\$@"; do
 	if [ "\$a" = "-fsSLI" ]; then echo "$1"; exit 0; fi
+	case "\$a" in
+	*'/releases?per_page=1')
+		if [ -n "${2:-}" ]; then cat "${2:-}"; exit 0; fi
+		exit 22
+		;;
+	esac
 done
 exec "$REAL_CURL" "\$@"
 STUB
 	chmod 755 "$CASE/stubs/curl"
 	EXTRA_PATH="$CASE/stubs"
 }
+# Release lists as the API prints them: pretty JSON, newest first.
+cat >"$WORK/list-pre.json" <<JSON
+[
+  {
+	"url": "https://api.example.invalid/repos/o/r/releases/2",
+	"html_url": "https://example.invalid/releases/tag/$VERSION",
+	"tag_name": "$VERSION",
+	"name": "$VERSION",
+	"prerelease": true,
+	"assets": [
+	  {
+		"name": "checksums.txt"
+	  }
+	]
+  }
+]
+JSON
+printf '[\n\n]\n' >"$WORK/list-empty.json"
 fresh
 make_curl_stub "https://example.invalid/releases/tag/$VERSION"
 run_installer_nover() {
-	OUT=$(HOME="$HOMEDIR" PATH="$EXTRA_PATH:$PATH" KGEAR_BIN_DIR="$BIN" \
-		KGEAR_BASE_URL="file://$REL" SHELL=/bin/sh sh "$INSTALLER" 2>&1)
+	OUT=$(HOME="$HOMEDIR" PATH="${PATH_OVERRIDE:-$EXTRA_PATH:$PATH}" KGEAR_BIN_DIR="$BIN" \
+		KGEAR_BASE_URL="file://$REL" KGEAR_API_URL="https://api.example.invalid/repos/o/r" \
+		SHELL=/bin/sh "$SH" "$INSTALLER" 2>&1)
 	RC=$?
 }
 run_installer_nover
-if [ "$RC" -eq 0 ] && [ -x "$BIN/kgear" ]; then ok "latest tag taken from redirect"; else
+if [ "$RC" -eq 0 ] && [ -x "$BIN/kgear" ] && ! echo "$OUT" | grep -q 'prerelease'; then
+	ok "latest tag taken from redirect"
+else
 	bad "latest tag taken from redirect (rc=$RC)"
 fi
 fresh
@@ -294,6 +324,89 @@ run_installer_nover
 if [ "$RC" -eq 1 ] && [ ! -e "$BIN/kgear" ]; then ok "garbage latest url is an error"; else
 	bad "garbage latest url is an error (rc=$RC)"
 fi
+
+# 14b. no stable release (latest redirects to the release list): the newest
+# prerelease is installed, with a notice
+fresh
+make_curl_stub "https://example.invalid/releases" "$WORK/list-pre.json"
+run_installer_nover
+if [ "$RC" -eq 0 ] && [ -x "$BIN/kgear" ] &&
+	echo "$OUT" | grep -qxF "No stable release yet; installing prerelease $VERSION."; then
+	ok "no stable release: installs the newest prerelease"
+else bad "no stable release: installs the newest prerelease (rc=$RC)"; fi
+
+# 14c. no release at all, or the list cannot be read: a clear error
+for body in "$WORK/list-empty.json" ""; do
+	fresh
+	make_curl_stub "https://example.invalid/releases" "$body"
+	run_installer_nover
+	what="list fails"
+	if [ -n "$body" ]; then what="empty list"; fi
+	if [ "$RC" -eq 1 ] && [ ! -e "$BIN/kgear" ] &&
+		echo "$OUT" | grep -qF 'could not find a release; set KGEAR_VERSION=<tag> (see https://github.com/Andr0id88/kgear/releases)'; then
+		ok "no release ($what): clear error"
+	else bad "no release ($what): clear error (rc=$RC)"; fi
+done
+
+# 14d. the latest lookup itself fails: the same clear error
+fresh
+mkdir -p "$CASE/stubs"
+printf '#!/bin/sh\nexit 6\n' >"$CASE/stubs/curl"
+chmod 755 "$CASE/stubs/curl"
+EXTRA_PATH="$CASE/stubs"
+run_installer_nover
+if [ "$RC" -eq 1 ] && echo "$OUT" | grep -qF 'set KGEAR_VERSION=<tag> (see https://github.com/Andr0id88/kgear/releases)'; then
+	ok "failed latest lookup: clear error"
+else bad "failed latest lookup: clear error (rc=$RC)"; fi
+
+# 14e. without curl, wget asks the API: a stable release is taken as is,
+# else the newest prerelease, else the clear error
+REAL_SH=$(command -v sh)
+wget_toolbox() { # <latest body file or ""> <list body file or "">
+	tb="$CASE/toolbox"
+	mkdir -p "$tb"
+	for c in tar gzip awk mktemp basename rm mkdir cp chmod mv sed head cat uname sha256sum shasum; do
+		p=$(command -v "$c") || continue
+		ln -s "$p" "$tb/$c"
+	done
+	cat >"$tb/wget" <<STUB
+#!$REAL_SH
+# wget -qO <dest> <url> | wget -qO- <url>
+dest=-
+case "\$1" in -qO-) url=\$2 ;; -qO) dest=\$2; url=\$3 ;; *) exit 2 ;; esac
+case "\$url" in
+*/releases/latest) src="$1" ;;
+*'/releases?per_page=1') src="$2" ;;
+file://*) src=\${url#file://} ;;
+*) exit 4 ;;
+esac
+[ -n "\$src" ] && [ -f "\$src" ] || exit 8
+if [ "\$dest" = - ]; then cat "\$src"; else cat "\$src" >"\$dest"; fi
+STUB
+	chmod 755 "$tb/wget"
+	PATH_OVERRIDE="$tb"
+}
+printf '{\n  "tag_name": "%s",\n  "prerelease": false\n}\n' "$VERSION" >"$WORK/latest-stable.json"
+fresh
+wget_toolbox "$WORK/latest-stable.json" ""
+run_installer_nover
+if [ "$RC" -eq 0 ] && [ -x "$BIN/kgear" ] && ! echo "$OUT" | grep -q prerelease; then
+	ok "wget: stable release installed"
+else bad "wget: stable release installed (rc=$RC)"; fi
+fresh
+wget_toolbox "" "$WORK/list-pre.json"
+run_installer_nover
+if [ "$RC" -eq 0 ] && [ -x "$BIN/kgear" ] &&
+	echo "$OUT" | grep -qxF "No stable release yet; installing prerelease $VERSION."; then
+	ok "wget: no stable release installs the newest prerelease"
+else bad "wget: no stable release installs the newest prerelease (rc=$RC)"; fi
+fresh
+wget_toolbox "" "$WORK/list-empty.json"
+run_installer_nover
+if [ "$RC" -eq 1 ] && [ ! -e "$BIN/kgear" ] && echo "$OUT" | grep -qF 'could not find a release; set KGEAR_VERSION=<tag>'; then
+	ok "wget: no release is a clear error"
+else bad "wget: no release is a clear error (rc=$RC)"; fi
+PATH_OVERRIDE=""
 
 # 15. invalid KGEAR_VERSION
 fresh

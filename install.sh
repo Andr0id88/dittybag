@@ -6,9 +6,11 @@
 #   KGEAR_VERSION   release tag to install, e.g. v0.1.0 (default: latest)
 #   KGEAR_BIN_DIR   install directory (default: $HOME/.local/bin)
 #   KGEAR_BASE_URL  releases base URL (tests only; default is GitHub)
+#   KGEAR_API_URL   repository API URL (tests only; default is GitHub)
 #
-# With a file:// KGEAR_BASE_URL there is no redirect to follow, so
-# KGEAR_VERSION is required there.
+# Without KGEAR_VERSION the latest stable release is installed; while there
+# is none yet, the newest prerelease. With a file:// KGEAR_BASE_URL there is
+# no redirect to follow, so KGEAR_VERSION is required there.
 #
 # Never uses sudo, never writes to /tmp, never edits shell rc files.
 # The whole script lives in main(), called on the last line, so a download
@@ -61,21 +63,42 @@ detect_arch() {
 	esac
 }
 
-# latest_tag <base url>: prints the latest release tag.
-latest_tag() {
+NO_RELEASE="could not find a release; set KGEAR_VERSION=<tag> (see https://github.com/$REPO/releases)"
+
+# first_tag: the first "tag_name" in the API JSON on stdin.
+first_tag() {
+	sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1
+}
+
+# stable_tag <base url> <api url>: prints the latest stable release tag,
+# or nothing when there is no stable release. GitHub's /releases/latest
+# skips prereleases; without one it redirects to the release list (curl)
+# or answers 404 (the API, through wget).
+stable_tag() {
 	if have curl; then
 		final=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$1/latest") ||
-			die "could not resolve the latest release from $1/latest"
+			die "$NO_RELEASE"
 		tag=${final##*/}
 	elif have wget; then
-		tag=$(wget -qO- "https://api.github.com/repos/$REPO/releases/latest" |
-			sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+		tag=$(wget -qO- "$2/releases/latest" | first_tag)
 	else
 		die "need curl or wget"
 	fi
 	case "$tag" in
 	v[0-9]*) echo "$tag" ;;
-	*) die "could not resolve the latest release (got '$tag'); set KGEAR_VERSION" ;;
+	esac
+}
+
+# newest_tag <api url>: prints the newest release tag, prereleases
+# included, or nothing when there is none.
+newest_tag() {
+	if have curl; then
+		tag=$(curl -fsSL "$1/releases?per_page=1" | first_tag)
+	else
+		tag=$(wget -qO- "$1/releases?per_page=1" | first_tag)
+	fi
+	case "$tag" in
+	v[0-9]*) echo "$tag" ;;
 	esac
 }
 
@@ -115,6 +138,7 @@ main() {
 	have tar || die "need tar"
 
 	base=${KGEAR_BASE_URL:-https://github.com/$REPO/releases}
+	api=${KGEAR_API_URL:-https://api.github.com/repos/$REPO}
 	bin_dir=${KGEAR_BIN_DIR:-$HOME/.local/bin}
 	target="$bin_dir/kgear"
 
@@ -123,7 +147,12 @@ main() {
 
 	tag=${KGEAR_VERSION:-}
 	if [ -z "$tag" ]; then
-		tag=$(latest_tag "$base") || exit 1
+		tag=$(stable_tag "$base" "$api") || exit 1
+		if [ -z "$tag" ]; then
+			tag=$(newest_tag "$api")
+			[ -n "$tag" ] || die "$NO_RELEASE"
+			say "No stable release yet; installing prerelease $tag."
+		fi
 	fi
 	case "$tag" in
 	v[0-9]*) ;;
