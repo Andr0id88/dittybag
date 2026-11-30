@@ -209,12 +209,8 @@ func tuiDeps(ctx context.Context, d *Deps, firstRun bool, adopted []string) tui.
 			}
 			defer unlock()
 			dd := cur()
-			env := apply.Env{
-				Store: dd.Store, Source: dd.Source, Catalog: dd.Catalog, Krew: dd.Krew, Helm: dd.Helm,
-				Bootstrap: dd.Bootstrap, Target: dd.Target,
-			}
 			// The TUI still prints finished actions only.
-			return apply.Execute(ctx, env, p, func(e apply.Event) {
+			return apply.Execute(ctx, dd.applyEnv(), p, func(e apply.Event) {
 				if e.Kind == apply.Finished && progress != nil {
 					progress(e.Action, e.Err)
 				}

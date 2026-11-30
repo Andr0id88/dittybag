@@ -74,6 +74,21 @@ go install github.com/Andr0id88/dittybag@latest
   xattr -d com.apple.quarantine ./dittybag
   ```
 
+### Shell completion
+
+`dittybag completion <shell>` prints a completion script. It completes tool names, and for `dittybag use` the version: installed versions, the minor lines from the last release lookup and `latest`. Completion reads only local files and never waits for the network.
+
+```sh
+# zsh, in ~/.zshrc (after compinit)
+source <(dittybag completion zsh)
+
+# bash, in ~/.bashrc (needs the bash-completion package)
+source <(dittybag completion bash)
+
+# fish
+dittybag completion fish > ~/.config/fish/completions/dittybag.fish
+```
+
 ## Tour
 
 ### Four tabs, one plan
@@ -127,6 +142,31 @@ $ talosctl-1-10-7 version --client --short
 ```
 
 Versions live in `~/.local/share/dittybag/tools/<tool>/<version>/`; the bin dir only holds symlinks. dittybag never overwrites a file in the bin dir that it does not own: an existing `~/.local/bin/kubectl` shows up as unmanaged, and the TUI asks before moving it aside to `kubectl.pre-dittybag`.
+
+### Quick commands
+
+When you know what you want, five commands do it without the TUI, for example when hopping between clusters that need different `talosctl` versions. They act only on the tools you name, never on other pending changes, krew or helm, and never contact a cluster.
+
+```console
+$ dittybag use talosctl 1.11
+upgraded talosctl 1.10.7 -> 1.11.5
+$ dittybag install k9s stern@1.30
+installed k9s 0.50.18
+installed stern 1.30.0
+$ dittybag outdated
+helm 3.19.2 (major 4.0.1 available)
+kubectl 1.34.1 -> 1.34.2
+```
+
+| Command | What it does |
+|---|---|
+| `dittybag use <tool> <version>` | Sets the policy and applies it: `1.11.3` pins, `1.11` follows patch releases of 1.11, `latest` tracks the newest release within the current major. A tool that is not in the config is added. The version must exist as a release. |
+| `dittybag install <tool>[@<version>]...` | Adds tools and installs them. A new tool tracks `latest`; a configured tool keeps its policy unless you give a version. Without a config it creates one holding only these tools. |
+| `dittybag remove <tool>...` | Lists the config entry, versions and links that will go, then asks. `--yes` skips the question; without a terminal `--yes` is required. Files dittybag does not own are left alone. |
+| `dittybag list` | A table of `TOOL POLICY ACTIVE INSTALLED LATEST`. LATEST is the newest release the policy allows; for a pinned tool it only shows a newer patch of the same minor, in parentheses. `--all` adds every catalog tool and marks copies outside dittybag `(system)`. `--offline` skips the release lookup and the LATEST column. |
+| `dittybag outdated` | One line per tool whose policy now points at another version than the active one, plus a note when a newer major exists. Pinned tools are not listed. |
+
+`use`, `install` and `remove` take the same lock as `sync` and the TUI. A file in the bin dir that dittybag does not own stops `use` and `install`: open `dittybag` to take it over, or pass `--take-over` to move it aside to `<file>.pre-dittybag`. The config is saved right before the change runs, so when a download fails the new policy stays and rerunning the command tries again. These commands do not count as a sync: the last-sync record stays the one `sync` wrote. Exit codes: 0 ok, 1 a lookup or change failed, 2 bad arguments or config missing or invalid, 3 another dittybag is running.
 
 ### `dittybag sync` from cron
 

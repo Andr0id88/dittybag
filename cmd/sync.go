@@ -97,13 +97,7 @@ func runSync(ctx context.Context, d *Deps, stdout, stderr io.Writer) int {
 	for _, e := range p.Errors {
 		fail(e.Error())
 	}
-	env := apply.Env{
-		Store: d.Store, Source: d.Source, Catalog: d.Catalog, Krew: d.Krew, Helm: d.Helm,
-		Bootstrap: d.Bootstrap, Target: d.Target,
-	}
-	lines := newLinePrinter(stdout)
-	res := apply.Execute(ctx, env, p, lines.event)
-	lines.flush()
+	res, changes := executePrinted(ctx, d.applyEnv(), p, stdout)
 	// A notice is printed once, when it first appears; the summary remembers it.
 	prev, _ := apply.ReadSummary(d.Paths)
 	for _, n := range p.Notices {
@@ -119,12 +113,29 @@ func runSync(ctx context.Context, d *Deps, stdout, stderr io.Writer) int {
 	if len(errs) > 0 {
 		code = exitFailed
 	}
-	sum := apply.Summary{At: time.Now().UTC(), Changes: lines.n, Failures: len(errs), Errors: errs, Notices: p.Notices}
+	sum := apply.Summary{At: time.Now().UTC(), Changes: changes, Failures: len(errs), Errors: errs, Notices: p.Notices}
 	if err := apply.WriteSummary(d.Paths, sum); err != nil {
 		fmt.Fprintf(stderr, "dittybag: write summary: %v\n", err)
 		code = exitFailed
 	}
 	return code
+}
+
+// applyEnv is what the executor needs from d.
+func (d *Deps) applyEnv() apply.Env {
+	return apply.Env{
+		Store: d.Store, Source: d.Source, Catalog: d.Catalog, Krew: d.Krew, Helm: d.Helm,
+		Bootstrap: d.Bootstrap, Target: d.Target,
+	}
+}
+
+// executePrinted runs p and prints one line per change on stdout, as sync
+// does. It returns the result and the number of lines printed.
+func executePrinted(ctx context.Context, env apply.Env, p plan.Plan, stdout io.Writer) (apply.Result, int) {
+	lines := newLinePrinter(stdout)
+	res := apply.Execute(ctx, env, p, lines.event)
+	lines.flush()
+	return res, lines.n
 }
 
 // configMessage explains d.CfgErr in one line.
