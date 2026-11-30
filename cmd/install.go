@@ -61,7 +61,6 @@ func newInstallCmd(getenv func(string) string) *cobra.Command {
 // one holding only these tools.
 func runInstall(ctx context.Context, d *Deps, specs []string, takeOver bool, wire func(*config.Config) (*Deps, error),
 	stdout, stderr io.Writer) int {
-	created := false
 	if d.CfgErr != nil {
 		if !errors.Is(d.CfgErr, fs.ErrNotExist) {
 			fmt.Fprintf(stderr, "dittybag: %s\n", configMessage(d))
@@ -72,9 +71,9 @@ func runInstall(ctx context.Context, d *Deps, specs []string, takeOver bool, wir
 			fmt.Fprintln(stderr, "dittybag:", err)
 			return exitFailed
 		}
-		d, created = nd, true
+		d = nd
 	}
-	cfg := cloneConfig(d.Cfg)
+	pols := map[string]*config.Policy{} // nil: keep a configured policy
 	var names []string
 	for _, spec := range specs {
 		name, arg, hasVer := strings.Cut(spec, "@")
@@ -82,28 +81,31 @@ func runInstall(ctx context.Context, d *Deps, specs []string, takeOver bool, wir
 			fmt.Fprintln(stderr, "dittybag:", msg)
 			return exitConfig
 		}
-		switch {
-		case hasVer:
+		if hasVer {
 			pol, err := parsePolicy(arg)
 			if err != nil {
 				fmt.Fprintf(stderr, "dittybag: %s: %v\n", name, err)
 				return exitConfig
 			}
-			cfg.CLIs[name] = pol
-		default:
-			if _, ok := cfg.CLIs[name]; !ok {
-				cfg.CLIs[name] = config.Policy{Kind: config.TrackLatest}
-			}
+			pols[name] = &pol
+		} else if _, seen := pols[name]; !seen {
+			pols[name] = nil
 		}
 		if !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}
-	var onSaved func()
-	if created {
-		onSaved = func() { fmt.Fprintln(stdout, "created", d.Paths.ConfigFile()) }
+	edit := func(cfg *config.Config) {
+		for _, n := range names {
+			switch _, ok := cfg.CLIs[n]; {
+			case pols[n] != nil:
+				cfg.CLIs[n] = *pols[n]
+			case !ok:
+				cfg.CLIs[n] = config.Policy{Kind: config.TrackLatest}
+			}
+		}
 	}
-	return applyTools(ctx, d, cfg, names, takeOver, onSaved, stdout, stderr)
+	return applyTools(ctx, d, edit, names, takeOver, true, stdout, stderr)
 }
 
 func newRemoveCmd(getenv func(string) string) *cobra.Command {
@@ -134,7 +136,9 @@ func newRemoveCmd(getenv func(string) string) *cobra.Command {
 }
 
 // runRemove drops tools from the config and removes them through the same
-// planner path as the TUI's removals.
+// planner path as the TUI's removals. It shows what will go and asks before
+// taking the lock; under the lock it reads the config again and goes ahead
+// only when what would go is still what was shown.
 func runRemove(ctx context.Context, d *Deps, names []string, yes, tty bool, in io.Reader, stdout, stderr io.Writer) int {
 	if d.CfgErr != nil {
 		fmt.Fprintf(stderr, "dittybag: %s\n", configMessage(d))
@@ -151,53 +155,15 @@ func runRemove(ctx context.Context, d *Deps, names []string, yes, tty bool, in i
 			tools = append(tools, n)
 		}
 	}
-	unlock, code := lockOrExit(d, stderr)
+	shown, code := previewRemove(ctx, d, d.Cfg, tools, stderr)
 	if code != exitOK {
 		return code
 	}
-	defer unlock()
-
-	cfg := cloneConfig(d.Cfg)
-	sub := onlyTools(cfg, nil)
-	st := plan.Observe(ctx, sub, d.Catalog, d.Store, d.Source, nil, nil, nil, nil)
-	var lines []string
-	var configured []string
-	for _, n := range tools {
-		cs := st.CLIs[n]
-		if cs.Err != nil {
-			fmt.Fprintf(stderr, "dittybag: %s: %v\n", n, cs.Err)
-			return exitFailed
-		}
-		_, inCfg := cfg.CLIs[n]
-		if !inCfg && len(cs.Installed) == 0 {
-			fmt.Fprintf(stderr, "dittybag: %s is not configured or installed\n", n)
-			return exitFailed
-		}
-		if inCfg {
-			configured = append(configured, n)
-			lines = append(lines, n+": config entry")
-			delete(cfg.CLIs, n)
-		}
-		for _, v := range cs.Installed {
-			l := fmt.Sprintf("%s: version %s", n, v)
-			if cs.Active != nil && *cs.Active == v {
-				l += " (active)"
-			}
-			lines = append(lines, l)
-		}
-		for _, link := range ownedLinks(d, n, cs) {
-			lines = append(lines, n+": link "+link)
-		}
-	}
-	p := limitPlan(plan.Build(sub, st, plan.Apply, plan.Removals{CLIs: tools}), tools)
-	for _, e := range p.Errors {
-		fmt.Fprintln(stderr, "dittybag:", e)
-	}
-	if len(p.Errors) > 0 {
-		return exitFailed
-	}
-	for _, l := range lines {
+	for _, l := range shown.lines {
 		fmt.Fprintln(stdout, l)
+	}
+	for _, w := range removeWarnings(d, shown.cfg, tools) {
+		fmt.Fprintln(stderr, "dittybag:", w)
 	}
 	if !yes {
 		if !tty {
@@ -213,16 +179,37 @@ func runRemove(ctx context.Context, d *Deps, names []string, yes, tty bool, in i
 			return exitOK
 		}
 	}
-	if len(configured) > 0 {
-		if err := config.Save(d.Paths.ConfigFile(), cfg); err != nil {
+	unlock, code := lockOrExit(d, stderr)
+	if code != exitOK {
+		return code
+	}
+	defer unlock()
+
+	cfg, _, code := reloadConfig(d, false, stderr)
+	if code != exitOK {
+		return code
+	}
+	now, code := previewRemove(ctx, d, cfg, tools, stderr)
+	if code != exitOK {
+		return code
+	}
+	if !slices.Equal(now.lines, shown.lines) || !slices.Equal(now.plan.Actions, shown.plan.Actions) {
+		fmt.Fprintln(stderr, "dittybag: what would be removed changed since it was shown; nothing removed. Now it is:")
+		for _, l := range now.lines {
+			fmt.Fprintln(stdout, l)
+		}
+		return exitFailed
+	}
+	if len(now.configured) > 0 {
+		if err := config.Save(d.Paths.ConfigFile(), now.cfg); err != nil {
 			fmt.Fprintf(stderr, "dittybag: save config: %v\n", err)
 			return exitFailed
 		}
-		for _, n := range configured {
+		for _, n := range now.configured {
 			fmt.Fprintf(stdout, "removed %s from the config\n", n)
 		}
 	}
-	res, _ := executePrinted(ctx, d.applyEnv(), p, stdout)
+	res, _ := executePrinted(ctx, d.applyEnv(), now.plan, stdout)
 	for _, f := range res.Failed {
 		fmt.Fprintf(stderr, "dittybag: %s: %v\n", describeFailed(f.Action), f.Err)
 	}
@@ -230,6 +217,75 @@ func runRemove(ctx context.Context, d *Deps, names []string, yes, tty bool, in i
 		return exitFailed
 	}
 	return exitOK
+}
+
+// removePreview is what removing tools from a config would do.
+type removePreview struct {
+	cfg        *config.Config // the config without the tools
+	lines      []string       // what goes, as shown
+	configured []string       // the tools that are in the config
+	plan       plan.Plan
+}
+
+// previewRemove works out what removing tools from cfg would do. cfg is not
+// changed.
+func previewRemove(ctx context.Context, d *Deps, cfg *config.Config, tools []string, stderr io.Writer) (removePreview, int) {
+	r := removePreview{cfg: cloneConfig(cfg)}
+	sub := onlyTools(r.cfg, nil)
+	st := plan.Observe(ctx, sub, d.Catalog, d.Store, d.Source, nil, nil, nil, nil)
+	for _, n := range tools {
+		cs := st.CLIs[n]
+		if cs.Err != nil {
+			fmt.Fprintf(stderr, "dittybag: %s: %v\n", n, cs.Err)
+			return r, exitFailed
+		}
+		_, inCfg := r.cfg.CLIs[n]
+		if !inCfg && len(cs.Installed) == 0 {
+			fmt.Fprintf(stderr, "dittybag: %s is not configured or installed\n", n)
+			return r, exitFailed
+		}
+		if inCfg {
+			r.configured = append(r.configured, n)
+			r.lines = append(r.lines, n+": config entry")
+			delete(r.cfg.CLIs, n)
+		}
+		for _, v := range cs.Installed {
+			l := fmt.Sprintf("%s: version %s", n, v)
+			if cs.Active != nil && *cs.Active == v {
+				l += " (active)"
+			}
+			r.lines = append(r.lines, l)
+		}
+		for _, link := range ownedLinks(d, n, cs) {
+			r.lines = append(r.lines, n+": link "+link)
+		}
+	}
+	r.plan = limitPlan(plan.Build(sub, st, plan.Apply, plan.Removals{CLIs: tools}), tools)
+	for _, e := range r.plan.Errors {
+		fmt.Fprintln(stderr, "dittybag:", e)
+	}
+	if len(r.plan.Errors) > 0 {
+		return r, exitFailed
+	}
+	return r, exitOK
+}
+
+// removeWarnings are the TUI's warnings for unticking kubectl or helm while
+// krew plugins, or helm repos and plugins, still need it and no other copy
+// is on PATH. cfg is the config after the removal.
+func removeWarnings(d *Deps, cfg *config.Config, tools []string) []string {
+	var out []string
+	other := func(name string) bool {
+		_, err := d.sysLookPath()(name)
+		return err == nil
+	}
+	if slices.Contains(tools, "kubectl") && len(cfg.Krew.Plugins) > 0 && !other("kubectl") {
+		out = append(out, "krew plugins need kubectl; they will fail on apply without it")
+	}
+	if slices.Contains(tools, "helm") && len(cfg.Helm.Repos)+len(cfg.Helm.Plugins) > 0 && !other("helm") {
+		out = append(out, "helm repos and plugins need helm; they will fail on apply without it")
+	}
+	return out
 }
 
 // ownedLinks lists the links in the bin dir that dittybag owns for tool:

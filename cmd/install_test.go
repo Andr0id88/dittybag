@@ -246,9 +246,14 @@ func TestRemoveErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer unlock()
+		// The preview comes first: the lock is taken only after the answer.
 		code, out, errOut := runRemoveT(t, d, true, false, "", "k9s")
-		if code != 3 || out != "" || errOut != "dittybag: another dittybag is running\n" {
+		if code != 3 || !strings.HasPrefix(out, "k9s: config entry\n") || strings.Contains(out, "removed") ||
+			errOut != "dittybag: another dittybag is running\n" {
 			t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+		}
+		if policyOf(t, d, "k9s") == "" || activeOf(t, d, "k9s") != "0.50.7" {
+			t.Error("removed while locked")
 		}
 	})
 	t.Run("config missing", func(t *testing.T) {

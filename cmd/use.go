@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/signal"
 	"slices"
@@ -81,9 +82,8 @@ func runUse(ctx context.Context, d *Deps, name, arg string, takeOver bool, stdou
 		fmt.Fprintf(stderr, "dittybag: %s: %v\n", name, err)
 		return exitConfig
 	}
-	cfg := cloneConfig(d.Cfg)
-	cfg.CLIs[name] = pol
-	return applyTools(ctx, d, cfg, []string{name}, takeOver, nil, stdout, stderr)
+	edit := func(cfg *config.Config) { cfg.CLIs[name] = pol }
+	return applyTools(ctx, d, edit, []string{name}, takeOver, false, stdout, stderr)
 }
 
 // parsePolicy reads a version argument: MAJOR.MINOR.PATCH pins, MAJOR.MINOR
@@ -252,22 +252,56 @@ func lockOrExit(d *Deps, stderr io.Writer) (unlock func(), code int) {
 	return unlock, exitOK
 }
 
-// applyTools validates cfg's policies for names against the releases, saves
-// cfg and applies the change to those tools only, the way the TUI applies a
-// selection (plan.Apply), printing sync's lines. cfg is saved only when
-// every check passed; a failed apply leaves it saved. onSaved runs right
-// after the save.
-func applyTools(ctx context.Context, d *Deps, cfg *config.Config, names []string, takeOver bool,
-	onSaved func(), stdout, stderr io.Writer) int {
-	if err := cfg.Validate(func(n string) bool { _, ok := d.Catalog.Get(n); return ok }); err != nil {
+// reloadConfig reads the config again once the lock is held, so that a
+// change another writer saved after d was loaded is kept. A missing config
+// is an error unless create is set; then missing is true and cfg is a new,
+// empty one. The bin dir d was wired for must not have changed.
+func reloadConfig(d *Deps, create bool, stderr io.Writer) (cfg *config.Config, missing bool, code int) {
+	path := d.Paths.ConfigFile()
+	cfg, err := config.Load(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && create:
+		cfg, missing = &config.Config{Version: 1}, true
+	case errors.Is(err, fs.ErrNotExist):
+		fmt.Fprintf(stderr, "dittybag: no config at %s; run dittybag first to choose your tools\n", path)
+		return nil, false, exitConfig
+	case err != nil:
 		fmt.Fprintln(stderr, "dittybag:", err)
-		return exitConfig
+		return nil, false, exitConfig
 	}
+	if cfg.CLIs == nil {
+		cfg.CLIs = map[string]config.Policy{}
+	}
+	if d.Cfg != nil && cfg.BinDir != d.Cfg.BinDir {
+		fmt.Fprintln(stderr, "dittybag: the config's binDir changed while dittybag waited; run the command again")
+		return nil, false, exitFailed
+	}
+	return cfg, missing, exitOK
+}
+
+// applyTools takes the lock, reads the config again and edits it, validates
+// the policies of names against the releases, saves the config and applies
+// the change to those tools only, the way the TUI applies a selection
+// (plan.Apply), printing sync's lines. The config is saved only when every
+// check passed; a failed apply leaves it saved. create allows a config that
+// does not exist yet; "created <path>" is printed once it is saved.
+func applyTools(ctx context.Context, d *Deps, edit func(*config.Config), names []string, takeOver, create bool,
+	stdout, stderr io.Writer) int {
 	unlock, code := lockOrExit(d, stderr)
 	if code != exitOK {
 		return code
 	}
 	defer unlock()
+
+	cfg, missing, code := reloadConfig(d, create, stderr)
+	if code != exitOK {
+		return code
+	}
+	edit(cfg)
+	if err := cfg.Validate(func(n string) bool { _, ok := d.Catalog.Get(n); return ok }); err != nil {
+		fmt.Fprintln(stderr, "dittybag:", err)
+		return exitConfig
+	}
 
 	sub := onlyTools(cfg, names)
 	st := plan.Observe(ctx, sub, d.Catalog, d.Store, d.Source, nil, nil, nil, nil)
@@ -303,8 +337,8 @@ func applyTools(ctx context.Context, d *Deps, cfg *config.Config, names []string
 		fmt.Fprintf(stderr, "dittybag: save config: %v\n", err)
 		return exitFailed
 	}
-	if onSaved != nil {
-		onSaved()
+	if missing {
+		fmt.Fprintln(stdout, "created", d.Paths.ConfigFile())
 	}
 	res, _ := executePrinted(ctx, d.applyEnv(), p, stdout)
 	acted := map[string]bool{}
@@ -322,10 +356,56 @@ func applyTools(ctx context.Context, d *Deps, cfg *config.Config, names []string
 	for _, f := range res.Failed {
 		fmt.Fprintf(stderr, "dittybag: %s: %v\n", describeFailed(f.Action), f.Err)
 	}
-	if len(res.Failed) > 0 {
+	notRun, left := unfinished(p, res, names)
+	if len(notRun) > 0 {
+		fmt.Fprintln(stderr, "dittybag: not run:", strings.Join(notRun, ", "))
+	}
+	if len(left) > 0 {
+		them := "them"
+		if len(left) == 1 {
+			them = "it"
+		}
+		fmt.Fprintf(stderr, "dittybag: the config keeps %s; the next sync installs %s\n", strings.Join(left, ", "), them)
+	}
+	if len(res.Failed) > 0 || len(left) > 0 || ctx.Err() != nil {
 		return exitFailed
 	}
 	return exitOK
+}
+
+// unfinished sorts the tools of names whose planned actions did not all
+// complete, in the order of names: left holds every one of them, notRun
+// those that did not fail on their own (they never ran or were
+// interrupted).
+func unfinished(p plan.Plan, res apply.Result, names []string) (notRun, left []string) {
+	done := map[plan.Action]int{}
+	for _, a := range res.Done {
+		done[a]++
+	}
+	failed := map[string]bool{}
+	for _, f := range res.Failed {
+		if !errors.Is(f.Err, context.Canceled) && !errors.Is(f.Err, context.DeadlineExceeded) {
+			failed[f.Action.Name] = true
+		}
+	}
+	open := map[string]bool{}
+	for _, a := range p.Actions {
+		if done[a] > 0 {
+			done[a]--
+			continue
+		}
+		open[a.Name] = true
+	}
+	for _, n := range names {
+		if !open[n] {
+			continue
+		}
+		left = append(left, n)
+		if !failed[n] {
+			notRun = append(notRun, n)
+		}
+	}
+	return notRun, left
 }
 
 // checkRelease resolves pol for one tool. A failed lookup is exit 1; a
