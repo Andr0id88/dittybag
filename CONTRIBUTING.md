@@ -17,13 +17,21 @@ go build -o kgear .
 ./kgear version
 ```
 
-kgear reads and writes your real config, bin dir, krew and helm setup. When you try a change, point `HOME` at a throwaway directory so nothing on your own machine is touched:
+kgear reads and writes your real config, bin dir, krew and helm setup. When you try a change, point `HOME` at a throwaway directory so kgear's config, installs and caches land there instead of in your own:
 
 ```sh
 SMOKE=$(mktemp -d "$HOME/.kgear-smoke.XXXX")
-HOME="$SMOKE" ./kgear doctor
+env -u KUBECONFIG -u TALOSCONFIG -u KREW_ROOT \
+    -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME \
+    HOME="$SMOKE" ./kgear doctor
 rm -rf "$SMOKE"
 ```
+
+A throwaway `HOME` does not isolate everything:
+
+- The crontab belongs to your user, not to `HOME`. Never run `kgear cron install`, or use the cron row on the Health tab, from a smoke `HOME`: it would add a line to your real crontab.
+- `KUBECONFIG` and `TALOSCONFIG` from your environment still point `kgear doctor` and the Health tab at your real cluster. Those checks are read-only; the `env -u` above avoids any contact.
+- `KREW_ROOT`, the `XDG_*` directories and helm's `HELM_*` directories, when set, take precedence over `HOME`. Unset them too.
 
 ## Checks before you open a pull request
 
