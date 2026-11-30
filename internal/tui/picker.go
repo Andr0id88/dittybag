@@ -136,7 +136,7 @@ func (m *Model) pickFocus() {
 // pickArea is the picker's size: the details pane when it is shown, else
 // the whole body.
 func (m Model) pickArea() (w, h int) {
-	_, body := m.frame()
+	body := m.inner()
 	if m.wide() {
 		dw := detailsWidth(max(1, m.width))
 		return dw - 2, body.h
@@ -282,10 +282,10 @@ func (m Model) pickerLines(w, h int) []string {
 			labels = append(labels, "(prerelease)")
 		}
 		sel := i == p.cursor
-		pt := &painter{sel: sel, bg: s.selected}
+		pt := &painter{sel: sel, sty: s}
 		pt.add(s.text, " ")
 		if sel {
-			pt.add(s.cursorBar, "▌")
+			pt.bar(s.cursorBar)
 			pt.add(s.bold, " "+pad(it.v.String(), vw))
 		} else {
 			pt.add(s.text, "  "+pad(it.v.String(), vw))

@@ -199,6 +199,18 @@ func (m Model) bodyHeight() int {
 	return body.h
 }
 
+// pageTop is the blank line above a full-body page (help, confirm,
+// applying, result, cron, takeover) when the body has room for it.
+func (m Model) pageTop() int {
+	if m.bodyHeight() >= sectionGapMinBody {
+		return 1
+	}
+	return 0
+}
+
+// pageHeight is the lines a full-body page shows under its top line.
+func (m Model) pageHeight() int { return max(1, m.bodyHeight()-m.pageTop()) }
+
 // listHeight is the number of table lines (rows and section headers) that
 // fit.
 // It is the browse screen's height in every mode, so a resize or a state
@@ -390,20 +402,28 @@ func (m Model) headerLine() string {
 
 // tabLabelN is a tab's name and, when withCount, its badge, styled for
 // active or idle.
+// The active tab is a filled pill with its count quieter inside it; the
+// others are plain.
 func (m Model) tabLabelN(i int, name string, withCount bool) string {
 	s := m.sty
-	st, cs := s.tabIdle, s.faint
-	if i == m.tab {
-		st, cs = s.tabActive, s.accent
-	}
 	b := m.tabBadge(i)
+	if !withCount {
+		b = ""
+	}
+	if i == m.tab {
+		if b == "" {
+			return s.tabActive.Render(" " + name + " ")
+		}
+		return s.tabActive.Render(" "+name+" ") + s.tabActiveDim.Render(b+" ")
+	}
+	cs := s.faint
 	if i == tabHealth && b == "!" {
 		cs = s.warn.Bold(true)
 	}
-	if !withCount || b == "" {
-		return " " + st.Render(name) + " "
+	if b == "" {
+		return " " + s.tabIdle.Render(name) + " "
 	}
-	return " " + st.Render(name) + " " + cs.Render(b) + " "
+	return " " + s.tabIdle.Render(name) + " " + cs.Render(b) + " "
 }
 
 // tabVariant is one way of labelling the tabs.
@@ -550,7 +570,7 @@ func (m Model) listInfo(l layout) string {
 	if q := m.filter[m.tab]; q != "" {
 		info = append(info, fmt.Sprintf("filter %q: %d", q, len(rows)))
 	}
-	ents := entries(m.tab, rows)
+	ents := m.entries(rows)
 	if len(ents) > l.rows.h {
 		from, to := window(ents, m.offset[m.tab], l.rows.h)
 		first, last := -1, -1
@@ -595,7 +615,7 @@ func (m Model) bodyLines(l layout) []string {
 	var left []string
 	switch m.mode {
 	case modeHelp:
-		left = m.helpPage(l.list.w, l.list.h)
+		left = m.helpPage(l.list.w, m.pageHeight())
 	case modeDetails:
 		left = paneLines(m.detailsLines(l.list.w-2), l.list.w, l.list.h)
 	case modePicker:
@@ -616,6 +636,10 @@ func (m Model) bodyLines(l layout) []string {
 		left = m.takeoverPage()
 	default:
 		left = m.listLines(l)
+	}
+	switch m.mode {
+	case modeHelp, modeConfirm, modeApplying, modeResult, modeCron, modeTakeover:
+		left = append(make([]string, m.pageTop()), left...)
 	}
 	if len(left) > l.list.h {
 		left = left[:l.list.h]
@@ -644,8 +668,10 @@ func (m Model) bodyLines(l layout) []string {
 		}
 	}
 	bar := m.sty.rule.Render("│")
+	pad := strings.Repeat(" ", padX(l.framed))
 	out := make([]string, len(left))
 	for i, ln := range left {
+		ln = pad + ln + pad
 		if right != nil {
 			ln += bar + right[i]
 		}
@@ -664,23 +690,55 @@ func (m Model) listLines(l layout) []string {
 	rows := m.visibleRows()
 	if len(rows) == 0 {
 		if q := m.filter[m.tab]; q != "" {
-			out = append(out, m.sty.dim.Render(fmt.Sprintf("  nothing matches %q; esc clears the filter", q)))
+			return append(out, m.sty.dim.Render(fmt.Sprintf("  nothing matches %q; esc clears the filter", q)))
 		}
-		return out
+		if m.st == nil || m.mode == modeAdd {
+			return out // still looking, or the add dialog covers it
+		}
+		return append(out, m.emptyState(l.list.w, l.list.h-len(out))...)
 	}
 	out = append(out, m.titlesLine(m.tab, l.nameW, l.colW))
-	ents := entries(m.tab, rows)
+	ents := m.entries(rows)
 	counts := map[int]int{}
 	for _, r := range rows {
 		counts[r.section]++
 	}
 	from, to := window(ents, m.offset[m.tab], l.rows.h)
 	for _, e := range ents[from:to] {
+		if e.gap {
+			out = append(out, "")
+			continue
+		}
 		if e.row < 0 {
-			out = append(out, m.sectionLine(m.tab, e.section, counts[e.section]))
+			out = append(out, m.sectionLine(m.tab, e.section, counts[e.section], l.list.w))
 			continue
 		}
 		out = append(out, m.renderRow(rows[e.row], e.row == m.cursor[m.tab], l.nameW, l.colW, l.list.w))
+	}
+	return out
+}
+
+// emptyHints are each tab's empty state: what the tab is for, and the key
+// that adds something (with the words after it).
+var emptyHints = [numTabs]struct{ what, key, after string }{
+	tabCLIs:    {"The CLIs dittybag can install show up here.", "r", "to check this machine again"},
+	tabKrew:    {"Krew plugins add commands to kubectl.", "r", "to check again once the krew index is in"},
+	tabRepos:   {"Helm chart repos you add are kept on every apply.", "a", "to add one"},
+	tabPlugins: {"Helm plugins you add are kept on every apply.", "a", "to add one"},
+	tabHealth:  {"Health checks show up here.", "r", "to run them"},
+}
+
+// emptyState is a tab with no rows: two lines centred in w by h.
+func (m Model) emptyState(w, h int) []string {
+	s := m.sty
+	e := emptyHints[m.tab]
+	lines := []string{
+		s.dim.Render(truncate(e.what, w)),
+		s.dim.Render("press ") + s.keyBadge(e.key, false) + " " + s.dim.Render(e.after),
+	}
+	out := make([]string, max(0, (h-len(lines))/2))
+	for _, l := range lines {
+		out = append(out, strings.Repeat(" ", max(0, (w-lipgloss.Width(l))/2))+l)
 	}
 	return out
 }
@@ -831,18 +889,9 @@ func (m Model) keyItems() []keyItem {
 // keyBar draws the key items that fit, always ending in "? help" where
 // help is available.
 func (m Model) keyBar() string {
-	s := m.sty
 	w := max(1, m.width)
 	items := m.keyItems()
-	render := func(it keyItem) string {
-		switch {
-		case it.key == "":
-			return s.dim.Render(it.label)
-		case it.hot:
-			return s.accentBold.Render(it.key + " " + it.label)
-		}
-		return s.key.Render(it.key) + " " + s.dim.Render(it.label)
-	}
+	render := m.keyText
 	var tail []string
 	if m.mode == modeBrowse {
 		tail = []string{render(keyItem{"?", "help", false})}
@@ -852,7 +901,7 @@ func (m Model) keyBar() string {
 		for _, it := range items {
 			parts = append(parts, render(it))
 		}
-		line := " " + m.sep(append(parts, tail...))
+		line := " " + strings.Join(append(parts, tail...), "  ")
 		if lipgloss.Width(line) <= w {
 			return line
 		}
@@ -875,6 +924,19 @@ func (m Model) keyBar() string {
 		}
 		items = slices.Delete(slices.Clone(items), drop, drop+1)
 	}
+}
+
+// keyText is one key bar item: the key as a badge, its label dim (the
+// accent for the thing to do next).
+func (m Model) keyText(it keyItem) string {
+	s := m.sty
+	switch {
+	case it.key == "":
+		return s.dim.Render(it.label)
+	case it.hot:
+		return s.keyBadge(it.key, true) + " " + s.accentBold.Render(it.label)
+	}
+	return s.keyBadge(it.key, false) + " " + s.dim.Render(it.label)
 }
 
 // browsePrio orders the browse keys for a narrow key bar: the highest
@@ -961,6 +1023,7 @@ var helpGroups = []helpGroup{
 		{"o", "open its web page"},
 		{"c", "copy path, URL or fix"},
 		{"r", "recheck, reload config"},
+		{"T", "next theme"},
 	}},
 	{"Apply", [][2]string{
 		{"s", "review and apply"},
@@ -977,18 +1040,22 @@ var helpGroups = []helpGroup{
 const helpLeft = 2
 
 // helpColW is the width of one help column.
-const helpColW = 40
+const helpColW = 38
 
 // helpLines lays the key groups out in two columns where they fit, else
 // one.
 func (m Model) helpLines(w int) []string {
 	s := m.sty
 	const keyW = 11
+	cw := w - 1
+	if w >= 2*helpColW-2 {
+		cw = helpColW - 3
+	}
 	group := func(col []string, g helpGroup) []string {
 		if len(col) > 0 {
 			col = append(col, "") // a blank line between groups
 		}
-		col = append(col, " "+s.section.Render(g.title))
+		col = append(col, m.ruleTitle(1, s.section.Render(g.title), cw))
 		for _, k := range g.keys {
 			col = append(col, "  "+s.key.Render(pad(k[0], keyW))+s.dim.Render(truncate(k[1], max(1, w-keyW-2))))
 		}
@@ -1002,7 +1069,7 @@ func (m Model) helpLines(w int) []string {
 			rightCol = group(rightCol, g)
 		}
 	}
-	out := []string{""}
+	var out []string
 	if w >= 2*helpColW-2 {
 		for i := 0; i < max(len(leftCol), len(rightCol)); i++ {
 			var a, b string
@@ -1012,7 +1079,7 @@ func (m Model) helpLines(w int) []string {
 			if i < len(rightCol) {
 				b = rightCol[i]
 			}
-			out = append(out, fit(a, helpColW)+b)
+			out = append(out, fit(a, helpColW)+" "+b)
 		}
 	} else {
 		out = append(out, leftCol...)
@@ -1030,7 +1097,7 @@ func (m Model) helpLines(w int) []string {
 // helpScrolls reports whether the help is taller than the body.
 func (m Model) helpScrolls() bool {
 	l := m.layout()
-	return len(m.helpLines(l.list.w)) > l.list.h
+	return len(m.helpLines(l.list.w)) > m.pageHeight()
 }
 
 // helpPage is the visible part of the help, h lines.
@@ -1050,10 +1117,11 @@ func (m Model) helpPage(w, h int) []string {
 // updateHelp scrolls a help taller than the window; any other key closes it.
 func (m Model) updateHelp(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	l := m.layout()
-	n := len(m.helpLines(l.list.w)) - l.list.h
+	h := m.pageHeight()
+	n := len(m.helpLines(l.list.w)) - h
 	if n > 0 {
 		step := map[string]int{"j": 1, "down": 1, "k": -1, "up": -1,
-			"pgdown": l.list.h - 1, "ctrl+d": l.list.h - 1, "pgup": 1 - l.list.h, "ctrl+u": 1 - l.list.h}
+			"pgdown": h - 1, "ctrl+d": h - 1, "pgup": 1 - h, "ctrl+u": 1 - h}
 		if d, ok := step[msg.String()]; ok {
 			m.helpOff = max(0, min(n, m.helpOff+d))
 			return m, nil

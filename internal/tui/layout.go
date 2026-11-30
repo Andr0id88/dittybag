@@ -96,16 +96,33 @@ func (m Model) frame() (framed bool, body rect) {
 	return framed, body
 }
 
+// padX is the inner padding left and right of the content inside the
+// panel border; without a border there is none.
+func padX(framed bool) int {
+	if framed {
+		return 1
+	}
+	return 0
+}
+
+// inner is the content area of the body: the body less the padding.
+func (m Model) inner() rect {
+	framed, body := m.frame()
+	p := padX(framed)
+	return rect{x: body.x + p, y: body.y, w: max(1, body.w-2*p), h: body.h}
+}
+
 // layout computes the geometry of the current screen.
 func (m Model) layout() layout {
 	l := layout{x: m.frameX(), width: max(1, m.width), height: max(1, m.height)}
 	l.framed, l.body = m.frame()
 	l.msgY, l.keysY = l.height-2, l.height-1
-	l.list = l.body
+	l.list = m.inner()
 	if m.listMode() && m.wide() {
 		dw := detailsWidth(l.width)
-		l.list.w = l.body.w - dw - 1
-		l.details = rect{x: l.list.x + l.list.w + 1, y: l.body.y, w: dw, h: l.body.h}
+		sep := l.body.x + l.body.w - dw - 1
+		l.list.w = max(1, sep-padX(l.framed)-l.list.x)
+		l.details = rect{x: sep + 1, y: l.body.y, w: dw, h: l.body.h}
 	}
 	l.tabsY = 1
 	l.tabLabels, l.tabs = m.tabSpans(l)
@@ -138,11 +155,17 @@ func (m Model) overlayRect(l layout, w int) rect {
 	return r
 }
 
-// entry is one line of the table: a section header (row < 0) or a row.
+// entry is one line of the table: a section header (row < 0), the blank
+// line before one (gap), or a row.
 type entry struct {
 	section int
 	row     int // index into the visible rows
+	gap     bool
 }
+
+// sectionGapMinBody is the body height from which a blank line separates
+// the sections; shorter bodies keep every line for rows (80x24 included).
+const sectionGapMinBody = 20
 
 // sectionTitles are the group headers of each tab, by row section. A tab
 // without titles is one plain list.
@@ -160,13 +183,22 @@ func sectionTitle(tab, sec int) string {
 	return sectionTitles[tab][sec]
 }
 
-// entries interleaves section headers with the rows (already ordered by
-// section). Empty sections have no header.
-func entries(tab int, rows []row) []entry {
-	out := make([]entry, 0, len(rows)+3)
+// entries are the current tab's table lines for rows; see tableEntries.
+func (m Model) entries(rows []row) []entry {
+	return tableEntries(m.tab, rows, m.bodyHeight() >= sectionGapMinBody)
+}
+
+// tableEntries interleaves section headers with the rows (already ordered
+// by section), with a blank line before every header but the first when
+// gaps is set. Empty sections have no header.
+func tableEntries(tab int, rows []row, gaps bool) []entry {
+	out := make([]entry, 0, len(rows)+6)
 	prev := -1
 	for i, r := range rows {
 		if r.section != prev && sectionTitle(tab, r.section) != "" {
+			if gaps && len(out) > 0 {
+				out = append(out, entry{section: r.section, row: -1, gap: true})
+			}
 			out = append(out, entry{section: r.section, row: -1})
 		}
 		prev = r.section
@@ -187,7 +219,7 @@ func entryIndex(ents []entry, c int) int {
 
 // cursorLine is the cursor's line among the current tab's entries.
 func (m Model) cursorLine() int {
-	return entryIndex(entries(m.tab, m.visibleRows()), m.cursor[m.tab])
+	return entryIndex(m.entries(m.visibleRows()), m.cursor[m.tab])
 }
 
 // window is the visible slice of entries: the offset clamped to them.

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/Andr0id88/dittybag/internal/apply"
 	"github.com/Andr0id88/dittybag/internal/config"
@@ -108,7 +109,7 @@ func (m Model) updateConfirm(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 // scrollPage moves the confirm or result screen by a line or a page.
 func (m *Model) scrollPage(k string, n int) {
-	h := m.bodyHeight()
+	h := m.pageHeight()
 	step := map[string]int{"down": 1, "j": 1, "up": -1, "k": -1}[k]
 	switch k {
 	case "pgdown", "ctrl+d":
@@ -121,7 +122,7 @@ func (m *Model) scrollPage(k string, n int) {
 
 // scrollBy moves the confirm or result screen by d lines.
 func (m *Model) scrollBy(d, n int) {
-	m.run.offset = max(0, min(m.run.offset+d, n-m.bodyHeight()))
+	m.run.offset = max(0, min(m.run.offset+d, n-m.pageHeight()))
 }
 
 // gotSaved runs the plan once the config is on disk: Apply resolves helm and
@@ -443,6 +444,7 @@ func plural(n int, one, many string) string {
 func (m Model) confirmLines() []string {
 	s := m.sty
 	p := m.run.plan
+	w := m.inner().w - 1
 	out := []string{"  " + s.bold.Render("Review changes"), ""}
 	if n := len(p.Errors); n > 0 {
 		out = append(out, "  "+s.warn.Bold(true).Render(plural(n, "item", "items")+" can't be applied; y applies the rest"))
@@ -467,11 +469,10 @@ func (m Model) confirmLines() []string {
 		case groupTakeOver:
 			head = s.warn.Bold(true)
 		}
-		title := groupNames[g]
+		out = append(out, m.ruleTitle(2, head.Render(groupNames[g])+" "+s.faint.Render(fmt.Sprint(len(acts))), w))
 		if g == groupTakeOver {
-			title += ": files not managed by dittybag are renamed with .pre-dittybag"
+			out = append(out, m.note(s.dim, "  files not managed by dittybag are renamed with .pre-dittybag")...)
 		}
-		out = append(out, "  "+head.Render(title))
 		for _, a := range acts {
 			out = append(out, m.note(body, "  "+actionText(a))...)
 		}
@@ -490,7 +491,7 @@ func (m Model) confirmLines() []string {
 		out = append(out, "  "+s.dim.Render(fmt.Sprintf("downloads run %d at a time", apply.DefaultParallel)), "")
 	}
 	if len(p.Notices) > 0 {
-		out = append(out, "  "+s.bold.Render("Notices"))
+		out = append(out, m.ruleTitle(2, s.bold.Render("Notices"), w))
 		for _, n := range p.Notices {
 			out = append(out, m.note(s.dim, "  "+n)...)
 		}
@@ -498,40 +499,52 @@ func (m Model) confirmLines() []string {
 	return out
 }
 
-// outcomeLine is one finished action on the result screen.
+// outcomeLine is one finished action on the result screen: the glyph in
+// the outcome's colour, the action plain (a failure's error in red).
 func (m Model) outcomeLine(a plan.Action, err error) []string {
+	s := m.sty
+	glyph, st, text := s.ok.Render("✓"), s.text, a.String()
 	if err != nil {
-		return m.note(m.sty.err, "✗ "+a.String()+": "+oneLine(err.Error()))
+		glyph, st, text = s.err.Bold(true).Render("✗"), s.err, a.String()+": "+oneLine(err.Error())
 	}
-	return m.note(m.sty.ok, "✓ "+a.String())
+	lines := wrapLines(st, text, max(10, m.inner().w-6), 3)
+	for i := range lines {
+		if i == 0 {
+			lines[i] = "  " + glyph + " " + lines[i]
+		} else {
+			lines[i] = "    " + lines[i]
+		}
+	}
+	return lines
 }
 
 // resultLines is the whole result screen, before scrolling.
 func (m Model) resultLines() []string {
 	s := m.sty
 	r := m.run
+	w := m.inner().w - 1
 	if r.saveErr != nil {
-		out := []string{"  " + s.err.Bold(true).Render("Could not save your selection"), ""}
+		out := []string{m.headline(s.headErr, "✗", "Could not save your selection"), ""}
 		out = append(out, m.note(s.err, oneLine(r.saveErr.Error()))...)
 		return append(out, "", "  "+s.dim.Render("nothing was changed; enter goes back to your selection"))
 	}
 	var out []string
 	switch {
 	case r.skipped:
-		out = append(out, "  "+s.warn.Bold(true).Render("cancelled before applying; your selection is saved"))
+		out = append(out, m.headline(s.headWarn, "!", "cancelled before applying; your selection is saved"))
 	case r.err != nil:
-		out = append(out, "  "+s.err.Bold(true).Render("Apply failed; your selection is saved"))
+		out = append(out, m.headline(s.headErr, "✗", "Apply failed; your selection is saved"))
 		out = append(out, m.note(s.err, oneLine(r.err.Error()))...)
 	default:
 		sum := fmt.Sprintf("Done: %s, %d failed", plural(len(r.res.Done), "change", "changes"), len(r.res.Failed))
 		if !r.started.IsZero() {
 			sum = "Done in " + fmtDuration(r.ended.Sub(r.started)) + sum[len("Done"):]
 		}
-		st := s.ok.Bold(true)
+		st, g := s.headOK, "✓"
 		if len(r.res.Failed) > 0 || len(r.plan.Errors) > 0 {
-			st = s.warn.Bold(true)
+			st, g = s.headWarn, "!"
 		}
-		out = append(out, "  "+st.Render(sum))
+		out = append(out, m.headline(st, g, sum))
 	}
 	if r.cancelled && !r.skipped {
 		out = append(out, "  "+s.warn.Render("cancelled; the remaining steps did not run"))
@@ -544,7 +557,7 @@ func (m Model) resultLines() []string {
 		out = append(out, m.outcomeLine(a, nil)...)
 	}
 	if left := r.notRun(); len(left) > 0 {
-		out = append(out, "", "  "+s.warn.Bold(true).Render("Not run"))
+		out = append(out, "", m.ruleTitle(2, s.warn.Bold(true).Render("Not run"), w))
 		for _, a := range left {
 			st := s.dim
 			if groupOf(a.Kind) == groupRemove {
@@ -554,20 +567,27 @@ func (m Model) resultLines() []string {
 		}
 	}
 	if len(r.plan.Errors) > 0 {
-		out = append(out, "", "  "+s.warn.Bold(true).Render("Not applied"))
+		out = append(out, "", m.ruleTitle(2, s.warn.Bold(true).Render("Not applied"), w))
 		for _, e := range r.plan.Errors {
 			out = append(out, m.note(s.warn, "  "+oneLine(e.Error()))...)
 		}
 	}
 	if t := r.takeover.text(); m.offersTakeover() {
 		out = append(out, "")
-		if _, body := m.frame(); 2+len(t) <= body.w {
+		if body := m.inner(); 2+len(t) <= body.w {
 			out = append(out, "  "+s.warn.Render(t)) // one line where it fits
 		} else {
 			out = append(out, m.note(s.warn, t)...)
 		}
 	}
 	return out
+}
+
+// headline is the result screen's banner: the outcome on the colour of
+// its status (reversed without colour), glyph first so it does not rely on
+// the colour.
+func (m Model) headline(st lipgloss.Style, glyph, text string) string {
+	return "  " + st.Render(" "+glyph+" "+truncate(text, max(1, m.inner().w-8))+" ")
 }
 
 // text is the result screen's one line about takeover, "" when there is
@@ -596,7 +616,7 @@ func (m Model) page(lines []string) []string { return m.pageAt(lines, m.run.offs
 
 // pageAt is page from offset off.
 func (m Model) pageAt(lines []string, off int) []string {
-	h := m.bodyHeight()
+	h := m.pageHeight()
 	if len(lines) <= h {
 		return lines
 	}

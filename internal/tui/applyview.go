@@ -331,11 +331,13 @@ func fmtDuration(d time.Duration) string {
 	return d.Round(time.Second).String()
 }
 
-// bar draws a progress bar w cells wide in the accent colour.
+// bar draws a progress bar w cells wide in the theme's bar tones (# and -
+// without colour).
 func (m Model) bar(frac float64, w int) string {
+	s := m.sty
 	frac = max(0, min(1, frac))
 	full := int(frac*float64(w) + 0.5)
-	return m.sty.accent.Render(strings.Repeat("█", full)) + m.sty.faint.Render(strings.Repeat("░", w-full))
+	return s.barFull.Render(strings.Repeat(s.th.barFullCh, full)) + s.barEmpty.Render(strings.Repeat(s.th.barEmptyCh, w-full))
 }
 
 // rowLines draws one row of the applying screen in width w, with the
@@ -440,7 +442,7 @@ func (m Model) applyRowLines(w int) (lines []string, starts []int) {
 }
 
 // rowsHeight is how many row lines the applying screen shows at once.
-func (m Model) rowsHeight() int { return max(1, m.bodyHeight()-4) }
+func (m Model) rowsHeight() int { return max(1, m.pageHeight()-4) }
 
 // applyOffset is the first row line shown: the one the user scrolled to,
 // or, while following, the line before the first row still to finish.
@@ -461,7 +463,7 @@ func (m Model) applyOffset(lines []string, starts []int) int {
 // scrollApplying moves the applying screen's rows by d lines; it stops
 // following until G or end.
 func (m *Model) scrollApplying(d int) {
-	_, body := m.frame()
+	body := m.inner()
 	lines, starts := m.applyRowLines(body.w)
 	maxOff := max(0, len(lines)-m.rowsHeight())
 	off := m.applyOffset(lines, starts)
@@ -492,7 +494,7 @@ func (m Model) updateApplying(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 // applyScrolls reports whether the rows do not all fit.
 func (m Model) applyScrolls() bool {
-	_, body := m.frame()
+	body := m.inner()
 	lines, _ := m.applyRowLines(body.w)
 	return len(lines) > m.rowsHeight()
 }
@@ -544,7 +546,7 @@ func (m Model) applyingLines() []string {
 		return []string{"  " + s.bold.Render("Saving your selection..."), ""}
 	}
 	out := []string{"  " + s.bold.Render("Applying "+plural(n, "change", "changes")), ""}
-	_, body := m.frame()
+	body := m.inner()
 	lines, starts := m.applyRowLines(body.w)
 	off := m.applyOffset(lines, starts)
 	end := min(len(lines), off+m.rowsHeight())

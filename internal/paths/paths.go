@@ -44,6 +44,11 @@ func Resolve(getenv func(string) string) (Paths, error) {
 // ConfigFile is the path of config.yaml.
 func (p Paths) ConfigFile() string { return filepath.Join(p.Config, "config.yaml") }
 
+// UIFile is the path of ui.yaml, the interactive screen's preferences. It
+// is a file of its own: config.yaml is read by sync and by older versions,
+// which reject keys they do not know.
+func (p Paths) UIFile() string { return filepath.Join(p.Config, "ui.yaml") }
+
 // ToolDir is the directory holding one installed version of a tool.
 func (p Paths) ToolDir(tool, version string) string {
 	return filepath.Join(p.Data, "tools", tool, version)

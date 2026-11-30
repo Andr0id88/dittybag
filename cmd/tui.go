@@ -31,6 +31,7 @@ import (
 	"github.com/Andr0id88/dittybag/internal/runner"
 	"github.com/Andr0id88/dittybag/internal/takeover"
 	"github.com/Andr0id88/dittybag/internal/tui"
+	"github.com/Andr0id88/dittybag/internal/uiprefs"
 	"github.com/Andr0id88/dittybag/internal/version"
 )
 
@@ -51,6 +52,13 @@ func runTUI(cmd *cobra.Command, v BuildInfo) error {
 	if err != nil {
 		fmt.Fprintln(stderr, "dittybag:", err)
 		return exitError{exitFailed}
+	}
+	themeFlag, _ := cmd.Flags().GetString("theme")
+	noMouse, _ := cmd.Flags().GetBool("no-mouse")
+	ui, err := uiSettings(d.Paths.UIFile(), themeFlag, noMouse, os.Getenv)
+	if err != nil {
+		fmt.Fprintln(stderr, "dittybag:", err)
+		return exitError{exitConfig}
 	}
 	var adopted []string
 	firstRun := false
@@ -73,8 +81,9 @@ func runTUI(cmd *cobra.Command, v BuildInfo) error {
 	}
 	td := tuiDeps(ctx, d, firstRun, adopted)
 	td.Version = tuiVersion(v)
-	noMouse, _ := cmd.Flags().GetBool("no-mouse")
-	td.Mouse = mouseOn(noMouse, os.Getenv)
+	td.Mouse = ui.mouse
+	td.Theme, td.NoColor, td.Notice = ui.theme, ui.noColor, ui.notice
+	td.SaveTheme = saveTheme(d.Paths.UIFile())
 	td.Open = browserOpener(d.runner(), runtime.GOOS, os.Getenv, d.lookPath())
 	final, err := tea.NewProgram(tui.New(td), tea.WithContext(ctx)).Run()
 	if err != nil && !errors.Is(err, tea.ErrProgramKilled) {
@@ -97,16 +106,69 @@ func printExitHint(w io.Writer, d *Deps, cfg *config.Config, getenv func(string)
 	}
 }
 
-// mouseOn reports whether the TUI reports the mouse: on unless --no-mouse
-// or DITTYBAG_NO_MOUSE (any value but 0) turns it off for terminals whose
-// text selection it would take over.
-func mouseOn(noMouse bool, getenv func(string) string) bool {
+// mouseOn reports whether the TUI reports the mouse: --no-mouse or
+// DITTYBAG_NO_MOUSE (any value but 0 turns it off, 0 on) decide, else the
+// saved preference, else on. Off leaves text selection to the terminal.
+func mouseOn(noMouse bool, getenv func(string) string, pref *bool) bool {
 	if noMouse {
 		return false
 	}
-	v := getenv("DITTYBAG_NO_MOUSE")
-	return v == "" || v == "0"
+	if v := getenv("DITTYBAG_NO_MOUSE"); v != "" {
+		return v == "0"
+	}
+	if pref != nil {
+		return *pref
+	}
+	return true
 }
+
+// uiPrefs is how the TUI looks and listens, resolved from the flags, the
+// environment and ui.yaml.
+type uiPrefs struct {
+	theme   string
+	noColor bool
+	mouse   bool
+	notice  string // a ui.yaml that could not be used, for the status line
+}
+
+// uiSettings resolves the theme and the mouse. ui.yaml is never fatal: a
+// broken file or an unknown theme in it is a notice and the defaults
+// apply. An unknown --theme or DITTYBAG_THEME is an error.
+func uiSettings(path, themeFlag string, noMouse bool, getenv func(string) string) (uiPrefs, error) {
+	var out uiPrefs
+	p, err := uiprefs.Load(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		out.notice = "ui.yaml ignored: " + oneLine(err.Error())
+		p = uiprefs.Prefs{}
+	}
+	theme, notice, err := tui.ResolveTheme(themeFlag, getenv("DITTYBAG_THEME"), p.Theme, getenv("NO_COLOR"))
+	if err != nil {
+		return uiPrefs{}, err
+	}
+	if out.notice == "" {
+		out.notice = notice
+	}
+	out.theme, out.noColor = theme, getenv("NO_COLOR") != ""
+	out.mouse = mouseOn(noMouse, getenv, p.Mouse)
+	return out, nil
+}
+
+// saveTheme stores the theme T picks in ui.yaml, keeping the rest of the
+// file. A file that cannot be read is left alone: the theme then lasts
+// for the session only.
+func saveTheme(path string) func(string) error {
+	return func(name string) error {
+		p, err := uiprefs.Load(path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return errors.New("ui.yaml is unreadable, so it was left as it is")
+		}
+		p.Theme = name
+		return uiprefs.Save(path, p)
+	}
+}
+
+// oneLine folds whitespace, line breaks included, into single spaces.
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // browserOpener opens a web URL with xdg-open (Linux and the BSDs, only with
 // a display) or open (macOS), started detached through the guarded runner:

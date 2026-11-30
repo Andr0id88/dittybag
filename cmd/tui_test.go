@@ -264,18 +264,26 @@ func TestBrowserOpener(t *testing.T) {
 }
 
 func TestMouseSetting(t *testing.T) {
+	on, off := true, false
 	for _, c := range []struct {
 		flag bool
 		env  string
+		pref *bool
 		want bool
 	}{
-		{false, "", true},
-		{true, "", false},
-		{false, "1", false},
-		{false, "0", true},
+		{false, "", nil, true},
+		{true, "", nil, false},
+		{false, "1", nil, false},
+		{false, "0", nil, true},
+		// The saved preference counts only when neither is given.
+		{false, "", &off, false},
+		{false, "", &on, true},
+		{true, "", &on, false},
+		{false, "1", &on, false},
+		{false, "0", &off, true},
 	} {
-		if got := mouseOn(c.flag, func(string) string { return c.env }); got != c.want {
-			t.Errorf("flag %v env %q: %v", c.flag, c.env, got)
+		if got := mouseOn(c.flag, func(string) string { return c.env }, c.pref); got != c.want {
+			t.Errorf("flag %v env %q pref %v: %v", c.flag, c.env, c.pref, got)
 		}
 	}
 	if newRootCmd(BuildInfo{}).Flags().Lookup("no-mouse") == nil {
@@ -450,5 +458,99 @@ func TestBrowserOpenerEarlyFailure(t *testing.T) {
 	}, func(string) (string, error) { return bad, nil })
 	if err := open(context.Background(), "https://helm.sh"); err == nil {
 		t.Fatal("a failed opener counted as opened")
+	}
+}
+
+// The theme comes from the flag, DITTYBAG_THEME, ui.yaml or the default;
+// NO_COLOR forces mono. A broken ui.yaml is a notice, never fatal.
+func TestUISettings(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ui.yaml")
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	if err := os.WriteFile(path, []byte("theme: terminal\nmouse: false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		flag  string
+		env   map[string]string
+		theme string
+	}{
+		{"", nil, "terminal"},
+		{"mono", nil, "mono"},
+		{"", map[string]string{"DITTYBAG_THEME": "dittybag"}, "dittybag"},
+		{"terminal", map[string]string{"DITTYBAG_THEME": "mono"}, "terminal"},
+		{"dittybag", map[string]string{"NO_COLOR": "1"}, "mono"},
+	} {
+		ui, err := uiSettings(path, c.flag, false, env(c.env))
+		if err != nil || ui.theme != c.theme || ui.mouse || ui.notice != "" {
+			t.Errorf("flag %q env %v: %+v %v, want %s", c.flag, c.env, ui, err, c.theme)
+		}
+		if ui.noColor != (c.env["NO_COLOR"] != "") {
+			t.Errorf("noColor %v", ui.noColor)
+		}
+	}
+	if _, err := uiSettings(path, "neon", false, env(nil)); err == nil {
+		t.Fatal("unknown --theme accepted")
+	}
+	if _, err := uiSettings(path, "", false, env(map[string]string{"DITTYBAG_THEME": "neon"})); err == nil {
+		t.Fatal("unknown DITTYBAG_THEME accepted")
+	}
+	// No file: the defaults.
+	ui, err := uiSettings(filepath.Join(dir, "none.yaml"), "", false, env(nil))
+	if err != nil || ui.theme != tui.ThemeDittybag || !ui.mouse || ui.notice != "" {
+		t.Fatalf("no file: %+v %v", ui, err)
+	}
+	// A broken file is ignored with a notice.
+	if err := os.WriteFile(path, []byte("theme: ["), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ui, err = uiSettings(path, "", false, env(nil))
+	if err != nil || ui.theme != tui.ThemeDittybag || !ui.mouse || !strings.Contains(ui.notice, "ui.yaml") {
+		t.Fatalf("broken file: %+v %v", ui, err)
+	}
+	// An unknown saved theme too.
+	if err := os.WriteFile(path, []byte("theme: neon\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ui, err = uiSettings(path, "", false, env(nil)); err != nil || ui.theme != tui.ThemeDittybag || !strings.Contains(ui.notice, "neon") {
+		t.Fatalf("unknown saved theme: %+v %v", ui, err)
+	}
+	if newRootCmd(BuildInfo{}).Flags().Lookup("theme") == nil {
+		t.Fatal("no --theme flag")
+	}
+}
+
+// T saves only the theme: the mouse preference and unknown keys stay, and
+// a broken file is left alone.
+func TestSaveTheme(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "cfg", "ui.yaml")
+	if err := saveTheme(path)("mono"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("theme: mono\nmouse: false\nlater: 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveTheme(path)("terminal"); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	for _, want := range []string{"theme: terminal", "mouse: false", "later: 1"} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("missing %q:\n%s", want, data)
+		}
+	}
+	if err := os.WriteFile(path, []byte("theme: ["), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveTheme(path)("dittybag"); err == nil {
+		t.Fatal("a broken ui.yaml was overwritten")
+	}
+	if data, _ := os.ReadFile(path); string(data) != "theme: [" {
+		t.Fatalf("broken file changed: %q", data)
+	}
+	// Never config.yaml.
+	if filepath.Base(path) == "config.yaml" {
+		t.Fatal("ui prefs in config.yaml")
 	}
 }

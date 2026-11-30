@@ -253,9 +253,9 @@ func TestHealthRowsNotToggleable(t *testing.T) {
 func healthPos(t *testing.T, m Model, name string) (x, y int) {
 	t.Helper()
 	for i, l := range strings.Split(plain(view(m)), "\n") {
-		for _, g := range []string{"✓ ", "! ", "✗ ", "? ", "○ "} {
+		for _, g := range []string{"✓   ", "!   ", "✗   ", "?   ", "○   "} {
 			if j := strings.Index(l, g+name+" "); j >= 0 {
-				return len([]rune(l[:j])) + 2, i
+				return len([]rune(l[:j])) + 4, i
 			}
 		}
 	}

@@ -127,3 +127,14 @@ func TestWithBinRelativeResolvesAgainstHome(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// The UI preferences live beside config.yaml, never in it.
+func TestUIFile(t *testing.T) {
+	p, err := Resolve(env(map[string]string{"HOME": "/h", "XDG_CONFIG_HOME": "/c"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.UIFile(); got != "/c/dittybag/ui.yaml" || got == p.ConfigFile() {
+		t.Fatalf("UIFile %q", got)
+	}
+}

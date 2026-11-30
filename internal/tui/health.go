@@ -619,8 +619,7 @@ func (m Model) gotCronDone(msg cronDoneMsg) (tea.Model, tea.Cmd) {
 func (m Model) cronScreen() []string {
 	s := m.sty
 	a := m.cronAsk
-	_, body := m.frame()
-	w := body.w
+	w := m.inner().w
 	code := func(l string) []string {
 		var out []string
 		for _, p := range strings.Split(lipgloss.Wrap(l, max(10, w-6), " /"), "\n") {

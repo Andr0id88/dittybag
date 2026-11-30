@@ -96,6 +96,16 @@ type Deps struct {
 	// Mouse turns on mouse reporting (clicks and the wheel). The command
 	// sets it unless --no-mouse or DITTYBAG_NO_MOUSE is given.
 	Mouse bool
+	// Theme is the theme to start with (see ResolveTheme); "" is dittybag.
+	Theme string
+	// NoColor is set when NO_COLOR is: the theme stays mono and T says so.
+	NoColor bool
+	// SaveTheme stores the theme T switched to as the user's preference;
+	// it runs off the UI loop. nil keeps the choice for this session only.
+	SaveTheme func(name string) error
+	// Notice is a one-line message for the status line at start, such as
+	// an unreadable ui.yaml.
+	Notice string
 }
 
 // ErrConfigChanged is SaveConfig's refusal to overwrite a config another
@@ -246,6 +256,8 @@ type Model struct {
 	termWidth     int
 	spin          spinner.Model
 	sty           styles
+	theme         string // the theme's name
+	dark          bool   // the terminal's background is dark
 }
 
 // New builds the model. The config is copied; nothing is written until apply.
@@ -266,8 +278,19 @@ func New(d Deps) Model {
 		width:    80, height: 24, termWidth: 80,
 		frameEvery:  frameEvery,
 		healthDelay: healthDelay,
-		sty:         newStyles(true),
+		theme:       ThemeDittybag,
+		dark:        true,
 		spin:        spinner.New(spinner.WithSpinner(spinner.MiniDot)),
+	}
+	if ValidTheme(d.Theme) {
+		m.theme = d.Theme
+	}
+	if d.NoColor {
+		m.theme = ThemeMono
+	}
+	m.sty = newStyles(newTheme(m.theme, m.dark), m.dark)
+	if d.Notice != "" {
+		m.setStatus(d.Notice, toneWarn)
 	}
 	if d.Context != nil {
 		m.ctx = d.Context
@@ -455,8 +478,46 @@ func (m Model) refresh() (Model, tea.Cmd) {
 	return m, tea.Batch(m.spin.Tick, m.observe())
 }
 
+// restyle rebuilds the styles for the theme and background.
+func (m *Model) restyle() {
+	m.sty = newStyles(newTheme(m.theme, m.dark), m.dark)
+	m.applyStyles()
+}
+
+// themeSavedMsg is the outcome of saving the theme preference.
+type themeSavedMsg struct {
+	name string
+	err  error
+}
+
+// cycleTheme is T: the next theme, at once; the preference is saved in
+// the background.
+func (m Model) cycleTheme() (tea.Model, tea.Cmd) {
+	if m.d.NoColor {
+		m.setStatus("NO_COLOR is set; themes are off", toneDim)
+		return m, nil
+	}
+	m.theme = nextTheme(m.theme)
+	m.restyle()
+	m.setStatus("theme: "+m.theme, toneAccent)
+	save, name := m.d.SaveTheme, m.theme
+	if save == nil {
+		return m, nil
+	}
+	return m, func() tea.Msg { return themeSavedMsg{name: name, err: save(name)} }
+}
+
+// gotThemeSaved reports a preference that could not be saved; the theme
+// stays switched.
+func (m Model) gotThemeSaved(msg themeSavedMsg) (tea.Model, tea.Cmd) {
+	if msg.err != nil {
+		m.setStatus("theme: "+msg.name+" (not saved: "+oneLine(msg.err.Error())+")", toneWarn)
+	}
+	return m, nil
+}
+
 func (m *Model) applyStyles() {
-	m.input.SetStyles(textinput.DefaultStyles(m.sty.dark))
+	m.input.SetStyles(m.sty.inputStyles())
 	m.spin.Style = m.sty.accent
 	m.add.setStyles(m.sty)
 }
@@ -536,9 +597,11 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.BackgroundColorMsg:
-		m.sty = newStyles(msg.IsDark())
-		m.applyStyles()
+		m.dark = msg.IsDark()
+		m.restyle()
 		return m, nil
+	case themeSavedMsg:
+		return m.gotThemeSaved(msg)
 	case stateMsg:
 		if msg.seq != m.obsSeq {
 			return m, nil // a newer observe is on its way
@@ -745,6 +808,8 @@ func (m Model) updateBrowse(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "?":
 		m.mode = modeHelp
 		m.helpOff = 0
+	case "T":
+		return m.cycleTheme()
 	case "i":
 		if !m.wide() {
 			m.mode = modeDetails
@@ -856,7 +921,7 @@ func (m *Model) scroll() {
 	rows := m.visibleRows()
 	c := max(0, min(len(rows)-1, m.cursor[m.tab]))
 	m.cursor[m.tab] = c
-	ents := entries(m.tab, rows)
+	ents := m.entries(rows)
 	ci := entryIndex(ents, c)
 	top := ci
 	if ci > 0 && ents[ci-1].row < 0 {

@@ -251,7 +251,7 @@ func TestReobserveAfterApply(t *testing.T) {
 	}
 	fits(t, m, "browse while checking")
 	m = update(t, m, *state)
-	if m.loading || statusOf(t, m, "kubectl") != "✓ up to date" {
+	if m.loading || statusOf(t, m, "kubectl") != "up to date" {
 		t.Fatalf("after the state: loading %v kubectl %q", m.loading, statusOf(t, m, "kubectl"))
 	}
 	if h := header(m); strings.Contains(h, "checking") || !strings.Contains(h, "nothing to apply") {
@@ -276,7 +276,7 @@ func TestReobserveDoneBeforeEnter(t *testing.T) {
 		t.Fatalf("mode %v loading %v observed %d", m.mode, m.loading, observed)
 	}
 	m = pressDrive(t, m, "enter")
-	if observed != 1 || m.loading || statusOf(t, m, "kubectl") != "✓ up to date" {
+	if observed != 1 || m.loading || statusOf(t, m, "kubectl") != "up to date" {
 		t.Fatalf("observed %d loading %v kubectl %q", observed, m.loading, statusOf(t, m, "kubectl"))
 	}
 }

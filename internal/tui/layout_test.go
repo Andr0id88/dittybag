@@ -343,10 +343,11 @@ func TestHeaderCron(t *testing.T) {
 	}
 }
 
-// keyBar is the plain last line of the view.
+// keyBar is the plain last line of the view with the badge padding
+// folded: "space untick s apply ? help".
 func keyBar(m Model) string {
 	lines := strings.Split(plain(view(m)), "\n")
-	return lines[len(lines)-1]
+	return " " + strings.Join(strings.Fields(lines[len(lines)-1]), " ")
 }
 
 func TestKeyBarIsContextual(t *testing.T) {
@@ -519,11 +520,12 @@ func TestLayoutGeometry(t *testing.T) {
 	d, st := kubectlInstalled(t)
 	m := newTestModel(t, d, st)
 	l := m.layout()
-	if !l.framed || l.details.w != 0 || l.list.w != 78 || l.body.h != 19 {
+	// One column of padding each side inside the border.
+	if !l.framed || l.details.w != 0 || l.list.x != 2 || l.list.w != 76 || l.body.h != 19 {
 		t.Fatalf("80x24 layout %+v", l)
 	}
 	l = resize(t, m, 120, 30).layout()
-	if l.details.w == 0 || l.list.w+l.details.w+1 != 118 {
+	if l.details.w == 0 || 1+l.list.w+1+1+l.details.w != 118 || l.details.x != l.list.x+l.list.w+2 {
 		t.Fatalf("120x30 layout %+v", l)
 	}
 	l = resize(t, m, 60, 15).layout()
@@ -613,7 +615,7 @@ func TestScrollStableOutsideListModes(t *testing.T) {
 }
 
 // screenLines are checked before View clamps them: a frame that does not
-// fit must fail here.
+// fit must fail here. Every screen, in every theme, at every size.
 func TestFrameLinesExactBeforeClamp(t *testing.T) {
 	d, st := kubectlInstalled(t)
 	d.FirstRun = true
@@ -622,34 +624,54 @@ func TestFrameLinesExactBeforeClamp(t *testing.T) {
 	d.CronStatus = func(context.Context) ([]string, error) {
 		return []string{"10 11 * * 1-5 /opt/dittybag sync # dittybag"}, nil
 	}
-	for _, size := range [][2]int{{60, 15}, {70, 16}, {80, 24}, {110, 30}, {120, 30}, {200, 50}, {330, 80}} {
-		// Past maxFrameWidth the frame is capped and centred: framed lines
-		// are a margin of spaces and then exactly maxFrameWidth cells.
-		fw := min(size[0], maxFrameWidth)
-		margin := (size[0] - fw) / 2
-		for _, ms := range modeSetups {
-			m := ms.setup(t, resize(t, newTestModel(t, d, st), size[0], size[1]))
-			lines := m.screenLines()
-			if len(lines) != size[1] {
-				t.Fatalf("%v %s: %d lines, want %d", size, ms.name, len(lines), size[1])
-			}
-			framed := m.layout().framed
-			for i, l := range lines {
-				w := lipgloss.Width(l)
-				if w > size[0] {
-					t.Fatalf("%v %s line %d: width %d: %q", size, ms.name, i, w, plain(l))
+	type screen struct {
+		name  string
+		setup func(t *testing.T, w, h int) Model
+	}
+	var screens []screen
+	for _, ms := range modeSetups {
+		screens = append(screens, screen{ms.name, func(t *testing.T, w, h int) Model {
+			return ms.setup(t, resize(t, newTestModel(t, d, st), w, h))
+		}})
+	}
+	for _, hs := range healthSetups {
+		screens = append(screens, screen{hs.name, func(t *testing.T, w, h int) Model {
+			return hs.setup(t, resize(t, healthScreenModel(t), w, h))
+		}})
+	}
+	sizes := [][2]int{{60, 15}, {70, 16}, {80, 24}, {110, 30}, {120, 30}, {150, 40}, {200, 50}, {330, 80}}
+	for _, th := range Themes {
+		for _, size := range sizes {
+			// Past maxFrameWidth the frame is capped and centred: framed
+			// lines are a margin of spaces and then exactly maxFrameWidth
+			// cells.
+			fw := min(size[0], maxFrameWidth)
+			margin := (size[0] - fw) / 2
+			for _, sc := range screens {
+				m := withTheme(sc.setup(t, size[0], size[1]), th)
+				what := fmt.Sprintf("%s %v %s", th, size, sc.name)
+				lines := m.screenLines()
+				if len(lines) != size[1] {
+					t.Fatalf("%s: %d lines, want %d", what, len(lines), size[1])
 				}
-				if !framed || i == 0 || i >= size[1]-2 {
-					continue
-				}
-				pl := plain(l)
-				if !strings.HasPrefix(pl, strings.Repeat(" ", margin)) {
-					t.Fatalf("%v %s line %d: no %d-space margin: %q", size, ms.name, i, margin, pl)
-				}
-				p := []rune(pl[margin:])
-				first, last := string(p[0]), string(p[len(p)-1])
-				if w != margin+fw || !strings.Contains("╭│╰", first) || !strings.Contains("╮│╯", last) {
-					t.Fatalf("%v %s line %d not a full framed line (width %d): %q", size, ms.name, i, w, plain(l))
+				framed := m.layout().framed
+				for i, l := range lines {
+					w := lipgloss.Width(l)
+					if w > size[0] {
+						t.Fatalf("%s line %d: width %d: %q", what, i, w, plain(l))
+					}
+					if !framed || i == 0 || i >= size[1]-2 {
+						continue
+					}
+					pl := plain(l)
+					if !strings.HasPrefix(pl, strings.Repeat(" ", margin)) {
+						t.Fatalf("%s line %d: no %d-space margin: %q", what, i, margin, pl)
+					}
+					p := []rune(pl[margin:])
+					first, last := string(p[0]), string(p[len(p)-1])
+					if w != margin+fw || !strings.Contains("╭│╰", first) || !strings.Contains("╮│╯", last) {
+						t.Fatalf("%s line %d not a full framed line (width %d): %q", what, i, w, plain(l))
+					}
 				}
 			}
 		}

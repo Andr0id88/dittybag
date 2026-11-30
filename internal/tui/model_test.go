@@ -503,8 +503,8 @@ func TestStatuses(t *testing.T) {
 		"k9s":     {Installed: []version.V{b}, Active: &b, Available: []version.V{b}},
 		"kubectl": {Conflicts: []string{"/home/u/.local/bin/kubectl"}},
 	}}
-	v := view(newTestModel(t, Deps{Config: cfg}, st))
-	for _, want := range []string{"↑ 3.19.2 available", "✓ up to date", "not managed: /home/u/.local/bin/kube", "1 update"} {
+	v := plain(view(newTestModel(t, Deps{Config: cfg}, st)))
+	for _, want := range []string{"↑ ● helm", "3.19.2 available", "✓ ● k9s", "up to date", "! ● kubectl", "not managed: /home/u/.local/bin/kube", "1 update"} {
 		if !strings.Contains(v, want) {
 			t.Fatalf("missing %q:\n%s", want, v)
 		}
@@ -745,8 +745,8 @@ func TestSystemCopyStatuses(t *testing.T) {
 	for _, c := range []struct{ name, installed, status string }{
 		{"helm", "3.19.0 (system)", "will install 3.19.2 to ~/.local/bin"},
 		{"k9s", "(system)", "on PATH, not managed"},
-		{"stern", "1.31.0 + system", "✓ up to date"},
-		{"argocd", "", "not installed"},
+		{"stern", "1.31.0 + system", "up to date"},
+		{"argocd", "", ""}, // the description spans the columns
 	} {
 		cells := rowCells(t, m, c.name)
 		if cells[1].text != c.installed || cells[2].text != c.status {
@@ -831,7 +831,7 @@ func kubectlState(t *testing.T) plan.CLIState {
 // the short form on narrow terminals; rows carry no adopted label.
 func TestWillInstallStatusWidths(t *testing.T) {
 	d, st := systemState(t)
-	m := newTestModel(t, d, st)
+	m := resize(t, newTestModel(t, d, st), 90, 24)
 	var line string
 	for _, l := range strings.Split(plain(view(m)), "\n") {
 		if strings.Contains(l, " helm ") {
@@ -839,7 +839,7 @@ func TestWillInstallStatusWidths(t *testing.T) {
 		}
 	}
 	if !strings.Contains(line, "will install 3.19.2 to ~/.local/bin") || strings.Contains(line, "adopted") {
-		t.Fatalf("helm row at 80 cols: %q", line)
+		t.Fatalf("helm row at 90 cols: %q", line)
 	}
 	m = update(t, m, tea.WindowSizeMsg{Width: 70, Height: 24})
 	line = ""

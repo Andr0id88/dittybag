@@ -80,11 +80,48 @@ func (s styles) tone(t tone) lipgloss.Style {
 }
 
 // cell is one column of a row. short, if set, replaces text when text does
-// not fit the column but short does.
+// not fit the column but short does. A status cell carries its mark: the
+// glyph of the status column is drawn from the same value as the text.
 type cell struct {
 	text  string
 	tone  tone
 	short string
+	mark  mark
+}
+
+// mark is what a status means at a glance; the glyph column draws it.
+type mark int
+
+const (
+	markNone     mark = iota // state unknown: no glyph
+	markOK                   // up to date, installed, added
+	markUpdate               // a newer release is available
+	markAdd                  // apply installs, adds or switches it
+	markRemove               // apply removes it
+	markAlert                // an error, or it needs attention
+	markIdle                 // nothing to do
+	markChecking             // being looked up
+)
+
+// glyph is the mark's one-cell glyph and its tone.
+func (k mark) glyph() cell {
+	switch k {
+	case markOK:
+		return cell{text: "✓", tone: toneOK}
+	case markUpdate:
+		return cell{text: "↑", tone: toneWarn}
+	case markAdd:
+		return cell{text: "+", tone: toneAccent}
+	case markRemove:
+		return cell{text: "-", tone: toneErr}
+	case markAlert:
+		return cell{text: "!", tone: toneErr}
+	case markIdle:
+		return cell{text: "·", tone: toneFaint}
+	case markChecking:
+		return cell{text: "…", tone: toneDim}
+	}
+	return cell{}
 }
 
 // row is one line of a tab.
@@ -95,8 +132,37 @@ type row struct {
 	section int    // index into the tab's sectionTitles
 	desc    string // shown on the message line when the cursor is on the row
 	cells   []cell
-	// glyph, when set, replaces the tick marker (a Health row's status).
+	// glyph, when set, is the status glyph of a row without a status cell
+	// (a Health row); such rows have no tick marker.
 	glyph cell
+	// span, when set, is drawn across all the columns after the name (an
+	// uninstalled CLI's description); the cells are blank then.
+	span cell
+}
+
+// statusCell is the index of the STATUS cell of a row of kind k, or -1.
+func statusCell(k kind) int {
+	switch k {
+	case kindCLI:
+		return 2
+	case kindKrew, kindPlugin:
+		return 1
+	case kindRepo:
+		return 0
+	}
+	return -1
+}
+
+// statusGlyph is the glyph column of r: its own glyph, else its status
+// cell's mark.
+func (r row) statusGlyph() cell {
+	if r.glyph.text != "" {
+		return r.glyph
+	}
+	if i := statusCell(r.key.kind); i >= 0 && i < len(r.cells) {
+		return r.cells[i].mark.glyph()
+	}
+	return cell{}
 }
 
 // column describes a table column after the name. A flex column takes the
@@ -238,10 +304,17 @@ func (m Model) cliRows() []row {
 		case cs.System != nil:
 			sec = secSystem
 		}
-		out = append(out, row{
+		r := row{
 			key: k, name: name, ticked: ticked, section: sec, desc: desc[name],
 			cells: []cell{policy, {text: installedLabel(cs), tone: toneDim}, st},
-		})
+		}
+		// Not installed and not ticked: what the tool is says more than
+		// "not installed" would, across the columns it leaves blank.
+		if st.text == notInstalled && desc[name] != "" {
+			r.cells = []cell{{}, {}, {mark: st.mark}}
+			r.span = cell{text: desc[name], tone: toneDim}
+		}
+		out = append(out, r)
 	}
 	return out
 }
@@ -254,61 +327,65 @@ func (m Model) cliStatus(k itemKey, pol config.Policy, ticked bool, cs plan.CLIS
 		return checkingCell
 	}
 	if cs.Err != nil {
-		return cell{text: "error: " + oneLine(cs.Err.Error()), tone: toneErr}
+		return cell{text: "error: " + oneLine(cs.Err.Error()), tone: toneErr, mark: markAlert}
 	}
 	installed := len(cs.Installed) > 0 || cs.Active != nil
 	if !ticked {
 		switch {
 		case installed && m.unticked[k]:
-			return cell{text: "removed on apply", tone: toneErr}
+			return cell{text: "removed on apply", tone: toneErr, mark: markRemove}
 		case installed:
-			return cell{text: "installed, not in config", tone: toneDim}
+			return cell{text: "installed, not in config", tone: toneDim, mark: markIdle}
 		case len(cs.Conflicts) > 0:
-			return cell{text: "not managed: " + cs.Conflicts[0], tone: toneFaint}
+			return cell{text: "not managed: " + cs.Conflicts[0], tone: toneFaint, mark: markIdle}
 		case cs.System != nil:
-			return cell{text: "on PATH, not managed", tone: toneDim}
+			return cell{text: "on PATH, not managed", tone: toneDim, mark: markIdle}
 		}
-		return cell{text: "not installed", tone: toneFaint}
+		return cell{text: notInstalled, tone: toneFaint, mark: markIdle}
 	}
 	if len(cs.Conflicts) > 0 {
-		return cell{text: "not managed: " + cs.Conflicts[0], tone: toneWarn}
+		return cell{text: "not managed: " + cs.Conflicts[0], tone: toneWarn, mark: markAlert}
 	}
 	target, newer, ok := pol.Resolve(cs.Available, cs.Current())
 	switch {
 	case !ok && len(cs.Available) == 0:
-		return cell{text: "versions not checked, press r", tone: toneDim}
+		return cell{text: "versions not checked, press r", tone: toneDim, mark: markAlert}
 	case !ok:
-		return cell{text: "no release matches " + policyLabel(pol), tone: toneErr}
+		return cell{text: "no release matches " + policyLabel(pol), tone: toneErr, mark: markAlert}
 	case !installed:
-		return cell{text: m.willInstall(target), short: "will install " + target.String(), tone: toneText}
+		return cell{text: m.willInstall(target), short: "will install " + target.String(), tone: toneText, mark: markAdd}
 	case cs.Active == nil:
-		return cell{text: "inactive, " + target.String() + " on apply", tone: toneAccent}
+		return cell{text: "inactive, " + target.String() + " on apply", tone: toneAccent, mark: markAdd}
 	case *cs.Active == target && pol.Kind == config.Pin:
 		return pinnedStatus(pol.Pin, cs)
 	case *cs.Active == target && newer != nil:
-		return cell{text: "major " + newer.String() + " available", tone: toneWarn}
+		return cell{text: "major " + newer.String() + " available", tone: toneWarn, mark: markUpdate}
 	case *cs.Active == target:
-		return cell{text: "✓ up to date", tone: toneOK}
+		return cell{text: "up to date", tone: toneOK, mark: markOK}
 	case cs.Active.Less(target):
-		return cell{text: "↑ " + target.String() + " available", tone: toneAccent}
+		return cell{text: target.String() + " available", tone: toneWarn, mark: markUpdate}
 	}
-	return cell{text: "→ " + target.String() + " on apply", tone: toneAccent}
+	return cell{text: "→ " + target.String() + " on apply", tone: toneAccent, mark: markAdd}
 }
 
+// notInstalled is the status of an unticked CLI that is nowhere on this
+// machine; the row shows the tool's description instead when it has one.
+const notInstalled = "not installed"
+
 // checkingCell is the status of a row whose state is being looked up.
-var checkingCell = cell{text: "checking...", tone: toneDim}
+var checkingCell = cell{text: "checking...", tone: toneDim, mark: markChecking}
 
 // pinnedStatus is the status of a pin that is active: whether a newer
 // stable release of its major exists (u moves the pin there). A failed
 // lookup is not an error; the pin needs no release list.
 func pinnedStatus(pin version.V, cs plan.CLIState) cell {
 	if cs.AvailableErr != nil {
-		return cell{text: "pinned · versions could not be checked", tone: toneDim}
+		return cell{text: "pinned · versions could not be checked", tone: toneDim, mark: markOK}
 	}
 	if v, ok := newestStable(cs.Available, pin.Major); ok && pin.Less(v) {
-		return cell{text: "pinned · " + v.String() + " available", tone: toneAccent}
+		return cell{text: "pinned · " + v.String() + " available", tone: toneWarn, mark: markUpdate}
 	}
-	return cell{text: "✓ pinned", tone: toneOK}
+	return cell{text: "pinned", tone: toneOK, mark: markOK}
 }
 
 // willInstall is the status of a ticked CLI with nothing managed yet.
@@ -324,11 +401,11 @@ func (m Model) willInstall(target version.V) string {
 func (m Model) untickedStatus(k itemKey, installed bool, notInConfig string) cell {
 	switch {
 	case installed && m.unticked[k]:
-		return cell{text: "removed on apply", tone: toneErr}
+		return cell{text: "removed on apply", tone: toneErr, mark: markRemove}
 	case installed:
-		return cell{text: notInConfig, tone: toneDim}
+		return cell{text: notInConfig, tone: toneDim, mark: markIdle}
 	}
-	return cell{}
+	return cell{mark: markIdle}
 }
 
 func (m Model) krewRows() []row {
@@ -373,9 +450,9 @@ func (m Model) krewRows() []row {
 		case !ticked:
 			st = m.untickedStatus(k, installed, "installed, not in config")
 		case installed:
-			st = cell{text: "✓ installed", tone: toneOK}
+			st = cell{text: "installed", tone: toneOK, mark: markOK}
 		default:
-			st = cell{text: "not installed", tone: toneText}
+			st = cell{text: "not installed", tone: toneText, mark: markAdd}
 		}
 		sec := secUnknown
 		switch {
@@ -431,11 +508,11 @@ func (m Model) repoRows() []row {
 		case !ticked:
 			st = m.untickedStatus(k, installed, "in helm, not in config")
 		case installed && have == url:
-			st = cell{text: "✓ added", tone: toneOK}
+			st = cell{text: "added", tone: toneOK, mark: markOK}
 		case installed:
-			st = cell{text: "URL changes on apply", tone: toneAccent}
+			st = cell{text: "URL changes on apply", tone: toneAccent, mark: markAdd}
 		default:
-			st = cell{text: "not added", tone: toneText}
+			st = cell{text: "not added", tone: toneText, mark: markAdd}
 		}
 		out = append(out, row{
 			key: k, name: name, ticked: ticked, desc: url,
@@ -484,9 +561,9 @@ func (m Model) pluginRows() []row {
 		case !ticked:
 			st = m.untickedStatus(k, installed, "in helm, not in config")
 		case installed:
-			st = cell{text: "✓ installed", tone: toneOK}
+			st = cell{text: "installed", tone: toneOK, mark: markOK}
 		default:
-			st = cell{text: "not installed", tone: toneText}
+			st = cell{text: "not installed", tone: toneText, mark: markAdd}
 		}
 		urlCell := cell{text: url, tone: toneDim}
 		if url == "" {
@@ -519,11 +596,7 @@ func (m Model) notes(tab int, rows []row, w int) []string {
 		case !m.krewIdxDone:
 			add(s.dim, m.spin.View()+" loading the krew index...")
 		}
-		if len(rows) == 0 && len(out) == 0 && st != nil {
-			add(s.dim, "no krew plugins")
-		}
 	case tabRepos, tabPlugins:
-		what := map[int]string{tabRepos: "repos", tabPlugins: "plugins"}[tab]
 		_, wantHelm := m.draft.CLIs["helm"]
 		switch {
 		case st == nil:
@@ -531,9 +604,6 @@ func (m Model) notes(tab int, rows []row, w int) []string {
 			add(s.err, "helm: "+oneLine(st.HelmErr.Error()))
 		case !st.HaveHelm && wantHelm && len(m.stale) == 0:
 			add(s.warn, "helm not installed; it will be installed when you apply")
-		}
-		if len(rows) == 0 && (st == nil || st.HelmErr == nil) {
-			add(s.dim, "no helm "+what+" yet; press a to add one")
 		}
 	case tabHealth:
 		out = append(out, m.healthNotes(w)...)
@@ -543,8 +613,7 @@ func (m Model) notes(tab int, rows []row, w int) []string {
 
 // note wraps a message to the body, at most three lines, indented.
 func (m Model) note(style lipgloss.Style, text string) []string {
-	_, body := m.frame()
-	return noteLines(style, text, body.w)
+	return noteLines(style, text, m.inner().w)
 }
 
 // noteLines wraps a message to width w, at most three lines, indented.
@@ -597,10 +666,11 @@ func pad(s string, w int) string {
 	return s
 }
 
-// Row geometry: a space, the cursor bar, the marker and a space before the
-// name; the name column has one cell more for the changed mark.
+// Row geometry: the cursor bar, the status glyph, a space, the tick marker
+// and a space before the name; the name column has one cell more for the
+// changed mark.
 const (
-	gutter  = 4
+	gutter  = 5
 	colGap  = 2
 	nameMax = 24
 )
@@ -666,9 +736,16 @@ func (m Model) titlesLine(tab int, nameW int, widths []int) string {
 	return m.sty.faint.Render(strings.TrimRight(b.String(), " "))
 }
 
-// sectionLine is a group header: its title and how many rows it holds.
-func (m Model) sectionLine(tab, sec, n int) string {
-	return " " + m.sty.section.Render(sectionTitle(tab, sec)) + " " + m.sty.faint.Render(fmt.Sprint(n))
+// sectionLine is a group header w cells wide: its title, how many rows it
+// holds, and a rule to the edge.
+func (m Model) sectionLine(tab, sec, n, w int) string {
+	return m.ruleTitle(1, m.sty.section.Render(sectionTitle(tab, sec))+" "+m.sty.faint.Render(fmt.Sprint(n)), w)
+}
+
+// ruleTitle is a styled title indent cells in, then a rule to w cells.
+func (m Model) ruleTitle(indent int, title string, w int) string {
+	head := strings.Repeat(" ", indent) + title + " "
+	return head + m.sty.rule.Render(strings.Repeat("─", max(0, w-lipgloss.Width(head))))
 }
 
 // painter builds one line from styled pieces, laying the selection
@@ -676,7 +753,7 @@ func (m Model) sectionLine(tab, sec, n int) string {
 type painter struct {
 	b   strings.Builder
 	sel bool
-	bg  lipgloss.Style
+	sty styles
 	w   int
 }
 
@@ -690,10 +767,21 @@ func (p *painter) add(st lipgloss.Style, text string) {
 		return
 	}
 	if p.sel {
-		st = st.Background(p.bg.GetBackground())
+		st = p.sty.onSel(st)
 	}
 	p.b.WriteString(st.Render(text))
 	p.w += lipgloss.Width(text)
+}
+
+// bar adds the cursor bar of a selected line; where the selection is
+// reversed it stays as drawn, a half block beside the reversed row.
+func (p *painter) bar(st lipgloss.Style) {
+	if p.sty.th.reverseSel {
+		p.b.WriteString(st.Render("▌"))
+		p.w++
+		return
+	}
+	p.add(st, "▌")
 }
 
 // line pads to w (in the background when selected) and returns the line.
@@ -741,16 +829,25 @@ func (m Model) changed(k itemKey) bool {
 // their columns.
 func (m Model) renderRow(r row, selected bool, nameW int, widths []int, w int) string {
 	s := m.sty
-	p := &painter{sel: selected, bg: s.selected}
-	p.add(s.text, " ")
+	p := &painter{sel: selected, sty: s}
 	if selected {
-		p.add(s.cursorBar, "▌")
+		p.bar(s.cursorBar)
 	} else {
 		p.add(s.text, " ")
 	}
+	if g := r.statusGlyph(); g.text != "" {
+		st := s.tone(g.tone)
+		if g.tone != toneFaint && g.tone != toneDim {
+			st = st.Bold(true)
+		}
+		p.add(st, g.text)
+	} else {
+		p.add(s.text, " ")
+	}
+	p.add(s.text, " ")
 	switch {
-	case r.glyph.text != "":
-		p.add(s.tone(r.glyph.tone).Bold(true), r.glyph.text)
+	case r.key.kind == kindCheck || r.key.kind == kindCron:
+		p.add(s.text, " ") // checks are not ticked
 	case m.removing(r.key):
 		p.add(s.err.Bold(true), "✗")
 	case r.ticked:
@@ -774,6 +871,14 @@ func (m Model) renderRow(r row, selected bool, nameW int, widths []int, w int) s
 		used++
 	}
 	p.add(s.text, strings.Repeat(" ", max(0, nameW+1-used)))
+	if r.span.text != "" {
+		p.add(s.text, strings.Repeat(" ", colGap))
+		p.add(s.tone(r.span.tone), truncate(r.span.text, max(0, w-p.w)))
+		if !selected {
+			return p.b.String()
+		}
+		return p.line(w)
+	}
 	for i, c := range r.cells {
 		cw := widths[i]
 		if cw == 0 {

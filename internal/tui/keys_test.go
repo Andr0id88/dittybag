@@ -521,7 +521,7 @@ func TestHelpListsNewKeys(t *testing.T) {
 		t.Fatalf("help scrolls at 80x24:\n%s", plain(view(m)))
 	}
 	v := plain(view(m))
-	for _, want := range []string{"ctrl+z", "ctrl+y", "A N", "u U", "enter v", " o ", " c ", " w ", "mouse"} {
+	for _, want := range []string{"ctrl+z", "ctrl+y", "A N", "u U", "enter v", " o ", " c ", " w ", "mouse", " T "} {
 		if !strings.Contains(v, want) {
 			t.Fatalf("help missing %q:\n%s", want, v)
 		}
@@ -534,7 +534,7 @@ func TestHelpListsNewKeys(t *testing.T) {
 func TestPinnedStatuses(t *testing.T) {
 	d, st := helmState(t, pinned(t, "3.19.0"))
 	m := newTestModel(t, d, st)
-	if c := rowCells(t, m, "helm")[2]; c.text != "pinned · 3.20.1 available" || c.tone != toneAccent {
+	if c := rowCells(t, m, "helm")[2]; c.text != "pinned · 3.20.1 available" || c.tone != toneWarn || c.mark != markUpdate {
 		t.Fatalf("newer in major: %q tone %v", c.text, c.tone)
 	}
 	if v := plain(view(m)); strings.Contains(strings.Split(v, "\n")[0], "update") {
@@ -543,7 +543,7 @@ func TestPinnedStatuses(t *testing.T) {
 	hs := st.CLIs["helm"]
 	hs.Available = []version.V{mustV(t, "4.0.0"), mustV(t, "3.19.0")}
 	st.CLIs["helm"] = hs
-	if c := rowCells(t, newTestModel(t, d, st), "helm")[2]; c.text != "✓ pinned" || c.tone != toneOK {
+	if c := rowCells(t, newTestModel(t, d, st), "helm")[2]; c.text != "pinned" || c.tone != toneOK || c.mark != markOK {
 		t.Fatalf("newest in major: %q tone %v", c.text, c.tone)
 	}
 	hs.Available, hs.AvailableErr = nil, errors.New("rate limited")

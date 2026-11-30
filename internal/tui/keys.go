@@ -342,7 +342,7 @@ func (m Model) wheel(msg tea.MouseWheelMsg) (tea.Model, tea.Cmd) {
 		m.scroll()
 	case modeHelp:
 		l := m.layout()
-		n := len(m.helpLines(l.list.w)) - l.list.h
+		n := len(m.helpLines(l.list.w)) - m.pageHeight()
 		m.helpOff = max(0, min(n, m.helpOff+d))
 	case modePicker:
 		m.pick.cursor += d
@@ -352,7 +352,7 @@ func (m Model) wheel(msg tea.MouseWheelMsg) (tea.Model, tea.Cmd) {
 	case modeCron:
 		m.scrollBy(d, len(m.cronScreen()))
 	case modeTakeover:
-		m.tk.offset = max(0, min(m.tk.offset+d, len(m.takeoverLines())-m.bodyHeight()))
+		m.tk.offset = max(0, min(m.tk.offset+d, len(m.takeoverLines())-m.pageHeight()))
 	case modeResult:
 		m.scrollBy(d, len(m.resultLines()))
 	case modeApplying:
@@ -388,7 +388,7 @@ func (m Model) click(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 	if msg.X < rs.x || msg.X >= rs.x+rs.w || msg.Y < rs.y || msg.Y >= rs.y+rs.h {
 		return m, nil
 	}
-	ents := entries(m.tab, m.visibleRows())
+	ents := m.entries(m.visibleRows())
 	from, to := window(ents, m.offset[m.tab], rs.h)
 	i := from + msg.Y - rs.y
 	if i >= to || ents[i].row < 0 {
@@ -406,6 +406,7 @@ func (m Model) click(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// markerX is the column of the tick marker within a row (after a space and
-// the cursor bar).
-const markerX = 2
+// markerX is the column of the tick marker within a row: after the cursor
+// bar, the status glyph and a space. A click there, or on the space either
+// side, toggles; a click on the glyph only selects.
+const markerX = 3

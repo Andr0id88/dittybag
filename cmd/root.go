@@ -45,6 +45,7 @@ func newRootCmd(v BuildInfo) *cobra.Command {
 		RunE:          func(cmd *cobra.Command, _ []string) error { return runTUI(cmd, v) },
 	}
 	root.Flags().Bool("no-mouse", false, "leave the mouse to the terminal (also DITTYBAG_NO_MOUSE=1), so text can be selected as usual")
+	root.Flags().String("theme", "", "colour theme: dittybag, terminal (the terminal's 16 colours) or mono (also DITTYBAG_THEME; NO_COLOR forces mono; T switches)")
 	root.AddCommand(newVersionCmd(v), newSyncCmd(), newDoctorCmd(), newCleanupCmd(), newCronCmd(), newTakeoverCmd(), newSelfUpdateCmd(v),
 		newUseCmd(os.Getenv), newInstallCmd(os.Getenv), newRemoveCmd(os.Getenv), newListCmd(os.Getenv), newOutdatedCmd(os.Getenv))
 	return root

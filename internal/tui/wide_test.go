@@ -106,7 +106,7 @@ func TestFrameMarginAtTheCap(t *testing.T) {
 func TestDetailsPaneAdjacentWhenWide(t *testing.T) {
 	m := resize(t, wideModel(t), 330, 80)
 	l := m.layout()
-	if l.details.w == 0 || l.details.x != l.list.x+l.list.w+1 || l.details.x+l.details.w != maxFrameWidth-1 {
+	if l.details.w == 0 || l.details.x != l.list.x+l.list.w+2 || l.details.x+l.details.w != maxFrameWidth-1 {
 		t.Fatalf("layout list %+v details %+v", l.list, l.details)
 	}
 	lines := strings.Split(plain(view(m)), "\n")

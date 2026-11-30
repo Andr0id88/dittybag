@@ -78,7 +78,7 @@ func (m Model) detailsLines(w int) []string {
 		field("version", s.text, r.cells[0].text)
 		status(r.cells[1])
 	}
-	return out
+	return append(out, m.keyLines(r, w)...)
 }
 
 func (m Model) cliDetails(r row, w int, field func(string, lipgloss.Style, string), status func(cell), out *[]string) {
@@ -93,22 +93,12 @@ func (m Model) cliDetails(r row, w int, field func(string, lipgloss.Style, strin
 	} else {
 		field("policy", s.faint, "not managed")
 	}
-	status(r.cells[2])
-	managed := cs.Active != nil || len(cs.Installed) > 0
-	if cs.Active != nil {
-		field("active", s.text, cs.Active.String())
-	} else if managed {
-		field("active", s.warn, "none")
+	if r.span.text != "" {
+		field("status", s.faint, notInstalled)
+	} else {
+		status(r.cells[2])
 	}
-	var others []string
-	vs := slices.Clone(cs.Installed)
-	version.Sort(vs)
-	for _, v := range vs {
-		if cs.Active == nil || v != *cs.Active {
-			others = append(others, v.String())
-		}
-	}
-	field("also have", s.dim, strings.Join(others, ", "))
+	*out = append(*out, m.versionLines(r.name, cs, w)...)
 	if ticked && m.st != nil && cs.Err == nil {
 		if target, _, ok := pol.Resolve(cs.Available, cs.Current()); ok {
 			switch {
@@ -131,7 +121,7 @@ func (m Model) cliDetails(r row, w int, field func(string, lipgloss.Style, strin
 	}
 	if cs.System != nil {
 		head := "on this system:"
-		if managed || ticked {
+		if cs.Active != nil || len(cs.Installed) > 0 || ticked {
 			head = "also on this system:"
 		}
 		*out = append(*out, s.label.Render(head))
@@ -142,6 +132,130 @@ func (m Model) cliDetails(r row, w int, field func(string, lipgloss.Style, strin
 	if t, ok := m.d.Catalog.Get(r.name); ok {
 		field("homepage", s.dim, t.Homepage)
 	}
+}
+
+// maxNewest is how many releases that are not installed the details pane
+// lists.
+const maxNewest = 5
+
+// versionLines is the details pane's versions list for a CLI: the active
+// version marked ●, the other installed ones ○, newest first, then the
+// newest releases that are not installed. Everything comes from the state:
+// the TUI's Observe looks pinned tools up too, and nothing is fetched here.
+func (m Model) versionLines(name string, cs plan.CLIState, w int) []string {
+	s := m.sty
+	var items []string
+	if cs.Active != nil {
+		items = append(items, s.accentBold.Render("●")+" "+s.text.Render(cs.Active.String())+"  "+s.dim.Render("active"))
+	}
+	inst := slices.Clone(cs.Installed)
+	version.Sort(inst) // newest first
+	for _, v := range inst {
+		if cs.Active == nil || v != *cs.Active {
+			items = append(items, s.faint.Render("○")+" "+s.dim.Render(v.String()))
+		}
+	}
+	if cs.Active == nil && len(inst) > 0 {
+		items = append(items, s.warn.Render("none active"))
+	}
+	var out []string
+	label := func(i int, l string) string {
+		if i == 0 {
+			return s.label.Render(pad(l, labelW))
+		}
+		return strings.Repeat(" ", labelW)
+	}
+	if len(items) == 0 {
+		items = []string{s.faint.Render("none installed")}
+	}
+	for i, it := range items {
+		out = append(out, label(i, "versions")+it)
+	}
+	showPre := m.pick.tool == name && m.pick.showPre
+	av := slices.Clone(cs.Available)
+	version.Sort(av)
+	var newest []string
+	for _, v := range av {
+		if len(newest) == maxNewest {
+			break
+		}
+		if slices.Contains(cs.Installed, v) || (v.IsPre() && !showPre) {
+			continue
+		}
+		newest = append(newest, v.String())
+	}
+	if len(newest) == 0 {
+		return out
+	}
+	// The releases side by side, wrapped under the label.
+	lines := strings.Split(lipgloss.Wrap(strings.Join(newest, "  "), max(1, w-labelW), " "), "\n")
+	for i, l := range lines {
+		out = append(out, label(i, "available")+s.dim.Render(strings.TrimSpace(l)))
+	}
+	return out
+}
+
+// detailKeys are the keys that act on the row, for the pane's keys block:
+// at most four, most useful first.
+func (m Model) detailKeys(r row) []keyItem {
+	var out []keyItem
+	switch r.key.kind {
+	case kindCheck, kindCron:
+		return nil // the Health pane names its keys in its hints
+	}
+	if r.ticked {
+		out = append(out, keyItem{"space", "untick", false})
+	} else {
+		out = append(out, keyItem{"space", "tick", false})
+	}
+	if r.key.kind == kindCLI {
+		out = append(out, keyItem{"enter", "pick a version", false})
+		if r.ticked {
+			out = append(out, keyItem{"p", "change policy", false})
+		}
+		if m.bump(r.name).changed {
+			out = append(out, keyItem{"u", "update in major", false})
+		}
+	}
+	if m.rowURL(r) != "" {
+		out = append(out, keyItem{"o", "open web page", false})
+	}
+	out = append(out, keyItem{"c", "copy " + copyWhat(r), false})
+	return out[:min(4, len(out))]
+}
+
+// copyWhat names what c copies for a row.
+func copyWhat(r row) string {
+	switch r.key.kind {
+	case kindCLI:
+		return "path"
+	case kindRepo, kindPlugin:
+		return "URL"
+	}
+	return "name"
+}
+
+// keyLines is the pane's keys block in w cells.
+func (m Model) keyLines(r row, w int) []string {
+	keys := m.detailKeys(r)
+	if len(keys) == 0 {
+		return nil
+	}
+	kw := 0
+	for _, k := range keys {
+		kw = max(kw, lipgloss.Width(k.key))
+	}
+	out := []string{""}
+	for i, k := range keys {
+		lead := strings.Repeat(" ", labelW)
+		if i == 0 {
+			lead = m.sty.label.Render(pad("keys", labelW))
+		}
+		// Labels line up after the widest key.
+		gap := strings.Repeat(" ", 1+kw-lipgloss.Width(k.key))
+		out = append(out, lead+m.sty.keyBadge(k.key, false)+gap+m.sty.dim.Render(truncate(k.label, max(1, w-labelW-kw-3))))
+	}
+	return out
 }
 
 // detailField is one labelled value of the details pane in w cells: beside

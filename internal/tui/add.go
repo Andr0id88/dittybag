@@ -22,7 +22,7 @@ type addForm struct {
 
 func (f *addForm) setStyles(s styles) {
 	for i := range f.fields {
-		f.fields[i].SetStyles(textinput.DefaultStyles(s.dark))
+		f.fields[i].SetStyles(s.inputStyles())
 	}
 }
 
@@ -50,9 +50,9 @@ func newField(placeholder string) textinput.Model {
 
 // dialogWidth is the add dialog's box width, inside the panel.
 func (m Model) dialogWidth() int {
-	_, body := m.frame()
+	body := m.inner()
 	if m.wide() {
-		body.w -= detailsWidth(m.width) + 1
+		body.w -= detailsWidth(m.width) + 2
 	}
 	return max(20, min(72, body.w-4))
 }

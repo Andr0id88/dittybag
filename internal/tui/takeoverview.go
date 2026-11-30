@@ -79,7 +79,7 @@ func (m Model) gotTakeover(msg takeoverMsg) (tea.Model, tea.Cmd) {
 // updateTakeover scrolls, copies or leaves the takeover screen.
 func (m Model) updateTakeover(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	n := len(m.takeoverLines())
-	h := m.bodyHeight()
+	h := m.pageHeight()
 	switch k := msg.String(); k {
 	case "esc", "q", "backspace":
 		m.tk.stop()
@@ -110,8 +110,7 @@ func (m Model) updateTakeover(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // wrap on screen only; c copies them as printed.
 func (m Model) takeoverLines() []string {
 	s := m.sty
-	_, body := m.frame()
-	w := body.w
+	w := m.inner().w
 	out := []string{"  " + s.bold.Render("Remove the old copies"), ""}
 	switch {
 	case m.tk.loading:
