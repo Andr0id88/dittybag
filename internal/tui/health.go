@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -131,6 +132,39 @@ func (m Model) gotDoctor(msg doctorMsg) (tea.Model, tea.Cmd) {
 	restore()
 	m.scroll()
 	return m, nil
+}
+
+// healthDelay is how long the Health tab must stay open before the first
+// cluster run starts: tabbing past it asks nothing.
+const healthDelay = 500 * time.Millisecond
+
+// healthDwellMsg says the Health tab may have been open for healthDelay.
+type healthDwellMsg struct{ seq int }
+
+// awaitHealth starts the timer of the first cluster run when the Health
+// tab became the active one, and drops it when the tab is left. It runs
+// after every update.
+func (m *Model) awaitHealth() tea.Cmd {
+	if m.tab != tabHealth || m.health.clusterAsked || m.d.Doctor == nil {
+		m.healthWait = 0
+		return nil
+	}
+	if m.healthWait != 0 {
+		return nil // already waiting
+	}
+	m.healthSeq++
+	seq := m.healthSeq
+	m.healthWait = seq
+	return tea.Tick(m.healthDelay, func(time.Time) tea.Msg { return healthDwellMsg{seq} })
+}
+
+// gotDwell starts the first cluster run once Health stayed open.
+func (m Model) gotDwell(msg healthDwellMsg) (tea.Model, tea.Cmd) {
+	if msg.seq != m.healthWait || m.tab != tabHealth || m.health.clusterAsked {
+		return m, nil // the tab was left, or r already asked
+	}
+	m.healthWait = 0
+	return m.runDoctor(true)
 }
 
 // recheck is r: on the Health tab every check, local and cluster;

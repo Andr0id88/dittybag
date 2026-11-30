@@ -41,7 +41,8 @@ type Deps struct {
 	// Apply runs a plan under the sync lock. The error is apply.ErrLocked or
 	// a setup failure; per-action failures are in the Result. Call it only
 	// after SaveConfig: it resolves helm and krew from the last saved config.
-	Apply      func(ctx context.Context, p plan.Plan, progress func(plan.Action, error)) (apply.Result, error)
+	// on receives Apply's events, one at a time.
+	Apply      func(ctx context.Context, p plan.Plan, on func(apply.Event)) (apply.Result, error)
 	SaveConfig func(*config.Config) error
 	LastSync   func() (*apply.Summary, error)
 	// Versions fetches a tool's releases for the version picker when
@@ -204,6 +205,15 @@ type Model struct {
 	status string
 	tone   tone
 
+	runSeq int // the last run's id
+	// healthDelay is how long the Health tab must stay open before its
+	// first cluster run starts; healthWait is the pending timer's seq, 0
+	// when none waits.
+	healthDelay time.Duration
+	healthWait  int
+	healthSeq   int
+	frameEvery  time.Duration // how often the applying screen takes in progress
+
 	width, height int
 	spin          spinner.Model
 	sty           styles
@@ -225,8 +235,10 @@ func New(d Deps) Model {
 		stash:    stash{clis: map[string]config.Policy{}, repos: map[string]string{}, plugins: map[string]string{}},
 		loading:  true,
 		width:    80, height: 24,
-		sty:  newStyles(true),
-		spin: spinner.New(spinner.WithSpinner(spinner.MiniDot)),
+		frameEvery:  frameEvery,
+		healthDelay: healthDelay,
+		sty:         newStyles(true),
+		spin:        spinner.New(spinner.WithSpinner(spinner.MiniDot)),
 	}
 	if d.Context != nil {
 		m.ctx = d.Context
@@ -426,10 +438,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.rowsOK = false
 	nm, cmd := m.update(msg)
 	out := nm.(Model)
-	if out.tab == tabHealth && !out.health.clusterAsked && out.d.Doctor != nil {
-		// The first visit to Health asks the cluster; nothing else does.
-		var c tea.Cmd
-		out, c = out.runDoctor(true)
+	if c := out.awaitHealth(); c != nil {
 		cmd = tea.Batch(cmd, c)
 	}
 	out.cacheRows()
@@ -515,9 +524,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.gotVersions(msg)
 	case savedMsg:
 		return m.gotSaved(msg)
-	case progressMsg:
-		m.run.lines = append(m.run.lines, msg)
-		return m, m.waitRun()
+	case runEventMsg:
+		return m.gotEvent(msg)
+	case applyFrameMsg:
+		return m.gotFrame(msg)
 	case applyDoneMsg:
 		return m.applyDone(msg)
 	case writtenMsg:
@@ -542,6 +552,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case doctorMsg:
 		return m.gotDoctor(msg)
+	case healthDwellMsg:
+		return m.gotDwell(msg)
 	case cronDoneMsg:
 		return m.gotCronDone(msg)
 	case takeoverMsg:
@@ -561,7 +573,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case spinner.TickMsg:
-		if !m.loading && m.krewIdxDone && !m.pick.loading && !m.health.loading() && !m.tk.loading {
+		if !m.loading && m.krewIdxDone && !m.pick.loading && !m.health.loading() && !m.tk.loading && m.mode != modeApplying {
 			return m, nil
 		}
 		var cmd tea.Cmd
@@ -576,7 +588,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		switch m.mode {
 		case modeApplying:
-			return m, nil
+			return m.updateApplying(msg)
 		case modePicker:
 			return m.updatePicker(msg)
 		case modeConfirm:

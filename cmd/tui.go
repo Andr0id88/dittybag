@@ -300,19 +300,13 @@ func tuiDepsEnv(ctx context.Context, d *Deps, firstRun bool, adopted []string, g
 			}
 			return k.Index(ctx)
 		},
-		Apply: func(ctx context.Context, p plan.Plan, progress func(plan.Action, error)) (apply.Result, error) {
+		Apply: func(ctx context.Context, p plan.Plan, on func(apply.Event)) (apply.Result, error) {
 			unlock, err := apply.Lock(d.Paths)
 			if err != nil {
 				return apply.Result{}, err
 			}
 			defer unlock()
-			dd := cur()
-			// The TUI still prints finished actions only.
-			return apply.Execute(ctx, dd.applyEnv(), p, func(e apply.Event) {
-				if e.Kind == apply.Finished && progress != nil {
-					progress(e.Action, e.Err)
-				}
-			}), nil
+			return apply.Execute(ctx, cur().applyEnv(), p, on), nil
 		},
 		SaveConfig: func(cfg *config.Config) error {
 			if err := config.Save(d.Paths.ConfigFile(), cfg); err != nil {

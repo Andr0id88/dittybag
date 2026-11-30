@@ -316,6 +316,8 @@ func (m Model) wheel(msg tea.MouseWheelMsg) (tea.Model, tea.Cmd) {
 		m.tk.offset = max(0, min(m.tk.offset+d, len(m.takeoverLines())-m.bodyHeight()))
 	case modeResult:
 		m.scrollBy(d, len(m.resultLines()))
+	case modeApplying:
+		m.scrollApplying(d)
 	}
 	return m, nil
 }

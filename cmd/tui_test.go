@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -62,10 +63,17 @@ func TestTUIDepsApply(t *testing.T) {
 		{Kind: plan.InstallCLI, Name: "k9s", To: "0.50.6"},
 		{Kind: plan.SwitchCLI, Name: "k9s", To: "0.50.6"},
 	}}
-	var seen []plan.Action
-	res, err := td.Apply(context.Background(), p, func(a plan.Action, _ error) { seen = append(seen, a) })
-	if err != nil || len(res.Failed) != 0 || len(res.Done) != 2 || len(seen) != 2 {
-		t.Fatalf("res = %+v, err = %v, progress = %v", res, err, seen)
+	var seen []string
+	res, err := td.Apply(context.Background(), p, func(e apply.Event) {
+		seen = append(seen, fmt.Sprint(e.Kind, " ", e.Step, " ", e.Action.Kind))
+	})
+	// Every event reaches the TUI, not only the finished actions.
+	want := []string{
+		fmt.Sprint(apply.Started, " 0 ", plan.InstallCLI), fmt.Sprint(apply.Finished, " 0 ", plan.InstallCLI),
+		fmt.Sprint(apply.Started, " 1 ", plan.SwitchCLI), fmt.Sprint(apply.Finished, " 1 ", plan.SwitchCLI),
+	}
+	if err != nil || len(res.Failed) != 0 || len(res.Done) != 2 || fmt.Sprint(seen) != fmt.Sprint(want) {
+		t.Fatalf("res = %+v, err = %v, events = %v", res, err, seen)
 	}
 	// The lock is released afterwards.
 	unlock, err := apply.Lock(d.Paths)
@@ -85,7 +93,7 @@ func TestTUIDepsApplyLocked(t *testing.T) {
 	called := false
 	_, err = tuiDeps(context.Background(), d, false, nil).Apply(context.Background(),
 		plan.Plan{Actions: []plan.Action{{Kind: plan.InstallCLI, Name: "k9s", To: "0.50.6"}}},
-		func(plan.Action, error) { called = true })
+		func(apply.Event) { called = true })
 	if !errors.Is(err, apply.ErrLocked) || called {
 		t.Fatalf("err = %v, progress called = %v", err, called)
 	}

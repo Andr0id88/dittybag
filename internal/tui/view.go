@@ -674,10 +674,17 @@ func (m Model) keyItems() []keyItem {
 		}
 		return []keyItem{{"y", verb, true}, {"n", "back", false}, {"j/k", "scroll", false}}
 	case modeApplying:
+		out := []keyItem{{"ctrl+c", "cancel", false}}
 		if m.run.cancelled {
-			return []keyItem{{"ctrl+c", "quit now", false}}
+			out = []keyItem{{"ctrl+c", "quit now", false}}
 		}
-		return []keyItem{{"ctrl+c", "cancel", false}}
+		if m.run.ch != nil && m.applyScrolls() {
+			out = append(out, keyItem{"j/k", "scroll", false})
+			if !m.run.follow {
+				out = append(out, keyItem{"G", "follow", false})
+			}
+		}
+		return out
 	case modeResult:
 		if m.run.saveErr != nil {
 			return []keyItem{{"enter", "back", false}}

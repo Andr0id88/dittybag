@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -45,6 +46,9 @@ func newTestModel(t *testing.T, d Deps, st plan.State) Model {
 		d.Catalog = testCatalog(t)
 	}
 	m := New(d)
+	// The real timers are checked in TestHealthDebounce and
+	// TestProgressCoalesced; here they only slow the flows down.
+	m.healthDelay, m.frameEvery = time.Millisecond, time.Millisecond
 	m = update(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 	return update(t, m, stateMsg{st: st})
 }
@@ -76,6 +80,8 @@ func key(s string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyDown}
 	case "up":
 		return tea.KeyPressMsg{Code: tea.KeyUp}
+	case "end":
+		return tea.KeyPressMsg{Code: tea.KeyEnd}
 	case "ctrl+c":
 		return tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
 	case "ctrl+p":

@@ -3,8 +3,10 @@ package apply
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -246,5 +248,100 @@ func TestSummaryRoundTrip(t *testing.T) {
 	}
 	if !got.At.Equal(want.At) || got.Changes != 2 || got.Failures != 1 || len(got.Errors) != 1 || got.Errors[0] != "k9s: boom" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// Every action that has its turn ends in exactly one terminal event, in plan
+// order: Finished for a change or a failure, Unchanged for a refresh that
+// changed nothing. Result and the Finished events stay as before.
+func TestEveryActionEndsInATerminalEvent(t *testing.T) {
+	env := testEnv(t, &fakeSource{})
+	f := &runner.Fake{Results: map[string]runner.Result{
+		"kubectl krew update":                     {},
+		"kubectl krew list":                       {Stdout: "ctx v0.9.4\n"},
+		"kubectl krew upgrade":                    {},
+		"helm repo update":                        {},
+		"helm plugin update diff":                 {},
+		"helm repo add a http://a --force-update": {},
+	}}
+	env.Krew = &krew.Krew{R: f, Root: env.Store.P.KrewRoot, Kubectl: "/b/kubectl"}
+	env.Helm = &helm.Helm{R: f, Bin: "/b/helm"}
+	p := plan.Plan{Actions: []plan.Action{
+		{Kind: plan.InstallCLI, Name: "yq", To: "4.44.1"},
+		{Kind: plan.SwitchCLI, Name: "yq", To: "4.44.1"},
+		{Kind: plan.KrewUpdateIndex},
+		{Kind: plan.KrewUpgradeAll},
+		{Kind: plan.HelmRepoAdd, Name: "a", Detail: "http://a"},
+		{Kind: plan.HelmRepoUpdate},
+		{Kind: plan.HelmPluginUpdate, Name: "diff"},
+	}}
+	var terminal []int
+	var finished int
+	res := Execute(context.Background(), env, p, func(e Event) {
+		if e.Step < 0 || e.Step >= len(p.Actions) {
+			t.Errorf("event %v: step %d out of range", e.Kind, e.Step)
+			return
+		}
+		if e.Kind == Started || e.Kind == Progress {
+			if p.Actions[e.Step] != e.Action {
+				t.Errorf("step %d is %v, event names %v", e.Step, p.Actions[e.Step], e.Action)
+			}
+			return
+		}
+		if e.Kind == Finished {
+			finished++
+		}
+		terminal = append(terminal, e.Step)
+	})
+	want := []int{0, 1, 2, 3, 4, 5, 6}
+	if !reflect.DeepEqual(terminal, want) {
+		t.Fatalf("terminal steps %v, want %v", terminal, want)
+	}
+	if len(res.Failed) != 0 || len(res.Done) != 3 || finished != 3 {
+		t.Fatalf("result changed: %+v, %d finished", res, finished)
+	}
+}
+
+// A krew upgrade that changed plugins reports each change on its own step;
+// one that changed nothing ends Unchanged.
+func TestUpgradeChangesShareTheirStep(t *testing.T) {
+	env := testEnv(t, &fakeSource{})
+	root := env.Store.P.KrewRoot
+	receipt := func(name, ver string) {
+		if err := os.MkdirAll(filepath.Join(root, "receipts"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "receipts", name+".yaml"), []byte("spec:\n  version: "+ver+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	receipt("ctx", "v0.9.4")
+	receipt("ns", "v0.9.5")
+	f := &runner.Fake{
+		Results: map[string]runner.Result{"kubectl krew list": {Stdout: "ctx\nns\n"}, "kubectl krew upgrade": {}, "kubectl krew update": {}},
+		OnRun: func(_ []string, _ string, args []string) {
+			if len(args) > 1 && args[1] == "upgrade" {
+				receipt("ns", "v0.9.6")
+				receipt("ctx", "v0.9.5")
+			}
+		},
+	}
+	env.Krew = &krew.Krew{R: f, Root: root, Kubectl: "/b/kubectl"}
+	p := plan.Plan{Actions: []plan.Action{{Kind: plan.KrewUpdateIndex}, {Kind: plan.KrewUpgradeAll}}}
+	var got []string
+	on := func(e Event) {
+		if e.Kind == Finished || e.Kind == Unchanged {
+			got = append(got, fmt.Sprintf("%d:%v:%s", e.Step, e.Kind == Unchanged, e.Action.Name))
+		}
+	}
+	Execute(context.Background(), env, p, on)
+	if s := fmt.Sprint(got); s != "[0:true: 1:false:ctx 1:false:ns]" {
+		t.Fatalf("events %s", s)
+	}
+	got = nil
+	f.OnRun = nil
+	Execute(context.Background(), env, p, on)
+	if s := fmt.Sprint(got); s != "[0:true: 1:true:]" {
+		t.Fatalf("no change: events %s", s)
 	}
 }

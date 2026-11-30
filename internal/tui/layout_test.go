@@ -402,6 +402,16 @@ func TestHelpListsKeyGroups(t *testing.T) {
 	}
 }
 
+// startedRun ticks kubectl, applies, and has the run started without
+// running Apply.
+func startedRun(t *testing.T, m Model) Model {
+	t.Helper()
+	m = press(t, moveTo(t, m, "kubectl"), "space", "s", "y")
+	m.runSeq++
+	m.run.id, m.run.ch = m.runSeq, make(chan tea.Msg)
+	return m
+}
+
 // modeSetups put a model into each screen.
 var modeSetups = []struct {
 	name  string
@@ -417,10 +427,26 @@ var modeSetups = []struct {
 	{"quit", func(t *testing.T, m Model) Model { return press(t, moveTo(t, m, "argocd"), "space", "q") }},
 	{"confirm", func(t *testing.T, m Model) Model { return press(t, moveTo(t, m, "kubectl"), "space", "s") }},
 	{"applying", func(t *testing.T, m Model) Model {
-		m = press(t, moveTo(t, m, "kubectl"), "space", "s", "y")
-		m.run.ch = make(chan tea.Msg)
-		m.run.lines = []progressMsg{{a: m.run.plan.Actions[0]}}
-		return m
+		m = startedRun(t, m)
+		return update(t, m, runEventMsg{id: m.run.id, e: apply.Event{Action: m.run.plan.Actions[0], Kind: apply.Finished}})
+	}},
+	{"applying downloading", func(t *testing.T, m Model) Model {
+		m = startedRun(t, m)
+		return update(t, m, applyFrameMsg{id: m.run.id, progress: []apply.Event{
+			{Action: m.run.plan.Actions[0], Kind: apply.Progress, Done: 123_456_789, Total: 987_654_321},
+		}})
+	}},
+	{"applying failed", func(t *testing.T, m Model) Model {
+		m = startedRun(t, m)
+		err := errors.New(strings.Repeat("checksum mismatch on a very long download URL ", 5))
+		return update(t, m, runEventMsg{id: m.run.id, e: apply.Event{Action: m.run.plan.Actions[0], Kind: apply.Finished, Err: err}})
+	}},
+	{"applying cancelled", func(t *testing.T, m Model) Model {
+		m = startedRun(t, m)
+		m = update(t, m, applyFrameMsg{id: m.run.id, progress: []apply.Event{
+			{Action: m.run.plan.Actions[0], Kind: apply.Progress, Done: 1_000, Total: -1},
+		}})
+		return update(t, m, key("ctrl+c"))
 	}},
 	{"result", func(t *testing.T, m Model) Model {
 		m = press(t, moveTo(t, m, "kubectl"), "space", "s", "y")

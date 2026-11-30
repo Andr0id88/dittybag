@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -18,10 +19,6 @@ type (
 		cfg *config.Config
 		err error
 	}
-	progressMsg struct {
-		a   plan.Action
-		err error
-	}
 	applyDoneMsg struct {
 		res      apply.Result
 		err      error
@@ -33,16 +30,31 @@ type (
 type run struct {
 	plan      plan.Plan
 	offset    int // confirm and result scroll
+	id        int // tells this run's messages from an older run's
 	ch        chan tea.Msg
+	buf       *progressBuf // Progress events waiting for the next frame
 	cancel    context.CancelFunc
 	cancelled bool
 	skipped   bool          // cancelled while saving: Apply never ran
 	removals  plan.Removals // what the plan was asked to remove
-	lines     []progressMsg
 	saveErr   error
 	err       error // setup failure from Apply
 	res       apply.Result
 	takeover  hint // what `dittybag takeover` would still do
+
+	// The applying screen: one step per planned action, drawn as rows.
+	steps   []step
+	rows    []applyRow
+	samples []sample // bytes downloaded per frame, for the speed
+	follow  bool     // keep the work in progress in view
+	listOff int      // the first row line when not following
+
+	started, ended time.Time // Apply's run, for the result screen
+}
+
+// newRun is the run of plan p, nothing done yet.
+func newRun(p plan.Plan, removals plan.Removals) run {
+	return run{plan: p, removals: removals, steps: make([]step, len(p.Actions)), rows: planRows(p), follow: true}
 }
 
 // hint is the takeover plan in brief.
@@ -66,7 +78,7 @@ func (m Model) startApply() (tea.Model, tea.Cmd) {
 		m.setStatus("nothing to apply", toneDim)
 		return m, nil
 	}
-	m.run = run{plan: p, removals: m.Removals()}
+	m.run = newRun(p, m.Removals())
 	m.mode = modeConfirm
 	return m, nil
 }
@@ -127,16 +139,27 @@ func (m Model) gotSaved(msg savedMsg) (tea.Model, tea.Cmd) {
 	}
 	ctx, cancel := context.WithCancel(m.ctx)
 	ch := make(chan tea.Msg, 16)
-	m.run.ch, m.run.cancel = ch, cancel
-	ap, p, tk := m.d.Apply, m.run.plan, m.d.Takeover
-	return m, func() tea.Msg {
+	m.runSeq++
+	m.run.id, m.run.ch, m.run.cancel, m.run.buf = m.runSeq, ch, cancel, &progressBuf{}
+	m.run.started = m.now()
+	ap, p, tk, id, buf := m.d.Apply, m.run.plan, m.d.Takeover, m.run.id, m.run.buf
+	// Events become messages: Progress waits in buf for the next frame,
+	// everything else goes out in order.
+	on := func(e apply.Event) {
+		if e.Kind == apply.Progress {
+			buf.put(e)
+			return
+		}
+		ch <- runEventMsg{id: id, e: e}
+	}
+	start := func() tea.Msg {
 		go func() {
 			defer cancel()
 			if ap == nil {
 				ch <- applyDoneMsg{err: errors.New("applying is not available")}
 				return
 			}
-			res, err := ap(ctx, p, func(a plan.Action, err error) { ch <- progressMsg{a: a, err: err} })
+			res, err := ap(ctx, p, on)
 			done := applyDoneMsg{res: res, err: err}
 			if err == nil && tk != nil {
 				done.takeover.copies, done.takeover.path = tk(ctx)
@@ -145,6 +168,15 @@ func (m Model) gotSaved(msg savedMsg) (tea.Model, tea.Cmd) {
 		}()
 		return <-ch
 	}
+	return m, tea.Batch(start, m.nextFrame(), m.spin.Tick)
+}
+
+// gotEvent records one event of the current run and waits for the next.
+func (m Model) gotEvent(msg runEventMsg) (tea.Model, tea.Cmd) {
+	if msg.id == m.run.id {
+		m.run.event(msg.e)
+	}
+	return m, m.waitRun()
 }
 
 // waitRun waits for the next progress line or the end of the run.
@@ -162,6 +194,7 @@ func (m Model) applyDone(msg applyDoneMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.run.res, m.run.err, m.run.takeover = msg.res, msg.err, msg.takeover
+	m.run.ended = m.now()
 	m.run.offset = 0
 	m.mode = modeResult
 	return m.runDoctor(false) // the Health tab shows the machine as it is now
@@ -401,6 +434,15 @@ func (m Model) confirmLines() []string {
 	if len(p.Actions) == 0 {
 		out = append(out, "  "+s.dim.Render("No tools change; y saves your selection."), "")
 	}
+	installs := 0
+	for _, a := range p.Actions {
+		if a.Kind == plan.InstallCLI {
+			installs++
+		}
+	}
+	if installs > 1 {
+		out = append(out, "  "+s.dim.Render(fmt.Sprintf("downloads run %d at a time", apply.DefaultParallel)), "")
+	}
 	if len(p.Notices) > 0 {
 		out = append(out, "  "+s.bold.Render("Notices"))
 		for _, n := range p.Notices {
@@ -410,35 +452,12 @@ func (m Model) confirmLines() []string {
 	return out
 }
 
-// progressLine is one finished action.
-func (m Model) progressLine(l progressMsg) []string {
-	if l.err != nil {
-		return m.note(m.sty.err, "✗ "+l.a.String()+": "+oneLine(l.err.Error()))
+// outcomeLine is one finished action on the result screen.
+func (m Model) outcomeLine(a plan.Action, err error) []string {
+	if err != nil {
+		return m.note(m.sty.err, "✗ "+a.String()+": "+oneLine(err.Error()))
 	}
-	return m.note(m.sty.ok, "✓ "+l.a.String())
-}
-
-// applyingLines shows the run so far, newest at the bottom.
-func (m Model) applyingLines() []string {
-	s := m.sty
-	n := len(m.run.plan.Actions)
-	head := "  " + s.bold.Render("Applying "+plural(n, "change", "changes"))
-	if m.run.ch == nil {
-		head = "  " + s.bold.Render("Saving your selection...")
-	}
-	var lines []string
-	for _, l := range m.run.lines {
-		lines = append(lines, m.progressLine(l)...)
-	}
-	if m.run.cancelled {
-		lines = append(lines, "  "+s.warn.Render("cancelling after the current step; ctrl+c again quits now"))
-	} else if m.run.ch != nil {
-		lines = append(lines, "  "+s.dim.Render(fmt.Sprintf("%d of %d done · ctrl+c cancels", len(m.run.lines), n)))
-	}
-	if h := m.bodyHeight() - 2; len(lines) > h {
-		lines = lines[len(lines)-max(0, h):]
-	}
-	return append([]string{head, ""}, lines...)
+	return m.note(m.sty.ok, "✓ "+a.String())
 }
 
 // resultLines is the whole result screen, before scrolling.
@@ -459,6 +478,9 @@ func (m Model) resultLines() []string {
 		out = append(out, m.note(s.err, oneLine(r.err.Error()))...)
 	default:
 		sum := fmt.Sprintf("Done: %s, %d failed", plural(len(r.res.Done), "change", "changes"), len(r.res.Failed))
+		if !r.started.IsZero() {
+			sum = "Done in " + fmtDuration(r.ended.Sub(r.started)) + sum[len("Done"):]
+		}
 		st := s.ok.Bold(true)
 		if len(r.res.Failed) > 0 || len(r.plan.Errors) > 0 {
 			st = s.warn.Bold(true)
@@ -470,10 +492,10 @@ func (m Model) resultLines() []string {
 	}
 	out = append(out, "")
 	for _, f := range r.res.Failed {
-		out = append(out, m.progressLine(progressMsg{a: f.Action, err: f.Err})...)
+		out = append(out, m.outcomeLine(f.Action, f.Err)...)
 	}
 	for _, a := range r.res.Done {
-		out = append(out, m.progressLine(progressMsg{a: a})...)
+		out = append(out, m.outcomeLine(a, nil)...)
 	}
 	if left := r.notRun(); len(left) > 0 {
 		out = append(out, "", "  "+s.warn.Bold(true).Render("Not run"))

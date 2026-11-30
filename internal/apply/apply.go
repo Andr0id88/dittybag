@@ -68,13 +68,20 @@ const (
 	Progress
 	// Finished: a visible change or a failure, as recorded in Result.
 	Finished
+	// Unchanged: the action ran and changed nothing (a krew index, helm
+	// repo or plugin refresh, or a krew upgrade with nothing newer). It is
+	// not recorded in Result.
+	Unchanged
 )
 
 // Event reports the progress of Execute. Done and Total are bytes for
 // Progress (Total is -1 when unknown); Err is set on a failed Finished.
+// Step is the index in the plan of the action the event belongs to; the
+// changes of a krew upgrade all carry the upgrade's step.
 type Event struct {
 	Action      plan.Action
 	Kind        EventKind
+	Step        int
 	Done, Total int64
 	Err         error
 }
@@ -92,7 +99,9 @@ type Event struct {
 // on, if set, receives events from one goroutine at a time: Started when an
 // action (or its download) begins, Progress while a download runs, and
 // Finished once per failed action and per visible change, in plan order.
-// No event is delivered after Execute returns.
+// An action that ran without a visible change ends with Unchanged instead,
+// at its place in the same order, so every action that had its turn ends
+// in Finished or Unchanged. No event is delivered after Execute returns.
 //
 // On cancel no new download starts, running ones abort and the first action
 // not yet run fails as interrupted; the rest are not reported. A download
@@ -108,13 +117,13 @@ func Execute(ctx context.Context, env Env, p plan.Plan, on func(Event)) Result {
 		on(e)
 	}
 	var res Result
-	report := func(a plan.Action, err error) {
+	report := func(step int, a plan.Action, err error) {
 		if err != nil {
 			res.Failed = append(res.Failed, Failure{a, err})
 		} else {
 			res.Done = append(res.Done, a)
 		}
-		emit(Event{Action: a, Kind: Finished, Err: err})
+		emit(Event{Action: a, Kind: Finished, Step: step, Err: err})
 	}
 	dl := startDownloads(ctx, env, p, emit)
 	defer dl.finish(env.Store)
@@ -123,15 +132,15 @@ func Execute(ctx context.Context, env Env, p plan.Plan, on func(Event)) Result {
 	krewDead := false
 	for i, a := range p.Actions {
 		if err := ctx.Err(); err != nil {
-			report(a, fmt.Errorf("interrupted: %w", err))
+			report(i, a, fmt.Errorf("interrupted: %w", err))
 			break
 		}
 		switch {
 		case a.Kind == plan.SwitchCLI && failedInstall[a.Name]:
-			report(a, errSkipped)
+			report(i, a, errSkipped)
 			continue
 		case isKrew(a.Kind) && krewDead:
-			report(a, errors.New("skipped: krew bootstrap failed"))
+			report(i, a, errors.New("skipped: krew bootstrap failed"))
 			continue
 		}
 		var changes []plan.Action
@@ -144,8 +153,8 @@ func Execute(ctx context.Context, env Env, p plan.Plan, on func(Event)) Result {
 				changes, err = run(ctx, env, a, nil)
 			}
 		} else {
-			emit(Event{Action: a, Kind: Started})
-			changes, err = run(ctx, env, a, progressTo(emit, a))
+			emit(Event{Action: a, Kind: Started, Step: i})
+			changes, err = run(ctx, env, a, progressTo(emit, i, a))
 		}
 		if err != nil {
 			switch a.Kind {
@@ -154,25 +163,29 @@ func Execute(ctx context.Context, env Env, p plan.Plan, on func(Event)) Result {
 			case plan.BootstrapKrew:
 				krewDead = true
 			}
-			report(a, err)
+			report(i, a, err)
 			continue
 		}
+		if len(changes) == 0 {
+			emit(Event{Action: a, Kind: Unchanged, Step: i})
+		}
 		for _, c := range changes {
-			report(c, nil)
+			report(i, c, nil)
 		}
 	}
 	return res
 }
 
-func progressTo(emit func(Event), a plan.Action) func(done, total int64) {
+func progressTo(emit func(Event), step int, a plan.Action) func(done, total int64) {
 	return func(done, total int64) {
-		emit(Event{Action: a, Kind: Progress, Done: done, Total: total})
+		emit(Event{Action: a, Kind: Progress, Step: step, Done: done, Total: total})
 	}
 }
 
 // download is an InstallCLI fetched ahead of its turn.
 type download struct {
 	a        plan.Action
+	step     int
 	t        catalog.Tool
 	v        version.V
 	done     chan struct{}
@@ -216,7 +229,7 @@ func startDownloads(ctx context.Context, env Env, p plan.Plan, emit func(Event))
 			continue
 		}
 		seen[a.Name+" "+a.To] = true
-		d := &download{a: a, t: t, v: v, done: make(chan struct{})}
+		d := &download{a: a, step: i, t: t, v: v, done: make(chan struct{})}
 		dl.byAction[i] = d
 		dl.list = append(dl.list, d)
 	}
@@ -242,8 +255,8 @@ func startDownloads(ctx context.Context, env Env, p plan.Plan, emit func(Event))
 			go func() {
 				defer dl.wg.Done()
 				defer func() { <-sem }()
-				emit(Event{Action: d.a, Kind: Started})
-				d.err = env.Store.Download(ctx, env.Source, d.t, d.v, env.Target, progressTo(emit, d.a))
+				emit(Event{Action: d.a, Kind: Started, Step: d.step})
+				d.err = env.Store.Download(ctx, env.Source, d.t, d.v, env.Target, progressTo(emit, d.step, d.a))
 				close(d.done)
 			}()
 		}

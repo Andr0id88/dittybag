@@ -45,6 +45,17 @@ func drive(t *testing.T, m Model, cmd tea.Cmd) Model {
 	return m
 }
 
+// runStart is the command that starts Apply among the ones a saved
+// config returns; the frame and spinner ticks are left out.
+func runStart(t *testing.T, cmd tea.Cmd) tea.Cmd {
+	t.Helper()
+	b, ok := cmd().(tea.BatchMsg)
+	if !ok || len(b) == 0 || b[0] == nil {
+		t.Fatalf("saved config started %T, want a batch", cmd())
+	}
+	return b[0]
+}
+
 // pressDrive presses k and drives whatever it starts.
 func pressDrive(t *testing.T, m Model, k string) Model {
 	t.Helper()
@@ -263,27 +274,38 @@ func (f *fakes) deps(d Deps) Deps {
 		}
 		return nil
 	}
-	d.Apply = func(ctx context.Context, p plan.Plan, progress func(plan.Action, error)) (apply.Result, error) {
+	d.Apply = func(ctx context.Context, p plan.Plan, on func(apply.Event)) (apply.Result, error) {
 		f.mu.Lock()
 		f.calls = append(f.calls, "apply")
 		f.mu.Unlock()
 		if f.err != nil {
 			return apply.Result{}, f.err
 		}
+		used := map[int]bool{}
+		finished := func(a plan.Action, err error) {
+			step := -1
+			for i, pa := range p.Actions {
+				if pa == a && !used[i] {
+					step, used[i] = i, true
+					break
+				}
+			}
+			on(apply.Event{Action: a, Kind: apply.Finished, Step: step, Err: err})
+		}
 		if f.block {
 			<-ctx.Done()
 			a := p.Actions[0]
-			progress(a, ctx.Err())
+			finished(a, ctx.Err())
 			return apply.Result{Failed: []apply.Failure{{Action: a, Err: ctx.Err()}}}, nil
 		}
 		if f.doneAll {
 			f.result = apply.Result{Done: p.Actions}
 		}
 		for _, a := range f.result.Done {
-			progress(a, nil)
+			finished(a, nil)
 		}
 		for _, fl := range f.result.Failed {
-			progress(fl.Action, fl.Err)
+			finished(fl.Action, fl.Err)
 		}
 		return f.result, nil
 	}
@@ -365,14 +387,15 @@ func TestProgressStreams(t *testing.T) {
 	m = nm.(Model)
 	nm, cmd = m.Update(cmd()) // saved: starts the run
 	m = nm.(Model)
+	cmd = runStart(t, cmd)
 	if m.mode != modeApplying {
 		t.Fatalf("mode %v", m.mode)
 	}
 	nm, cmd = m.Update(cmd()) // first progress line
 	m = nm.(Model)
 	v := plain(view(m))
-	if m.mode != modeApplying || !strings.Contains(v, "✓ moved aside /home/u/.local/bin/kubectl") ||
-		strings.Contains(v, "installed kubectl") || !strings.Contains(v, "1 of 3 done") {
+	if m.mode != modeApplying || !strings.Contains(v, "✓ /home/u/.local/bin/kubectl  moved aside") ||
+		!strings.Contains(v, "· kubectl 1.34.2") || !strings.Contains(v, "1 of 3 done") {
 		t.Fatalf("after one action, mode %v:\n%s", m.mode, v)
 	}
 	for range 2 {
@@ -450,6 +473,7 @@ func TestCtrlCDuringApplyCancels(t *testing.T) {
 	m = nm.(Model)
 	nm, cmd = m.Update(cmd()) // saved: starts the run
 	m = nm.(Model)
+	cmd = runStart(t, cmd)
 	if m.mode != modeApplying {
 		t.Fatalf("mode %v", m.mode)
 	}
@@ -537,6 +561,7 @@ func TestCancelKeepsUnrunRemovals(t *testing.T) {
 	m = nm.(Model)
 	nm, cmd = m.Update(cmd()) // saved: starts the run
 	m = nm.(Model)
+	cmd = runStart(t, cmd)
 	done := make(chan tea.Msg, 1)
 	go func() { done <- cmd() }()
 	nm, _ = m.Update(key("ctrl+c"))
