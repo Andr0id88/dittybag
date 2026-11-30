@@ -86,3 +86,53 @@ func TestBrokenFile(t *testing.T) {
 		t.Fatalf("empty: %+v %v", p, err)
 	}
 }
+
+// A ui.yaml managed as a symlink (dotfiles) stays a link; the file it
+// points to is replaced.
+func TestSaveKeepsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "dotfiles", "ui.yaml")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("theme: mono\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "cfg", "ui.yaml")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(link, Prefs{Theme: "terminal"}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("link replaced: %v %v", fi, err)
+	}
+	if data, _ := os.ReadFile(target); !strings.Contains(string(data), "theme: terminal") {
+		t.Fatalf("target: %q", data)
+	}
+}
+
+// A dangling link (stow before the first save) gets its target written.
+func TestSaveDanglingSymlink(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "cfg", "ui.yaml")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../dotfiles/ui.yaml", link); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(link, Prefs{Theme: "mono"}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("link replaced: %v %v", fi, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "dotfiles", "ui.yaml")); err != nil || !strings.Contains(string(data), "theme: mono") {
+		t.Fatalf("target: %q %v", data, err)
+	}
+}

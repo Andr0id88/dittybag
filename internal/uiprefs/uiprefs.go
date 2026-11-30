@@ -10,9 +10,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/Andr0id88/dittybag/internal/atomicfile"
 )
 
 // Prefs are the saved preferences; zero values mean "not set".
@@ -62,7 +63,8 @@ func Load(path string) (Prefs, error) {
 }
 
 // Save writes p to path atomically: a temp file in the same directory,
-// then a rename. The directory is created when missing.
+// then a rename. The directory is created when missing, and a symlinked
+// ui.yaml stays a link (see atomicfile.Write).
 func Save(path string, p Prefs) error {
 	out := map[string]any{}
 	for k, v := range p.extra {
@@ -78,32 +80,5 @@ func Save(path string, p Prefs) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".ui-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Chmod(0o644); err != nil {
-		f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return atomicfile.Write(path, data, 0o644)
 }
