@@ -35,6 +35,9 @@ func (m Model) detailsLines(w int) []string {
 	if !ok {
 		return []string{s.dim.Render("nothing selected")}
 	}
+	if r.key.kind == kindCheck || r.key.kind == kindCron {
+		return m.healthDetails(r, w)
+	}
 	out := []string{s.accentBold.Render(truncate(r.name, w))}
 	desc := r.desc
 	if r.key.kind == kindRepo || r.key.kind == kindPlugin {
@@ -45,18 +48,7 @@ func (m Model) detailsLines(w int) []string {
 	}
 	out = append(out, "")
 	field := func(label string, st lipgloss.Style, value string) {
-		if value == "" {
-			return
-		}
-		if lipgloss.Width(value) <= w-labelW {
-			out = append(out, s.label.Render(pad(label, labelW))+st.Render(value))
-			return
-		}
-		// Too long beside the label (URLs, paths, errors): on its own lines.
-		out = append(out, s.label.Render(label))
-		for _, l := range strings.Split(lipgloss.Wrap(value, max(1, w-2), " /,"), "\n") {
-			out = append(out, "  "+st.Render(strings.TrimRight(l, " ")))
-		}
+		out = append(out, detailField(s, w, label, st, value)...)
 	}
 	status := func(c cell) {
 		if c.text != "" {
@@ -150,6 +142,24 @@ func (m Model) cliDetails(r row, w int, field func(string, lipgloss.Style, strin
 	if t, ok := m.d.Catalog.Get(r.name); ok {
 		field("homepage", s.dim, t.Homepage)
 	}
+}
+
+// detailField is one labelled value of the details pane in w cells: beside
+// the label when it fits, else wrapped on its own lines. An empty value
+// is left out.
+func detailField(s styles, w int, label string, st lipgloss.Style, value string) []string {
+	if value == "" {
+		return nil
+	}
+	if !strings.Contains(value, "\n") && lipgloss.Width(value) <= w-labelW {
+		return []string{s.label.Render(pad(label, labelW)) + st.Render(value)}
+	}
+	// Too long beside the label (URLs, paths, errors): on its own lines.
+	out := []string{s.label.Render(label)}
+	for _, l := range strings.Split(lipgloss.Wrap(value, max(1, w-2), " /,"), "\n") {
+		out = append(out, "  "+st.Render(strings.TrimRight(l, " ")))
+	}
+	return out
 }
 
 // systemText is a system copy's path and, when known, its version.

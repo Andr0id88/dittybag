@@ -631,9 +631,9 @@ func TestResultMentionsTakeoverOnlyWhenNeeded(t *testing.T) {
 		want   string
 	}{
 		{"none", 0, false, ""},
-		{"one", 1, false, "1 old copy still shadows managed tools: run dittybag takeover after quitting"},
-		{"many", 3, false, "3 old copies still shadow managed tools: run dittybag takeover after quitting"},
-		{"path only", 0, true, "managed tools are not first on PATH: run dittybag takeover after quitting"},
+		{"one", 1, false, "1 old copy still shadows managed tools: t shows how to remove it"},
+		{"many", 3, false, "3 old copies still shadow managed tools: t shows how to remove them"},
+		{"path only", 0, true, "managed tools are not first on PATH: t shows how to fix it"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

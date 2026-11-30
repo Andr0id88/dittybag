@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/cobra"
@@ -20,11 +22,14 @@ import (
 	"github.com/Andr0id88/dittybag/internal/adopt"
 	"github.com/Andr0id88/dittybag/internal/apply"
 	"github.com/Andr0id88/dittybag/internal/config"
+	"github.com/Andr0id88/dittybag/internal/cron"
+	"github.com/Andr0id88/dittybag/internal/doctor"
 	"github.com/Andr0id88/dittybag/internal/helm"
 	"github.com/Andr0id88/dittybag/internal/krew"
 	"github.com/Andr0id88/dittybag/internal/plan"
 	"github.com/Andr0id88/dittybag/internal/probe"
 	"github.com/Andr0id88/dittybag/internal/runner"
+	"github.com/Andr0id88/dittybag/internal/takeover"
 	"github.com/Andr0id88/dittybag/internal/tui"
 	"github.com/Andr0id88/dittybag/internal/version"
 )
@@ -71,12 +76,25 @@ func runTUI(cmd *cobra.Command, v BuildInfo) error {
 	noMouse, _ := cmd.Flags().GetBool("no-mouse")
 	td.Mouse = mouseOn(noMouse, os.Getenv)
 	td.Open = browserOpener(d.runner(), runtime.GOOS, os.Getenv, d.lookPath())
-	if _, err := tea.NewProgram(tui.New(td), tea.WithContext(ctx)).Run(); err != nil &&
-		!errors.Is(err, tea.ErrProgramKilled) {
+	final, err := tea.NewProgram(tui.New(td), tea.WithContext(ctx)).Run()
+	if err != nil && !errors.Is(err, tea.ErrProgramKilled) {
 		fmt.Fprintln(stderr, "dittybag:", err)
 		return exitError{exitFailed}
 	}
+	// The alt screen is closed now: a line printed here stays visible.
+	if fm, ok := final.(tui.Model); ok && err == nil {
+		printExitHint(cmd.OutOrStdout(), d, fm.Saved(), os.Getenv)
+	}
 	return nil
+}
+
+// printExitHint tells the user, after the TUI exits, that old copies still
+// shadow managed tools. It only lists directories (takeover.Find): no
+// owner is probed. A read error prints nothing; takeover reports it.
+func printExitHint(w io.Writer, d *Deps, cfg *config.Config, getenv func(string) string) {
+	if n, _ := takeoverHint(d.withConfig(cfg), getenv); n > 0 {
+		fmt.Fprintln(w, "Old copies still shadow managed tools: run dittybag takeover")
+	}
 }
 
 // mouseOn reports whether the TUI reports the mouse: on unless --no-mouse
@@ -239,6 +257,23 @@ func (d *Deps) withConfig(cfg *config.Config) *Deps {
 // tuiDeps adapts the command's dependencies to the TUI. Apply takes the same
 // lock as sync and resolves krew and helm from the last saved config.
 func tuiDeps(ctx context.Context, d *Deps, firstRun bool, adopted []string) tui.Deps {
+	return tuiDepsEnv(ctx, d, firstRun, adopted, os.Getenv)
+}
+
+// stdinRunner is d's runner, guarded, able to feed the crontab its input.
+func (d *Deps) stdinRunner() (runner.StdinRunner, error) {
+	r, ok := runner.Guarded(d.runner()).(runner.StdinRunner)
+	if !ok {
+		return nil, errors.New("runner cannot feed stdin")
+	}
+	return r, nil
+}
+
+// cronTimeout bounds one crontab change from the TUI.
+const cronTimeout = 10 * time.Second
+
+// tuiDepsEnv is tuiDeps with the environment PATH and SHELL come from.
+func tuiDepsEnv(ctx context.Context, d *Deps, firstRun bool, adopted []string, getenv func(string) string) tui.Deps {
 	var mu sync.Mutex
 	current := d.Cfg
 	cur := func() *Deps {
@@ -289,12 +324,70 @@ func tuiDeps(ctx context.Context, d *Deps, firstRun bool, adopted []string) tui.
 			return nil
 		},
 		LastSync: func() (*apply.Summary, error) { return apply.ReadSummary(d.Paths) },
-		Takeover: func(context.Context) (int, bool) { return takeoverHint(cur(), os.Getenv) },
+		Takeover: func(context.Context) (int, bool) { return takeoverHint(cur(), getenv) },
+		// TakeoverPlan probes owners like `dittybag takeover`; the TUI only
+		// shows and copies the block.
+		TakeoverPlan: func(ctx context.Context) (string, error) {
+			p, err := buildTakeover(ctx, cur(), getenv)
+			if err != nil {
+				return "", err
+			}
+			return takeover.Render(p), nil
+		},
 		// CronStatus reads the crontab through the guarded runner, as
 		// doctor does; a missing crontab command surfaces as exec.ErrNotFound.
-		CronStatus: func(ctx context.Context) (bool, error) {
-			line, err := cronLine(ctx, d.runner())()
-			return line != "", err
+		CronStatus: func(ctx context.Context) ([]string, error) {
+			ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			tab, err := cron.Read(ctx, d.runner())
+			if err != nil {
+				return nil, err
+			}
+			return cron.Lines(tab), nil
+		},
+		CronBinary: func() (string, error) {
+			bin, err := executable()
+			if err != nil {
+				return "", err
+			}
+			return bin, cronRefusal(bin)
+		},
+		// CronInstall and CronRemove are `dittybag cron install --yes` and
+		// `cron remove`: only the dittybag line changes.
+		CronInstall: func(ctx context.Context, bin string) error {
+			if err := cronRefusal(bin); err != nil {
+				return err
+			}
+			r, err := d.stdinRunner()
+			if err != nil {
+				return err
+			}
+			ctx, cancel := context.WithTimeout(ctx, cronTimeout)
+			defer cancel()
+			_, _, err = cron.Install(ctx, r, bin)
+			return err
+		},
+		CronRemove: func(ctx context.Context) error {
+			r, err := d.stdinRunner()
+			if err != nil {
+				return err
+			}
+			ctx, cancel := context.WithTimeout(ctx, cronTimeout)
+			defer cancel()
+			_, err = cron.Remove(ctx, r)
+			return err
+		},
+		// Doctor runs the checks of `dittybag doctor` with the last saved
+		// config; the cluster checks keep their own timeouts.
+		Doctor: func(ctx context.Context) ([]doctor.Check, error) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			checks := doctor.Run(ctx, doctorDeps(ctx, cur(), getenv))
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return checks, nil
 		},
 		Versions: func(ctx context.Context, tool string) ([]version.V, error) {
 			t, ok := d.Catalog.Get(tool)

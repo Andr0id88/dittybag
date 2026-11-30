@@ -576,7 +576,11 @@ func TestSaveMentionsCron(t *testing.T) {
 		d, st := kubectlInstalled(t)
 		f := &fakes{}
 		m := newTestModel(t, f.deps(d), st)
-		m = update(t, m, cronMsg{on: on})
+		var lines []string
+		if on {
+			lines = []string{"10 11 * * 1-5 /opt/dittybag sync # dittybag"}
+		}
+		m = update(t, m, cronMsg{lines: lines})
 		m = pressDrive(t, press(t, moveTo(t, m, "argocd"), "space"), "w")
 		want := "selection saved, nothing installed"
 		if on {

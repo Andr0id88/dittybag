@@ -45,10 +45,7 @@ func runTakeover(ctx context.Context, d *Deps, getenv func(string) string, stdou
 		fmt.Fprintf(stderr, "dittybag: %s\n", configMessage(d))
 		return exitConfig
 	}
-	env := takeoverEnv(d, getenv)
-	sys := takeover.System{GOOS: runtime.GOOS, Home: d.Paths.Home, Ostree: d.ostree()}
-	env.Owner = takeover.SystemOwner(d.runner(), sys, d.lookPath())
-	p, err := takeover.Build(ctx, env)
+	p, err := buildTakeover(ctx, d, getenv)
 	if err != nil {
 		fmt.Fprintln(stderr, "dittybag:", err)
 		return exitFailed
@@ -61,6 +58,15 @@ func runTakeover(ctx context.Context, d *Deps, getenv func(string) string, stdou
 		return exitFailed // the plan may be missing copies
 	}
 	return exitOK
+}
+
+// buildTakeover is the takeover plan with every copy's owner probed
+// through the guarded runner.
+func buildTakeover(ctx context.Context, d *Deps, getenv func(string) string) (takeover.Plan, error) {
+	env := takeoverEnv(d, getenv)
+	sys := takeover.System{GOOS: runtime.GOOS, Home: d.Paths.Home, Ostree: d.ostree()}
+	env.Owner = takeover.SystemOwner(d.runner(), sys, d.lookPath())
+	return takeover.Build(ctx, env)
 }
 
 // takeoverHint is what the TUI says after an apply: the copies that shadow

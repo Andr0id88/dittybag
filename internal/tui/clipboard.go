@@ -46,6 +46,8 @@ func (m Model) rowURL(r row) string {
 		return ""
 	case kindKrew:
 		return krewPluginsURL
+	case kindCheck, kindCron:
+		return ""
 	}
 	return r.desc // helm repos and plugins: their URL
 }
@@ -89,6 +91,9 @@ func (m Model) copySelected() (tea.Model, tea.Cmd) {
 	r, ok := m.currentRow()
 	if !ok {
 		return m, nil
+	}
+	if r.key.kind == kindCheck || r.key.kind == kindCron {
+		return m.healthCopy(r)
 	}
 	cmd := m.copyCmd(m.copyText(r), "")
 	return m, cmd

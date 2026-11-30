@@ -100,16 +100,20 @@ func (m Model) computeCounts() applyCount {
 	return applyCount{install, update, remove, len(p.Errors), true}
 }
 
-func (m Model) tabCount(tab int) int {
+// tabBadge is the count after a tab's name: what is in the config, or on
+// the Health tab the checks that need a look; "" shows none.
+func (m Model) tabBadge(tab int) string {
 	switch tab {
 	case tabCLIs:
-		return len(m.draft.CLIs)
+		return fmt.Sprint(len(m.draft.CLIs))
 	case tabKrew:
-		return len(m.draft.Krew.Plugins)
+		return fmt.Sprint(len(m.draft.Krew.Plugins))
 	case tabRepos:
-		return len(m.draft.Helm.Repos)
+		return fmt.Sprint(len(m.draft.Helm.Repos))
+	case tabPlugins:
+		return fmt.Sprint(len(m.draft.Helm.Plugins))
 	}
-	return len(m.draft.Helm.Plugins)
+	return m.healthBadge()
 }
 
 // adoptedSummary counts adopted items by kind: "2 CLIs, 1 krew plugin and
@@ -311,33 +315,47 @@ func (m Model) headerLine() string {
 	return " " + s.brand.Render("dittybag")
 }
 
-// tabLabel is a tab's name and count, styled for active or idle.
-func (m Model) tabLabel(i int, name string) string { return m.tabLabelN(i, name, true) }
-
-// tabLabelN is tabLabel with or without the count.
+// tabLabelN is a tab's name and, when withCount, its badge, styled for
+// active or idle.
 func (m Model) tabLabelN(i int, name string, withCount bool) string {
 	s := m.sty
 	st, cs := s.tabIdle, s.faint
 	if i == m.tab {
 		st, cs = s.tabActive, s.accent
 	}
-	if !withCount {
+	b := m.tabBadge(i)
+	if !withCount || b == "" {
 		return " " + st.Render(name) + " "
 	}
-	return " " + st.Render(name) + " " + cs.Render(fmt.Sprint(m.tabCount(i))) + " "
+	return " " + st.Render(name) + " " + cs.Render(b) + " "
 }
 
-// tabNamesFor returns the tab names that fit in w cells with gap cells
-// between labels: the full names, else the short ones.
-func (m Model) tabNamesFor(w, gap int) []string {
-	total := 0
-	for i, n := range tabNames {
-		total += lipgloss.Width(n) + len(fmt.Sprint(m.tabCount(i))) + 3 + gap
+// tabVariant is one way of labelling the tabs.
+type tabVariant struct {
+	names []string
+	count bool
+}
+
+// tabVariants are tried in order until the labels fit: full names, short
+// names, short names without counts.
+var tabVariants = []tabVariant{{tabNames, true}, {tabShort, true}, {tabShort, false}}
+
+// pickTabs is the first variant whose labels, gap cells apart plus lead
+// cells, fit in limit; else the last.
+func (m Model) pickTabs(limit, gap, lead int) tabVariant {
+	for _, v := range tabVariants {
+		total := lead
+		for i, n := range v.names {
+			total += lipgloss.Width(m.tabLabelN(i, n, v.count))
+			if i > 0 {
+				total += gap
+			}
+		}
+		if total <= limit {
+			return v
+		}
 	}
-	if total <= w {
-		return tabNames
-	}
-	return tabShort
+	return tabVariants[len(tabVariants)-1]
 }
 
 // junction is the rule with a tee where the details separator meets it.
@@ -364,8 +382,9 @@ func (m Model) tabSpans(l layout) (labels []string, spans []rect) {
 	w := l.width
 	if !l.framed {
 		x := 1
-		for i, name := range m.tabNamesFor(m.width-2, 1) {
-			label := m.tabLabel(i, name)
+		v := m.pickTabs(w-1, 1, 1)
+		for i, name := range v.names {
+			label := m.tabLabelN(i, name, v.count)
 			lw := lipgloss.Width(label)
 			labels = append(labels, label)
 			spans = append(spans, rect{x: x, y: l.tabsY, w: lw, h: 1})
@@ -377,24 +396,7 @@ func (m Model) tabSpans(l layout) (labels []string, spans []rect) {
 	if sx := l.sepX(); sx > 0 {
 		limit = sx
 	}
-	variants := []struct {
-		names []string
-		count bool
-	}{{tabNames, true}, {tabShort, true}, {tabShort, false}}
-	pick := variants[len(variants)-1]
-	for _, v := range variants {
-		total := 1
-		for i, n := range v.names {
-			total += lipgloss.Width(m.tabLabelN(i, n, v.count))
-			if i > 0 {
-				total += 2
-			}
-		}
-		if total <= limit {
-			pick = v
-			break
-		}
-	}
+	pick := m.pickTabs(limit, 2, 1)
 	x := 1
 	for i, name := range pick.names {
 		label := m.tabLabelN(i, name, pick.count)
@@ -449,6 +451,9 @@ func (m Model) tabsLine(l layout) string {
 func (m Model) tabRule(l layout) string {
 	s := m.sty
 	w := max(1, m.width)
+	if m.tab >= len(l.tabs) {
+		return s.rule.Render(strings.Repeat("─", w))
+	}
 	at := l.tabs[m.tab]
 	x, aw := at.x, at.w
 	if x >= w {
@@ -529,6 +534,10 @@ func (m Model) bodyLines(l layout) []string {
 		left = m.applyingLines()
 	case modeResult:
 		left = m.page(m.resultLines())
+	case modeCron:
+		left = m.page(m.cronScreen())
+	case modeTakeover:
+		left = m.takeoverPage()
 	default:
 		left = m.listLines(l)
 	}
@@ -670,7 +679,27 @@ func (m Model) keyItems() []keyItem {
 		if m.run.saveErr != nil {
 			return []keyItem{{"enter", "back", false}}
 		}
-		return []keyItem{{"enter", "continue", true}, {"q", "quit", false}, {"j/k", "scroll", false}}
+		out := []keyItem{{"enter", "continue", true}}
+		if m.offersTakeover() {
+			out = append(out, keyItem{"t", "old copies", false})
+		}
+		return append(out, keyItem{"q", "quit", false}, keyItem{"j/k", "scroll", false})
+	case modeCron:
+		switch {
+		case m.cronAsk.refusal != nil:
+			return []keyItem{{"esc", "back", false}}
+		case m.cronAsk.install:
+			return []keyItem{{"y", "install", true}, {"n", "back", false}}
+		}
+		return []keyItem{{"y", "remove", true}, {"n", "back", false}}
+	case modeTakeover:
+		if m.tk.text == "" {
+			return []keyItem{{"esc", "back", false}}
+		}
+		return []keyItem{{"c", "copy all", true}, {"j/k", "scroll", false}, {"g/G", "top, end", false}, {"esc", "back", false}}
+	}
+	if m.tab == tabHealth {
+		return m.healthKeys()
 	}
 	var out []keyItem
 	r, ok := m.currentRow()
@@ -751,8 +780,12 @@ func (m Model) keyBar() string {
 		// that is simply the last one.
 		drop := len(items) - 1
 		if m.mode == modeBrowse {
+			prio := browsePrio
+			if m.tab == tabHealth {
+				prio = healthPrio
+			}
 			for i, it := range items {
-				if browsePrio[it.key] >= browsePrio[items[drop].key] {
+				if prio[it.key] >= prio[items[drop].key] {
 					drop = i
 				}
 			}
@@ -765,7 +798,53 @@ func (m Model) keyBar() string {
 // number gives way first.
 var browsePrio = map[string]int{
 	"space": 1, "s": 1, "a": 2, "esc": 2, "ctrl+z": 2,
-	"enter": 3, "u": 3, "p": 4, "i": 5, "/": 6, "r": 7, "tab": 8, "q": 9,
+	"enter": 3, "u": 3, "p": 4, "c": 4, "i": 5, "/": 6, "r": 7, "tab": 8, "q": 9,
+}
+
+// healthPrio is browsePrio for the Health tab, where running the checks
+// again matters more than filtering.
+var healthPrio = map[string]int{
+	"enter": 1, "c": 2, "r": 3, "s": 4, "esc": 4, "ctrl+z": 5, "i": 6, "/": 7, "tab": 8, "q": 9,
+}
+
+// healthKeys are the browse keys of the Health tab: its rows are not
+// ticked, so space, A, N, u and p are left out.
+func (m Model) healthKeys() []keyItem {
+	var out []keyItem
+	r, ok := m.currentRow()
+	switch {
+	case ok && r.key.kind == kindCron && m.cron == cronOn:
+		out = append(out, keyItem{"enter", "remove cron", false})
+	case ok && r.key.kind == kindCron && m.cron == cronOff:
+		out = append(out, keyItem{"enter", "install cron", false})
+	case ok && takeoverRow(r):
+		out = append(out, keyItem{"enter", "show commands", false})
+	}
+	if ok {
+		if c, found := m.check(r); found && c.Fix != "" {
+			out = append(out, keyItem{"c", "copy fix", false})
+		} else {
+			out = append(out, keyItem{"c", "copy", false})
+		}
+	}
+	inst, upd, rm, errs, known := m.applyCounts()
+	switch {
+	case m.dirty():
+		out = append(out, keyItem{"s", "apply", true})
+	case known && inst+upd+rm+errs > 0:
+		out = append(out, keyItem{"s", "apply", false})
+	}
+	if len(m.undo) > 0 {
+		out = append(out, keyItem{"ctrl+z", "undo", false})
+	}
+	if ok && !m.wide() {
+		out = append(out, keyItem{"i", "details", false})
+	}
+	out = append(out, keyItem{"/", "filter", false})
+	if m.filter[m.tab] != "" {
+		out = append(out, keyItem{"esc", "clear filter", false})
+	}
+	return append(out, keyItem{"r", "run checks", false}, keyItem{"tab", "next tab", false}, keyItem{"q", "quit", false})
 }
 
 // helpGroup is a titled set of keys on the help screen.
@@ -788,6 +867,7 @@ var helpGroups = []helpGroup{
 		{"space", "tick or untick (x)"},
 		{"A N", "tick, untick all shown"},
 		{"enter v", "pick an exact version"},
+		{"enter", "Health: cron, old copies"},
 		{"p", "cycle pin, minor, latest"},
 		{"u U", "update in major (U: all)"},
 		{"a", "add a helm repo or plugin"},
@@ -796,8 +876,8 @@ var helpGroups = []helpGroup{
 		{"/", "filter; esc clears"},
 		{"i", "details of the row"},
 		{"o", "open its web page"},
-		{"c", "copy path or URL"},
-		{"r", "check versions again"},
+		{"c", "copy path, URL or fix"},
+		{"r", "check versions, health"},
 	}},
 	{"Apply", [][2]string{
 		{"s", "review and apply"},

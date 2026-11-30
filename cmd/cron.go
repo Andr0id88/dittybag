@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -32,7 +33,7 @@ func newCronCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			bin, err := executablePath()
+			bin, err := executable()
 			if err != nil {
 				fmt.Fprintln(cmd.ErrOrStderr(), "dittybag:", err)
 				return exitError{1}
@@ -63,6 +64,9 @@ func newCronCmd() *cobra.Command {
 }
 
 func cronRunner() runner.StdinRunner { return runner.New() }
+
+// executable is executablePath; tests replace it.
+var executable = executablePath
 
 // executablePath is the running binary with symlinks resolved.
 func executablePath() (string, error) {
@@ -95,13 +99,20 @@ func ephemeralBin(bin string) bool {
 	return false
 }
 
-func runCronInstall(ctx context.Context, r runner.StdinRunner, bin string, yes, tty bool, in io.Reader, stdout, stderr io.Writer) int {
+// cronRefusal is why bin must not go into the crontab, or nil.
+func cronRefusal(bin string) error {
 	if ephemeralBin(bin) {
-		fmt.Fprintf(stderr, "dittybag: %s is a temporary build; a cron entry for it would break. Install dittybag first (install.sh) and run cron install from there\n", bin)
-		return exitFailed
+		return fmt.Errorf("%s is a temporary build; a cron entry for it would break. Install dittybag first (install.sh) and run cron install from there", bin)
 	}
 	if strings.ContainsAny(bin, "\n\r") {
-		fmt.Fprintln(stderr, "dittybag: binary path contains a line break")
+		return errors.New("binary path contains a line break")
+	}
+	return nil
+}
+
+func runCronInstall(ctx context.Context, r runner.StdinRunner, bin string, yes, tty bool, in io.Reader, stdout, stderr io.Writer) int {
+	if err := cronRefusal(bin); err != nil {
+		fmt.Fprintln(stderr, "dittybag:", err)
 		return exitFailed
 	}
 	tab, err := cron.Read(ctx, r)

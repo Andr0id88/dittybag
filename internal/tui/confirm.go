@@ -164,7 +164,7 @@ func (m Model) applyDone(msg applyDoneMsg) (tea.Model, tea.Cmd) {
 	m.run.res, m.run.err, m.run.takeover = msg.res, msg.err, msg.takeover
 	m.run.offset = 0
 	m.mode = modeResult
-	return m, nil
+	return m.runDoctor() // the Health tab shows the machine as it is now
 }
 
 // cancelRun handles ctrl+c while saving or applying: the first stops after
@@ -188,6 +188,11 @@ func (m Model) updateResult(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "q":
 		if m.run.saveErr == nil {
 			return m, tea.Quit
+		}
+		return m, nil
+	case "t":
+		if m.offersTakeover() {
+			return m.openTakeover(modeResult)
 		}
 		return m, nil
 	default:
@@ -486,7 +491,7 @@ func (m Model) resultLines() []string {
 			out = append(out, m.note(s.warn, "  "+oneLine(e.Error()))...)
 		}
 	}
-	if t := r.takeover.text(); t != "" && r.err == nil && !r.skipped {
+	if t := r.takeover.text(); m.offersTakeover() {
 		out = append(out, "")
 		if _, body := m.frame(); 2+len(t) <= body.w {
 			out = append(out, "  "+s.warn.Render(t)) // one line where it fits
@@ -500,25 +505,34 @@ func (m Model) resultLines() []string {
 // text is the result screen's one line about takeover, "" when there is
 // nothing to take over.
 func (h hint) text() string {
-	const run = ": run dittybag takeover after quitting"
 	switch {
 	case h.copies == 1:
-		return "1 old copy still shadows managed tools" + run
+		return "1 old copy still shadows managed tools: t shows how to remove it"
 	case h.copies > 1:
-		return fmt.Sprintf("%d old copies still shadow managed tools", h.copies) + run
+		return fmt.Sprintf("%d old copies still shadow managed tools: t shows how to remove them", h.copies)
 	case h.path:
-		return "managed tools are not first on PATH" + run
+		return "managed tools are not first on PATH: t shows how to fix it"
 	}
 	return ""
 }
 
+// offersTakeover reports whether the result screen offers t: an apply ran
+// and old copies (or PATH) still need the user.
+func (m Model) offersTakeover() bool {
+	r := m.run
+	return r.saveErr == nil && r.err == nil && !r.skipped && r.takeover.text() != ""
+}
+
 // page shows lines from the scroll offset, marking what is cut off.
-func (m Model) page(lines []string) []string {
+func (m Model) page(lines []string) []string { return m.pageAt(lines, m.run.offset) }
+
+// pageAt is page from offset off.
+func (m Model) pageAt(lines []string, off int) []string {
 	h := m.bodyHeight()
 	if len(lines) <= h {
 		return lines
 	}
-	off := max(0, min(m.run.offset, len(lines)-h))
+	off = max(0, min(off, len(lines)-h))
 	out := append([]string(nil), lines[off:off+h]...)
 	if rest := len(lines) - off - h; rest > 0 {
 		out[h-1] = "  " + m.sty.dim.Render(fmt.Sprintf("... %d more lines, j/k scroll", rest+1))
@@ -540,6 +554,14 @@ func (m Model) flowStatus() string {
 			q += s.accentBold.Render(" (") + s.err.Bold(true).Render(plural(rm, "removal", "removals")) + s.accentBold.Render(")")
 		}
 		return " " + q + s.accentBold.Render("? [y/N]")
+	case modeCron:
+		switch {
+		case m.cronAsk.refusal != nil:
+			return " " + s.err.Render("dittybag cannot put this binary in the crontab")
+		case m.cronAsk.install:
+			return " " + s.accentBold.Render("Install the cron line? [y/N]")
+		}
+		return " " + s.accentBold.Render("Remove the cron line? [y/N]")
 	}
 	return ""
 }

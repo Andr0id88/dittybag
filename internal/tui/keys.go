@@ -172,6 +172,9 @@ func (m Model) bumpAll() (tea.Model, tea.Cmd) {
 // after its filter. Unticking installed rows marks them for removal as a
 // single untick does; nothing is removed before s.
 func (m Model) selectAll(on bool) (tea.Model, tea.Cmd) {
+	if m.tab == tabHealth {
+		return m, nil // checks are not ticked
+	}
 	before := m.snap()
 	hold := m.holdCursor()
 	n := 0
@@ -307,6 +310,10 @@ func (m Model) wheel(msg tea.MouseWheelMsg) (tea.Model, tea.Cmd) {
 		m.pickScroll()
 	case modeConfirm:
 		m.scrollBy(d, len(m.confirmLines()))
+	case modeCron:
+		m.scrollBy(d, len(m.cronScreen()))
+	case modeTakeover:
+		m.tk.offset = max(0, min(m.tk.offset+d, len(m.takeoverLines())-m.bodyHeight()))
 	case modeResult:
 		m.scrollBy(d, len(m.resultLines()))
 	}

@@ -182,9 +182,12 @@ func TestTUIDepsCronStatus(t *testing.T) {
 			d := testDeps(t, k9sLatest, &fakeSrc{})
 			f := &runner.Fake{Results: map[string]runner.Result{"crontab -l": c.res}}
 			d.Runner = f
-			on, err := tuiDeps(context.Background(), d, false, nil).CronStatus(context.Background())
-			if on != c.on || (err != nil) != c.err {
-				t.Fatalf("on %v err %v", on, err)
+			lines, err := tuiDeps(context.Background(), d, false, nil).CronStatus(context.Background())
+			if (len(lines) > 0) != c.on || (err != nil) != c.err {
+				t.Fatalf("lines %q err %v", lines, err)
+			}
+			if c.on && lines[0] != "10 11 * * 1-5 /opt/dittybag sync # dittybag" {
+				t.Fatalf("line %q", lines[0])
 			}
 			if len(f.Calls) != 1 || f.Calls[0] != "crontab -l" {
 				t.Fatalf("calls %v, want only crontab -l", f.Calls)

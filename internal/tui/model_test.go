@@ -224,15 +224,15 @@ func TestPCyclesPolicy(t *testing.T) {
 func TestTabSwitchWraps(t *testing.T) {
 	d, st := kubectlInstalled(t)
 	m := newTestModel(t, d, st)
-	for i, want := range []int{1, 2, 3, 0} {
+	for i := range numTabs {
 		m = press(t, m, "tab")
-		if m.tab != want {
+		if want := (i + 1) % numTabs; m.tab != want {
 			t.Fatalf("tab press %d: tab %d, want %d", i+1, m.tab, want)
 		}
 	}
 	m = press(t, m, "shift+tab")
-	if m.tab != 3 {
-		t.Fatalf("shift+tab from first: tab %d, want 3", m.tab)
+	if m.tab != tabHealth {
+		t.Fatalf("shift+tab from first: tab %d, want %d", m.tab, tabHealth)
 	}
 }
 

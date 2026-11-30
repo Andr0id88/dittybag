@@ -133,6 +133,8 @@ type entry struct {
 var sectionTitles = [numTabs][]string{
 	tabCLIs: {"MANAGED", "ON THIS SYSTEM", "AVAILABLE"},
 	tabKrew: {"INSTALLED", "AVAILABLE"},
+	// The cron row has no header.
+	tabHealth: {secCron: "", secAttention: "NEEDS ATTENTION", secPassing: "PASSING"},
 }
 
 func sectionTitle(tab, sec int) string {

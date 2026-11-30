@@ -18,17 +18,19 @@ const (
 	tabKrew
 	tabRepos
 	tabPlugins
+	tabHealth
 	numTabs
 )
 
 // tabNames and tabShort label the tabs; the short names are used when the
 // full ones do not fit. A new tab is one entry in each.
 var (
-	tabNames = []string{"CLIs", "Krew plugins", "Helm repos", "Helm plugins"}
-	tabShort = []string{"CLIs", "Krew", "Repos", "Plugins"}
+	tabNames = []string{"CLIs", "Krew plugins", "Helm repos", "Helm plugins", "Health"}
+	tabShort = []string{"CLIs", "Krew", "Repos", "Plugins", "Health"}
 )
 
-// kind is what a row manages; it matches the tab it lives on.
+// kind is what a row manages; it matches the tab it lives on. The Health
+// tab's rows (checks and the cron row) manage nothing and are not ticked.
 type kind int
 
 const (
@@ -36,6 +38,8 @@ const (
 	kindKrew
 	kindRepo
 	kindPlugin
+	kindCheck
+	kindCron
 )
 
 // itemKey names one manageable thing across all tabs.
@@ -91,6 +95,8 @@ type row struct {
 	section int    // index into the tab's sectionTitles
 	desc    string // shown on the message line when the cursor is on the row
 	cells   []cell
+	// glyph, when set, replaces the tick marker (a Health row's status).
+	glyph cell
 }
 
 // column describes a table column after the name. A flex column takes the
@@ -106,9 +112,10 @@ var tabColumns = [numTabs][]column{
 	tabKrew:    {{title: "VERSION", max: 10}, {title: "STATUS", max: 26}, {title: "DESCRIPTION", flex: true}},
 	tabRepos:   {{title: "STATUS", max: 22}, {title: "URL", flex: true}},
 	tabPlugins: {{title: "VERSION", max: 10}, {title: "STATUS", max: 22}, {title: "URL", flex: true}},
+	tabHealth:  {{title: "STATUS", max: 18}, {title: "DETAIL", flex: true}},
 }
 
-var nameTitles = [numTabs]string{"TOOL", "PLUGIN", "REPO", "PLUGIN"}
+var nameTitles = [numTabs]string{"TOOL", "PLUGIN", "REPO", "PLUGIN", "CHECK"}
 
 // ordered puts the names in top first (sorted), then the rest (sorted). top
 // is fixed for the session so toggling never moves rows under the cursor.
@@ -178,8 +185,10 @@ func (m Model) rows(tab int) []row {
 		rows = m.krewRows()
 	case tabRepos:
 		rows = m.repoRows()
-	default:
+	case tabPlugins:
 		rows = m.pluginRows()
+	case tabHealth:
+		rows = m.healthRows()
 	}
 	slices.SortStableFunc(rows, func(a, b row) int { return a.section - b.section })
 	return rows
@@ -517,6 +526,8 @@ func (m Model) notes(tab int, rows []row, w int) []string {
 		if len(rows) == 0 && (st == nil || st.HelmErr == nil) {
 			add(s.dim, "no helm "+what+" yet; press a to add one")
 		}
+	case tabHealth:
+		out = append(out, m.healthNotes(w)...)
 	}
 	return out
 }
@@ -699,6 +710,8 @@ func (m Model) changed(k itemKey) bool {
 	}
 	d := m.draft
 	switch k.kind {
+	case kindCheck, kindCron:
+		return false
 	case kindCLI:
 		a, ok1 := base.CLIs[k.name]
 		b, ok2 := d.CLIs[k.name]
@@ -727,6 +740,8 @@ func (m Model) renderRow(r row, selected bool, nameW int, widths []int, w int) s
 		p.add(s.text, " ")
 	}
 	switch {
+	case r.glyph.text != "":
+		p.add(s.tone(r.glyph.tone).Bold(true), r.glyph.text)
 	case m.removing(r.key):
 		p.add(s.err.Bold(true), "✗")
 	case r.ticked:

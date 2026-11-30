@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os/exec"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +14,7 @@ import (
 
 	"github.com/Andr0id88/dittybag/internal/apply"
 	"github.com/Andr0id88/dittybag/internal/config"
+	"github.com/Andr0id88/dittybag/internal/doctor"
 	"github.com/Andr0id88/dittybag/internal/krew"
 	"github.com/Andr0id88/dittybag/internal/plan"
 	"github.com/Andr0id88/dittybag/internal/version"
@@ -314,7 +314,13 @@ func TestHeaderCron(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			d, st := kubectlInstalled(t)
 			calls := 0
-			d.CronStatus = func(context.Context) (bool, error) { calls++; return c.on, c.err }
+			d.CronStatus = func(context.Context) ([]string, error) {
+				calls++
+				if c.on {
+					return []string{"10 11 * * 1-5 /opt/dittybag sync # dittybag"}, c.err
+				}
+				return nil, c.err
+			}
 			m := newTestModel(t, d, st)
 			if head := plain(strings.Split(view(m), "\n")[0]); !strings.Contains(head, "cron unknown") {
 				t.Fatalf("while loading: %q", head)
@@ -427,7 +433,9 @@ func TestEveryModeFitsWindow(t *testing.T) {
 	d.FirstRun = true
 	d.Adopted = []string{"cli:kubectl", "krew:neat", "helm-repo:a", "helm-plugin:diff"}
 	d.Version = "v0.2.0-with-a-long-suffix"
-	d.CronStatus = func(context.Context) (bool, error) { return true, nil }
+	d.CronStatus = func(context.Context) ([]string, error) {
+		return []string{"10 11 * * 1-5 /opt/dittybag sync # dittybag"}, nil
+	}
 	k := st.CLIs["k9s"]
 	k.Conflicts = []string{"/a/very/long/path/that/goes/on/and/on/and/on/and/on/bin/k9s"}
 	st.CLIs["k9s"] = k
@@ -585,7 +593,9 @@ func TestFrameLinesExactBeforeClamp(t *testing.T) {
 	d.FirstRun = true
 	d.Adopted = []string{"cli:kubectl", "krew:neat", "helm-repo:a", "helm-plugin:diff"}
 	d.Version = "v0.2.0-with-a-long-suffix"
-	d.CronStatus = func(context.Context) (bool, error) { return true, nil }
+	d.CronStatus = func(context.Context) ([]string, error) {
+		return []string{"10 11 * * 1-5 /opt/dittybag sync # dittybag"}, nil
+	}
 	for _, size := range [][2]int{{60, 15}, {70, 16}, {80, 24}, {110, 30}, {120, 30}, {200, 50}} {
 		for _, ms := range modeSetups {
 			m := ms.setup(t, resize(t, newTestModel(t, d, st), size[0], size[1]))
@@ -631,10 +641,8 @@ func TestPickerErrorWrapsInPane(t *testing.T) {
 }
 
 // The tee where the details separator meets the top border is always
-// drawn, also with five tabs and large counts at 110 columns.
+// drawn, also with all five tabs and large counts at 110 columns.
 func TestTopBorderJunction(t *testing.T) {
-	oldN, oldS := tabNames, tabShort
-	t.Cleanup(func() { tabNames, tabShort = oldN, oldS })
 	d, st := kubectlInstalled(t)
 	for i := range 1500 {
 		d.Config.Krew.Plugins = append(d.Config.Krew.Plugins, fmt.Sprintf("p%04d", i))
@@ -643,12 +651,14 @@ func TestTopBorderJunction(t *testing.T) {
 	for i := range 250 {
 		d.Config.Helm.Repos[fmt.Sprintf("r%03d", i)] = "https://x.example"
 	}
-	for _, five := range []bool{false, true} {
-		if five {
-			tabNames = append(slices.Clone(oldN), "Health")
-			tabShort = append(slices.Clone(oldS), "Health")
-		}
+	d.Doctor = func(context.Context) ([]doctor.Check, error) {
+		return []doctor.Check{{Name: "path-bin", Status: doctor.FAIL, Detail: "not on PATH"}}, nil
+	}
+	for _, loaded := range []bool{false, true} {
 		m := resize(t, newTestModel(t, d, st), 110, 30)
+		if loaded {
+			m = drive(t, m, m.Init())
+		}
 		l := m.layout()
 		lines := strings.Split(plain(view(m)), "\n")
 		for _, c := range []struct {
@@ -657,11 +667,11 @@ func TestTopBorderJunction(t *testing.T) {
 		}{{1, '┬'}, {len(lines) - 3, '┴'}} {
 			r := []rune(lines[c.y])
 			if sx := l.sepX(); sx < 0 || sx >= len(r) || r[sx] != c.tee {
-				t.Fatalf("five tabs %v: no %c at column %d of %q", five, c.tee, sx, lines[c.y])
+				t.Fatalf("loaded %v: no %c at column %d of %q", loaded, c.tee, sx, lines[c.y])
 			}
 		}
-		if five && !strings.Contains(lines[1], "Health") {
-			t.Fatalf("fifth tab missing: %q", lines[1])
+		if !strings.Contains(lines[1], "Health") || len(l.tabs) != numTabs {
+			t.Fatalf("loaded %v: fifth tab missing: %q", loaded, lines[1])
 		}
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/Andr0id88/dittybag/internal/apply"
 	"github.com/Andr0id88/dittybag/internal/catalog"
 	"github.com/Andr0id88/dittybag/internal/config"
+	"github.com/Andr0id88/dittybag/internal/doctor"
 	"github.com/Andr0id88/dittybag/internal/krew"
 	"github.com/Andr0id88/dittybag/internal/plan"
 	"github.com/Andr0id88/dittybag/internal/version"
@@ -55,10 +56,26 @@ type Deps struct {
 	Context context.Context
 	// Version is dittybag's own version for the header; "" leaves it out.
 	Version string
-	// CronStatus reports whether the crontab runs dittybag sync. An error
-	// wrapping exec.ErrNotFound (no crontab command) leaves cron out of the
-	// header; nil does too.
-	CronStatus func(ctx context.Context) (installed bool, err error)
+	// CronStatus returns dittybag's crontab lines; none means cron is off.
+	// An error wrapping exec.ErrNotFound (no crontab command) leaves cron
+	// out of the header; nil does too.
+	CronStatus func(ctx context.Context) (lines []string, err error)
+	// CronBinary is the resolved path of the running binary, which the cron
+	// line runs. An error (a temporary go build) is shown instead of the
+	// confirm screen.
+	CronBinary func() (string, error)
+	// CronInstall and CronRemove edit only dittybag's crontab line; every
+	// other byte of the crontab stays. CronInstall refuses a temporary
+	// binary as the CLI does.
+	CronInstall func(ctx context.Context, bin string) error
+	CronRemove  func(ctx context.Context) error
+	// Doctor runs the health checks of `dittybag doctor` (read-only; the
+	// cluster checks keep their own timeouts). An error is shown on the
+	// Health tab; nil leaves the tab without checks.
+	Doctor func(ctx context.Context) ([]doctor.Check, error)
+	// TakeoverPlan renders `dittybag takeover`'s block, probing who owns
+	// each old copy. The TUI only shows and copies it.
+	TakeoverPlan func(ctx context.Context) (string, error)
 	// Open opens a URL in the browser through the guarded runner; an error
 	// (no opener, no display) makes the TUI show and copy the URL instead.
 	// nil always falls back.
@@ -81,7 +98,9 @@ const (
 	modeConfirm
 	modeApplying
 	modeResult
-	modeDetails // the details overlay on narrow screens
+	modeDetails  // the details overlay on narrow screens
+	modeCron     // install or remove the cron line
+	modeTakeover // the takeover commands
 )
 
 // cronState is what the header says about cron.
@@ -110,8 +129,8 @@ type (
 		err error
 	}
 	cronMsg struct {
-		on  bool
-		err error
+		lines []string
+		err   error
 	}
 )
 
@@ -147,6 +166,11 @@ type Model struct {
 	lastSync    *apply.Summary
 	lastSyncErr error
 	cron        cronState
+	cronEntries []string // dittybag's crontab lines when cron is on
+	cronBusy    bool     // a crontab change is running
+	cronAsk     cronAsk
+	health      health
+	tk          takeoverView
 	versions    map[string][]version.V // releases fetched for the picker
 
 	// rowsBuf caches the current tab's visible rows for one update and its
@@ -218,8 +242,13 @@ func New(d Deps) Model {
 	if d.CronStatus == nil {
 		m.cron = cronAbsent
 	}
+	m.health.loading = d.Doctor != nil
 	return m
 }
+
+// Saved is the selection on disk as the session ends: what exit messages
+// should judge.
+func (m Model) Saved() *config.Config { return cloneConfig(m.saved) }
 
 // cloneConfig deep-copies c with non-nil maps.
 func cloneConfig(c *config.Config) *config.Config {
@@ -329,7 +358,7 @@ func (m Model) edited() bool {
 
 // Init starts the async loads.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(tea.RequestBackgroundColor, m.spin.Tick, m.observe(), m.loadKrewIndex(), m.loadLastSync(), m.loadCron())
+	return tea.Batch(tea.RequestBackgroundColor, m.spin.Tick, m.observe(), m.loadKrewIndex(), m.loadLastSync(), m.loadCron(), m.doctorCmd())
 }
 
 func (m Model) loadCron() tea.Cmd {
@@ -338,8 +367,8 @@ func (m Model) loadCron() tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		on, err := cs(ctx)
-		return cronMsg{on: on, err: err}
+		lines, err := cs(ctx)
+		return cronMsg{lines: lines, err: err}
 	}
 }
 
@@ -502,20 +531,28 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case lastSyncMsg:
 		m.lastSync, m.lastSyncErr = msg.sum, msg.err
 		return m, nil
+	case doctorMsg:
+		return m.gotDoctor(msg)
+	case cronDoneMsg:
+		return m.gotCronDone(msg)
+	case takeoverMsg:
+		return m.gotTakeover(msg)
 	case cronMsg:
+		m.cronEntries = nil // the cron row stays first: no cursor to hold
 		switch {
 		case errors.Is(msg.err, exec.ErrNotFound):
 			m.cron = cronAbsent
 		case msg.err != nil:
 			m.cron = cronUnknown
-		case msg.on:
+		case len(msg.lines) > 0:
 			m.cron = cronOn
+			m.cronEntries = msg.lines
 		default:
 			m.cron = cronOff
 		}
 		return m, nil
 	case spinner.TickMsg:
-		if !m.loading && m.krewIdxDone && !m.pick.loading {
+		if !m.loading && m.krewIdxDone && !m.pick.loading && !m.health.loading && !m.tk.loading {
 			return m, nil
 		}
 		var cmd tea.Cmd
@@ -547,6 +584,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateHelp(msg)
 		case modeDetails:
 			return m.updateDetails(msg)
+		case modeCron:
+			return m.updateCron(msg)
+		case modeTakeover:
+			return m.updateTakeover(msg)
 		case modeFilter:
 			return m.updateFilter(msg)
 		case modeAdd:
@@ -596,6 +637,9 @@ func (m Model) updateBrowse(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "end", "G":
 		m.move(1 << 30)
 	case "space", "x":
+		if m.tab == tabHealth {
+			break // checks are not ticked
+		}
 		before := m.snap()
 		label := m.toggle()
 		m.record(before, label)
@@ -642,12 +686,17 @@ func (m Model) updateBrowse(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.mode = modeDetails
 		}
 	case "r":
-		return m.refresh()
+		return m.recheck()
 	case "s":
 		return m.startApply()
 	case "enter", "v":
-		if m.tab == tabCLIs {
+		switch m.tab {
+		case tabCLIs:
 			return m.openPicker()
+		case tabHealth:
+			if msg.String() == "enter" {
+				return m.healthEnter()
+			}
 		}
 	}
 	m.scroll()
@@ -755,10 +804,10 @@ func (m *Model) scroll() {
 }
 
 // toggle ticks or unticks the row under the cursor and names what it did
-// for undo.
+// for undo. Health rows are not ticked.
 func (m *Model) toggle() string {
 	r, ok := m.currentRow()
-	if !ok {
+	if !ok || r.key.kind == kindCheck || r.key.kind == kindCron {
 		return ""
 	}
 	if r.ticked {
