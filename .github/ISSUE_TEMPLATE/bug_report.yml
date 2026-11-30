@@ -1,0 +1,62 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. For security problems, please use private vulnerability reporting on the Security tab instead of this form.
+  - type: textarea
+    id: version
+    attributes:
+      label: kgear version
+      description: Output of `kgear version`.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS and architecture
+      placeholder: Fedora 43 amd64, macOS 15 arm64
+    validations:
+      required: true
+  - type: input
+    id: terminal
+    attributes:
+      label: Terminal emulator
+      description: Needed for display problems in the TUI.
+      placeholder: kitty, iTerm2, Windows Terminal over SSH
+  - type: input
+    id: theme
+    attributes:
+      label: Theme
+      description: The theme you were using, if the problem is visual.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `kgear`
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: What happened instead. Screenshots are welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: kgear doctor output
+      description: Output of `kgear doctor`. Please redact home paths and hostnames before pasting.
+      render: text

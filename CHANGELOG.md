@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes to kgear are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and kgear uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - Unreleased
+
+### Added
+
+- A TUI with Home, CLIs, Krew plugins, Helm repos, Helm plugins and Health tabs, a details pane that follows the cursor, a review screen before anything changes, and a choice of colour themes.
+- CLI versions side by side, each callable by name (`talosctl-1-11-3`), with three policies per tool: pin an exact version, track a minor line, or track the latest release without crossing a major.
+- Parallel, checksum-verified downloads with a live progress bar per tool and clean cancellation.
+- `kgear sync`, a headless update for cron: installs what is missing, moves tracked tools forward, upgrades krew plugins, refreshes helm repos and updates helm plugins. It never moves a pinned tool and never removes anything.
+- `kgear doctor`, a read-only health check for PATH, shadowed binaries, completions, cron, the last sync and version skew against the current cluster.
+- `kgear cleanup` to remove old CLI versions, `kgear takeover` to print the commands that retire system copies, `kgear cron install` and `kgear cron remove` to manage the crontab line, and `kgear self-update`.
+- Quick commands that skip the TUI: `kgear use`, `install`, `remove`, `list` and `outdated`.
+- A first run that finds what is already on the machine and ticks it.
+- A one-line installer that verifies the release checksum, and prebuilt binaries for Linux and macOS on amd64 and arm64.
+
+### Security
+
+- Every CLI download is checked against the sha256 published by its upstream project before it is used.
+- kgear never runs `sudo` and only writes under the home directory.
+- Cluster access is limited to `kubectl version` and `talosctl version`.
+
+kgear was developed under the name dittybag before its first release.
