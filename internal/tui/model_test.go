@@ -837,3 +837,24 @@ func TestWillInstallStatusWidths(t *testing.T) {
 		t.Fatalf("helm row at 70 cols: %q", line)
 	}
 }
+
+// On a first run the detected selection is not saved yet, but the user has
+// not changed anything: q quits without asking. A change in the session
+// still asks.
+func TestFirstRunQuitWithoutEditsDoesNotAsk(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	d.FirstRun = true
+	d.Adopted = []string{"cli:kubectl"}
+	m := newTestModel(t, d, st)
+	if _, cmd := m.Update(key("q")); cmd == nil || !isQuit(cmd) {
+		t.Fatalf("q on an untouched first run did not quit:\n%s", view(m))
+	}
+	m = press(t, moveTo(t, m, "kubectl"), "space")
+	nm, cmd := m.Update(key("q"))
+	if cmd != nil && isQuit(cmd) {
+		t.Fatal("q after an edit quit without asking")
+	}
+	if !strings.Contains(view(nm.(Model)), "Discard changes? [y/N]") {
+		t.Fatalf("no discard prompt after an edit:\n%s", view(nm.(Model)))
+	}
+}

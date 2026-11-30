@@ -262,6 +262,13 @@ func (m Model) dirty() bool {
 	return !reflect.DeepEqual(cloneConfig(m.saved), cloneConfig(m.draft))
 }
 
+// edited reports whether the user changed the selection during this
+// session. On a first run the detected selection is unsaved (dirty) without
+// the user having touched anything, so quitting only asks when both hold.
+func (m Model) edited() bool {
+	return !reflect.DeepEqual(cloneConfig(m.initial), cloneConfig(m.draft))
+}
+
 // Init starts the async loads.
 func (m Model) Init() tea.Cmd {
 	return tea.Batch(tea.RequestBackgroundColor, m.spin.Tick, m.observe(), m.loadKrewIndex(), m.loadLastSync())
@@ -402,7 +409,7 @@ func (m Model) updateBrowse(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.status = ""
 	switch msg.String() {
 	case "q":
-		if m.dirty() {
+		if m.dirty() && m.edited() {
 			m.mode = modeQuit
 			return m, nil
 		}
