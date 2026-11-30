@@ -475,7 +475,7 @@ func (m Model) resultLines() []string {
 	}
 	if t := r.takeover.text(); t != "" && r.err == nil && !r.skipped {
 		out = append(out, "")
-		if 2+len(t) <= m.width {
+		if _, body := m.frame(); 2+len(t) <= body.w {
 			out = append(out, "  "+s.warn.Render(t)) // one line where it fits
 		} else {
 			out = append(out, m.note(s.warn, t)...)
@@ -527,8 +527,6 @@ func (m Model) flowStatus() string {
 			q += s.accentBold.Render(" (") + s.err.Bold(true).Render(plural(rm, "removal", "removals")) + s.accentBold.Render(")")
 		}
 		return " " + q + s.accentBold.Render("? [y/N]")
-	case modeResult:
-		return " " + s.dim.Render("enter continue")
 	}
 	return ""
 }

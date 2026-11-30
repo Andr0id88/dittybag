@@ -42,7 +42,7 @@ func newRootCmd(v BuildInfo) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Args:          cobra.NoArgs,
-		RunE:          func(cmd *cobra.Command, _ []string) error { return runTUI(cmd) },
+		RunE:          func(cmd *cobra.Command, _ []string) error { return runTUI(cmd, v) },
 	}
 	root.AddCommand(newVersionCmd(v), newSyncCmd(), newDoctorCmd(), newCleanupCmd(), newCronCmd(), newTakeoverCmd(), newSelfUpdateCmd(v),
 		newUseCmd(os.Getenv), newInstallCmd(os.Getenv), newRemoveCmd(os.Getenv), newListCmd(os.Getenv), newOutdatedCmd(os.Getenv))

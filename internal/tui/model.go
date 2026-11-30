@@ -4,7 +4,9 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"reflect"
 	"slices"
 	"strings"
@@ -48,6 +50,12 @@ type Deps struct {
 	// Context bounds the async loads (the command's signal context); nil
 	// means context.Background().
 	Context context.Context
+	// Version is dittybag's own version for the header; "" leaves it out.
+	Version string
+	// CronStatus reports whether the crontab runs dittybag sync. An error
+	// wrapping exec.ErrNotFound (no crontab command) leaves cron out of the
+	// header; nil does too.
+	CronStatus func(ctx context.Context) (installed bool, err error)
 }
 
 // mode is the screen the model is on.
@@ -63,6 +71,18 @@ const (
 	modeConfirm
 	modeApplying
 	modeResult
+	modeDetails // the details overlay on narrow screens
+)
+
+// cronState is what the header says about cron.
+type cronState int
+
+const (
+	cronLoading cronState = iota
+	cronOn
+	cronOff
+	cronUnknown // the read failed
+	cronAbsent  // no crontab command, or no way to ask
 )
 
 // Messages from the async loaders.
@@ -77,6 +97,10 @@ type (
 	}
 	lastSyncMsg struct {
 		sum *apply.Summary
+		err error
+	}
+	cronMsg struct {
+		on  bool
 		err error
 	}
 )
@@ -112,6 +136,7 @@ type Model struct {
 	krewIdxDone bool
 	lastSync    *apply.Summary
 	lastSyncErr error
+	cron        cronState
 	versions    map[string][]version.V // releases fetched for the picker
 
 	tab    int
@@ -163,6 +188,9 @@ func New(d Deps) Model {
 	m.applyStyles()
 	if d.KrewIndex == nil {
 		m.krewIdxDone = true
+	}
+	if d.CronStatus == nil {
+		m.cron = cronAbsent
 	}
 	return m
 }
@@ -275,7 +303,18 @@ func (m Model) edited() bool {
 
 // Init starts the async loads.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(tea.RequestBackgroundColor, m.spin.Tick, m.observe(), m.loadKrewIndex(), m.loadLastSync())
+	return tea.Batch(tea.RequestBackgroundColor, m.spin.Tick, m.observe(), m.loadKrewIndex(), m.loadLastSync(), m.loadCron())
+}
+
+func (m Model) loadCron() tea.Cmd {
+	cs, ctx := m.d.CronStatus, m.ctx
+	if cs == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		on, err := cs(ctx)
+		return cronMsg{on: on, err: err}
+	}
 }
 
 func (m Model) observe() tea.Cmd {
@@ -329,7 +368,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.input.SetWidth(max(10, m.width-4))
 		m.add.setWidth(m.dialogWidth())
+		if m.mode == modeDetails && m.wide() {
+			m.mode = modeBrowse // the pane shows it now
+		}
 		m.scroll()
+		if m.mode == modePicker {
+			m.pickScroll()
+		}
 		return m, nil
 	case tea.BackgroundColorMsg:
 		m.sty = newStyles(msg.IsDark())
@@ -358,6 +403,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case lastSyncMsg:
 		m.lastSync, m.lastSyncErr = msg.sum, msg.err
+		return m, nil
+	case cronMsg:
+		switch {
+		case errors.Is(msg.err, exec.ErrNotFound):
+			m.cron = cronAbsent
+		case msg.err != nil:
+			m.cron = cronUnknown
+		case msg.on:
+			m.cron = cronOn
+		default:
+			m.cron = cronOff
+		}
 		return m, nil
 	case spinner.TickMsg:
 		if !m.loading && m.krewIdxDone && !m.pick.loading {
@@ -391,6 +448,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case modeHelp:
 			m.mode = modeBrowse
 			return m, nil
+		case modeDetails:
+			return m.updateDetails(msg)
 		case modeFilter:
 			return m.updateFilter(msg)
 		case modeAdd:
@@ -456,6 +515,10 @@ func (m Model) updateBrowse(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.cursor[m.tab] = 0
 	case "?":
 		m.mode = modeHelp
+	case "i":
+		if !m.wide() {
+			m.mode = modeDetails
+		}
 	case "r":
 		return m.refresh()
 	case "s":
@@ -519,26 +582,35 @@ func (m Model) currentRow() (row, bool) {
 	return rows[c], true
 }
 
+// move moves the cursor over the selectable rows; section headers are
+// not rows.
 func (m *Model) move(n int) {
 	rows := len(m.visibleRows())
 	m.cursor[m.tab] = max(0, min(rows-1, m.cursor[m.tab]+n))
 }
 
-// scroll clamps the cursor and keeps it inside the visible window.
+// scroll clamps the cursor and keeps it inside the visible window, with
+// the header of its section when the cursor is the section's first row.
+// The offset counts table lines, headers included.
 func (m *Model) scroll() {
-	n := len(m.visibleRows())
-	c := max(0, min(n-1, m.cursor[m.tab]))
+	rows := m.visibleRows()
+	c := max(0, min(len(rows)-1, m.cursor[m.tab]))
 	m.cursor[m.tab] = c
+	ents := entries(m.tab, rows)
+	ci := entryIndex(ents, c)
+	top := ci
+	if ci > 0 && ents[ci-1].row < 0 {
+		top = ci - 1
+	}
 	h := max(1, m.listHeight())
 	off := m.offset[m.tab]
-	if c < off {
-		off = c
+	if top < off {
+		off = top
 	}
-	if c >= off+h {
-		off = c - h + 1
+	if ci >= off+h {
+		off = ci - h + 1
 	}
-	off = max(0, min(off, n-h))
-	m.offset[m.tab] = off
+	m.offset[m.tab] = max(0, min(off, len(ents)-h))
 }
 
 // toggle ticks or unticks the row under the cursor.

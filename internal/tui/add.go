@@ -8,7 +8,6 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 )
 
 // addForm is the dialog for adding a helm repo (name + URL) or a helm
@@ -49,7 +48,14 @@ func newField(placeholder string) textinput.Model {
 	return t
 }
 
-func (m Model) dialogWidth() int { return max(20, min(72, m.width-4)) }
+// dialogWidth is the add dialog's box width, inside the panel.
+func (m Model) dialogWidth() int {
+	_, body := m.frame()
+	if m.wide() {
+		body.w -= detailsWidth(m.width) + 1
+	}
+	return max(20, min(72, body.w-4))
+}
 
 func (m Model) openAdd() (tea.Model, tea.Cmd) {
 	f := addForm{kind: kindRepo}
@@ -184,15 +190,20 @@ func (m Model) submitAdd() (tea.Model, tea.Cmd) {
 	return m.checkTicked()
 }
 
-// addLines draws the dialog inside a rounded box.
+// addTitle names the dialog in its border.
+func (m Model) addTitle() string {
+	if m.add.kind == kindPlugin {
+		return "Add a helm plugin"
+	}
+	return "Add a helm repo"
+}
+
+// addLines is the dialog's content; the box and its keys are drawn by the
+// view.
 func (m Model) addLines() []string {
 	s := m.sty
 	f := m.add
-	title := "Add a helm repo"
-	if f.kind == kindPlugin {
-		title = "Add a helm plugin"
-	}
-	inner := []string{s.bold.Render(title), ""}
+	inner := []string{""}
 	for i, l := range f.labels {
 		label := s.dim.Render(pad(l, 6))
 		if i == f.focus {
@@ -211,19 +222,6 @@ func (m Model) addLines() []string {
 		inner = append(inner, s.err.Render(f.err))
 	case warn != "":
 		inner = append(inner, s.warn.Render(warn))
-	default:
-		inner = append(inner, "")
 	}
-	inner = append(inner, s.faint.Render("enter add · tab next field · esc cancel"))
-	w := m.dialogWidth()
-	for i, l := range inner {
-		inner[i] = lipgloss.NewStyle().MaxWidth(w - 4).Render(l)
-	}
-	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(s.accent.GetForeground()).
-		Padding(0, 1).Width(w).Render(strings.Join(inner, "\n"))
-	out := []string{""}
-	for _, l := range strings.Split(box, "\n") {
-		out = append(out, "  "+l)
-	}
-	return out
+	return inner
 }

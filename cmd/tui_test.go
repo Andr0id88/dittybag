@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -158,5 +159,44 @@ func TestTildePath(t *testing.T) {
 		if got := tildePath(c[0], c[1]); got != c[2] {
 			t.Errorf("tildePath(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
 		}
+	}
+}
+
+func TestTUIDepsCronStatus(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		res  runner.Result
+		on   bool
+		err  bool
+	}{
+		{"installed", runner.Result{Stdout: "0 1 * * * other\n10 11 * * 1-5 /opt/dittybag sync # dittybag\n"}, true, false},
+		{"not installed", runner.Result{Stdout: "0 1 * * * other\n"}, false, false},
+		{"no crontab yet", runner.Result{Stderr: "no crontab for u\n", Err: errors.New("exit status 1")}, false, false},
+		{"failed", runner.Result{Stderr: "permission denied\n", Err: errors.New("exit status 1")}, false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := testDeps(t, k9sLatest, &fakeSrc{})
+			f := &runner.Fake{Results: map[string]runner.Result{"crontab -l": c.res}}
+			d.Runner = f
+			on, err := tuiDeps(context.Background(), d, false, nil).CronStatus(context.Background())
+			if on != c.on || (err != nil) != c.err {
+				t.Fatalf("on %v err %v", on, err)
+			}
+			if len(f.Calls) != 1 || f.Calls[0] != "crontab -l" {
+				t.Fatalf("calls %v, want only crontab -l", f.Calls)
+			}
+		})
+	}
+}
+
+func TestTUIVersion(t *testing.T) {
+	if got := tuiVersion(BuildInfo{Version: "1.2.3"}); got != "1.2.3" {
+		t.Fatalf("got %q", got)
+	}
+	old := readBuildInfo
+	readBuildInfo = func() (*debug.BuildInfo, bool) { return nil, false }
+	t.Cleanup(func() { readBuildInfo = old })
+	if got := tuiVersion(BuildInfo{}); got != "(devel)" {
+		t.Fatalf("got %q", got)
 	}
 }

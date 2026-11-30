@@ -445,7 +445,7 @@ func TestFirstRunBanner(t *testing.T) {
 	d.Adopted = []string{"cli:kubectl", "krew:neat"}
 	d.Config.Krew.Plugins = []string{"neat"}
 	m := newTestModel(t, d, st)
-	v := strings.Join(strings.Fields(plain(view(m))), " ")
+	v := flat(view(m))
 	if !strings.Contains(v, "First run: found 1 CLI and 1 krew plugin on this machine. Nothing changes until you press s.") {
 		t.Fatalf("no first-run banner:\n%s", view(m))
 	}
@@ -471,9 +471,13 @@ func TestFilter(t *testing.T) {
 
 func TestFooter(t *testing.T) {
 	d, st := kubectlInstalled(t)
-	v := plain(view(newTestModel(t, d, st)))
-	if !strings.Contains(v, "1 to install · s apply · last sync never") {
-		t.Fatalf("footer:\n%s", v)
+	m := newTestModel(t, d, st)
+	v := plain(view(m))
+	if head := strings.Split(v, "\n")[0]; !strings.Contains(head, "2 managed · 1 to install · last sync never") {
+		t.Fatalf("header summary:\n%s", v)
+	}
+	if !strings.Contains(keyBar(m), "s apply") {
+		t.Fatalf("no apply key:\n%s", v)
 	}
 }
 
@@ -490,7 +494,7 @@ func TestStatuses(t *testing.T) {
 		"kubectl": {Conflicts: []string{"/home/u/.local/bin/kubectl"}},
 	}}
 	v := view(newTestModel(t, Deps{Config: cfg}, st))
-	for _, want := range []string{"↑ 3.19.2 available", "✓ up to date", "not managed: /home/u/.local/bin/kube", "1 to update"} {
+	for _, want := range []string{"↑ 3.19.2 available", "✓ up to date", "not managed: /home/u/.local/bin/kube", "1 update"} {
 		if !strings.Contains(v, want) {
 			t.Fatalf("missing %q:\n%s", want, v)
 		}
@@ -527,7 +531,7 @@ func TestViewFitsWindow(t *testing.T) {
 	for i := range 100 {
 		idx = append(idx, krew.IndexEntry{Name: fmt.Sprintf("plugin-with-a-rather-long-name-%03d", i), Description: strings.Repeat("long description ", 10)})
 	}
-	for _, size := range [][2]int{{80, 24}, {120, 30}, {60, 15}} {
+	for _, size := range [][2]int{{80, 24}, {120, 30}, {60, 15}, {200, 50}} {
 		m := newTestModel(t, d, st)
 		m = update(t, m, tea.WindowSizeMsg{Width: size[0], Height: size[1]})
 		m = update(t, m, krewIndexMsg{entries: idx})
@@ -689,7 +693,7 @@ func TestFirstRunBannerCounts(t *testing.T) {
 		d, st := kubectlInstalled(t)
 		d.FirstRun = true
 		d.Adopted = c.adopted
-		v := strings.Join(strings.Fields(plain(view(newTestModel(t, d, st)))), " ")
+		v := flat(view(newTestModel(t, d, st)))
 		if !strings.Contains(v, c.want) {
 			t.Fatalf("%v: want %q in\n%s", c.adopted, c.want, v)
 		}
@@ -768,7 +772,7 @@ func TestFooterCounts(t *testing.T) {
 	// kubectl installed and current, k9s to install.
 	d, st := kubectlInstalled(t)
 	m := newTestModel(t, d, st)
-	if v := plain(view(m)); !strings.Contains(v, " 1 to install · s apply · last sync never") {
+	if v := plain(view(m)); !strings.Contains(v, " 1 to install · last sync never") || !strings.Contains(keyBar(m), "s apply") {
 		t.Fatalf("install:\n%s", v)
 	}
 	// Unticking kubectl removes it (one tool, however many actions).
@@ -784,20 +788,21 @@ func TestFooterCounts(t *testing.T) {
 	st.KrewPresent, st.HaveHelm = true, true
 	d.Config.Krew.Plugins = []string{"neat"}
 	d.Config.Helm.Repos = map[string]string{"x": "https://x.example"}
-	if v := plain(view(newTestModel(t, d, st))); !strings.Contains(v, " 2 to install · 1 to update · ") {
+	if v := plain(view(newTestModel(t, d, st))); !strings.Contains(v, " 1 update · 2 to install · ") {
 		t.Fatalf("update:\n%s", v)
 	}
 	// Plan errors are counted and keep the apply hint; never "nothing to apply".
 	d, st = kubectlInstalled(t)
 	delete(d.Config.CLIs, "k9s")
 	d.Config.Helm.Repos = map[string]string{"x": "https://x.example"}
-	if v := plain(view(newTestModel(t, d, st))); !strings.Contains(v, " 1 error · s apply · last sync never") || strings.Contains(v, "nothing to apply") {
-		t.Fatalf("one error:\n%s", v)
+	if m := newTestModel(t, d, st); !strings.Contains(plain(view(m)), " 1 error · last sync never") ||
+		strings.Contains(plain(view(m)), "nothing to apply") || !strings.Contains(keyBar(m), "s apply") {
+		t.Fatalf("one error:\n%s", plain(view(m)))
 	}
 	st.CLIs["k9s"] = plan.CLIState{Err: errors.New("rate limited")}
 	d.Config.CLIs["k9s"] = config.Policy{Kind: config.TrackLatest}
-	if v := plain(view(newTestModel(t, d, st))); !strings.Contains(v, " 2 errors · s apply · last sync never") {
-		t.Fatalf("two errors:\n%s", v)
+	if m := newTestModel(t, d, st); !strings.Contains(plain(view(m)), " 2 errors · last sync never") || !strings.Contains(keyBar(m), "s apply") {
+		t.Fatalf("two errors:\n%s", plain(view(m)))
 	}
 	// Nothing to do.
 	d, st = kubectlInstalled(t)

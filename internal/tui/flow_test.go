@@ -653,7 +653,7 @@ func TestResultMentionsTakeoverOnlyWhenNeeded(t *testing.T) {
 				}
 				return
 			}
-			if !strings.Contains(v, c.want) {
+			if !strings.Contains(flat(v), c.want) {
 				t.Fatalf("missing %q:\n%s", c.want, v)
 			}
 			lines := strings.Split(v, "\n")

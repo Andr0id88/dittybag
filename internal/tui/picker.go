@@ -133,10 +133,22 @@ func (m *Model) pickFocus() {
 	m.pickScroll()
 }
 
-// pickListHeight is the number of versions that fit beside the title, the
-// loading or error line and the hint.
+// pickArea is the picker's size: the details pane when it is shown, else
+// the whole body.
+func (m Model) pickArea() (w, h int) {
+	_, body := m.frame()
+	if m.wide() {
+		dw := detailsWidth(max(1, m.width))
+		return dw - 2, body.h
+	}
+	return body.w, body.h
+}
+
+// pickListHeight is the number of versions that fit under the title and
+// above the loading or error line.
 func (m Model) pickListHeight() int {
-	return max(1, m.bodyHeight()-4-len(m.pickStatusLines()))
+	_, h := m.pickArea()
+	return max(1, h-3-len(m.pickStatusLines()))
 }
 
 // pickStatusLines is the loading, error or empty line under the list.
@@ -144,11 +156,11 @@ func (m Model) pickStatusLines() []string {
 	s, p := m.sty, m.pick
 	switch {
 	case p.loading:
-		return []string{"    " + m.spin.View() + " " + s.dim.Render("loading versions...")}
+		return []string{"  " + m.spin.View() + " " + s.dim.Render("loading versions...")}
 	case p.err != nil:
 		return m.note(s.err, "could not load releases: "+oneLine(p.err.Error()))
 	case len(p.items()) == 0:
-		return []string{"    " + s.dim.Render("no releases found")}
+		return []string{"  " + s.dim.Render("no releases found")}
 	}
 	return nil
 }
@@ -231,17 +243,17 @@ func (m Model) gotVersions(msg versionsMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// pickerLines draws the picker.
-func (m Model) pickerLines() []string {
+// pickerLines draws the picker in w by h cells; its keys are on the key bar.
+func (m Model) pickerLines(w, h int) []string {
 	s := m.sty
 	p := m.pick
-	title := "  " + s.bold.Render("Pick a version of "+p.tool)
+	sub := ""
 	if pol, ok := m.draft.CLIs[p.tool]; ok {
-		title += s.dim.Render("  now " + policyLabel(pol))
+		sub = "now " + policyWords(pol)
 	}
-	out := []string{title, ""}
+	out := []string{" " + s.bold.Render(truncate("Pick a version of "+p.tool, w-1)), " " + s.dim.Render(truncate(sub, w-1)), ""}
 	items := p.items()
-	h := m.pickListHeight()
+	lh := max(1, h-3-len(m.pickStatusLines()))
 	var pinned *version.V
 	if pol, ok := m.draft.CLIs[p.tool]; ok && pol.Kind == config.Pin {
 		pinned = &pol.Pin
@@ -250,7 +262,7 @@ func (m Model) pickerLines() []string {
 	for _, it := range items {
 		vw = max(vw, len(it.v.String()))
 	}
-	for i := p.offset; i < len(items) && i < p.offset+h; i++ {
+	for i := p.offset; i < len(items) && i < p.offset+lh; i++ {
 		it := items[i]
 		var labels []string
 		if it.installed {
@@ -265,24 +277,23 @@ func (m Model) pickerLines() []string {
 		if it.v.IsPre() {
 			labels = append(labels, "(prerelease)")
 		}
-		bar, ver := "  ", s.text.Render(pad(it.v.String(), vw))
-		if i == p.cursor {
-			bar, ver = s.cursorBar.Render("▌")+" ", s.bold.Render(pad(it.v.String(), vw))
+		sel := i == p.cursor
+		pt := &painter{sel: sel, bg: s.selected}
+		pt.add(s.text, " ")
+		if sel {
+			pt.add(s.cursorBar, "▌")
+			pt.add(s.bold, " "+pad(it.v.String(), vw))
+		} else {
+			pt.add(s.text, "  "+pad(it.v.String(), vw))
 		}
-		line := "  " + bar + ver
 		if len(labels) > 0 {
-			line += "  " + s.dim.Render(strings.Join(labels, ", "))
+			pt.add(s.dim, truncate("  "+strings.Join(labels, ", "), max(0, w-3-vw)))
 		}
-		out = append(out, line)
+		if sel {
+			out = append(out, pt.line(w))
+		} else {
+			out = append(out, pt.b.String())
+		}
 	}
-	out = append(out, m.pickStatusLines()...)
-	out = append(out, "")
-	hint := "enter pin · j/k move · esc cancel"
-	if n := p.hiddenPre(); n > 0 && !p.showPre {
-		hint = fmt.Sprintf("enter pin · ctrl+p show %d prereleases · esc cancel", n)
-	} else if p.showPre && n > 0 {
-		hint = "enter pin · ctrl+p hide prereleases · esc cancel"
-	}
-	out = append(out, "  "+s.faint.Render(hint))
-	return out
+	return append(out, m.pickStatusLines()...)
 }

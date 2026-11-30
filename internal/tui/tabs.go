@@ -21,7 +21,12 @@ const (
 	numTabs
 )
 
-var tabNames = [numTabs]string{"CLIs", "Krew plugins", "Helm repos", "Helm plugins"}
+// tabNames and tabShort label the tabs; the short names are used when the
+// full ones do not fit. A new tab is one entry in each.
+var (
+	tabNames = [numTabs]string{"CLIs", "Krew plugins", "Helm repos", "Helm plugins"}
+	tabShort = [numTabs]string{"CLIs", "Krew", "Repos", "Plugins"}
+)
 
 // kind is what a row manages; it matches the tab it lives on.
 type kind int
@@ -80,11 +85,12 @@ type cell struct {
 
 // row is one line of a tab.
 type row struct {
-	key    itemKey
-	name   string
-	ticked bool
-	desc   string // shown on the status line when the cursor is on the row
-	cells  []cell
+	key     itemKey
+	name    string
+	ticked  bool
+	section int    // index into the tab's sectionTitles
+	desc    string // shown on the message line when the cursor is on the row
+	cells   []cell
 }
 
 // column describes a table column after the name. A flex column takes the
@@ -162,17 +168,38 @@ func installedLabel(cs plan.CLIState) string {
 	return "(system)"
 }
 
+// rows are a tab's rows grouped by section, each section in session order.
 func (m Model) rows(tab int) []row {
+	var rows []row
 	switch tab {
 	case tabCLIs:
-		return m.cliRows()
+		rows = m.cliRows()
 	case tabKrew:
-		return m.krewRows()
+		rows = m.krewRows()
 	case tabRepos:
-		return m.repoRows()
+		rows = m.repoRows()
+	default:
+		rows = m.pluginRows()
 	}
-	return m.pluginRows()
+	slices.SortStableFunc(rows, func(a, b row) int { return a.section - b.section })
+	return rows
 }
+
+// CLI sections. A CLI is managed when it was ticked at the start of the
+// session or dittybag has versions of it, so ticking or unticking never
+// moves a row under the cursor.
+const (
+	secManaged = iota
+	secSystem
+	secAvailable
+)
+
+// Krew sections; secUnknown has no header (the plugin state is unknown).
+const (
+	secInstalled = iota
+	secNotInstalled
+	secUnknown
+)
 
 func (m Model) cliRows() []row {
 	names := map[string]bool{}
@@ -194,8 +221,16 @@ func (m Model) cliRows() []row {
 			policy = cell{text: policyLabel(pol), tone: toneText}
 		}
 		st := m.cliStatus(k, pol, ticked, cs)
+		_, initial := m.initial.CLIs[name]
+		sec := secAvailable
+		switch {
+		case initial || len(cs.Installed) > 0 || cs.Active != nil:
+			sec = secManaged
+		case cs.System != nil:
+			sec = secSystem
+		}
 		out = append(out, row{
-			key: k, name: name, ticked: ticked, desc: desc[name],
+			key: k, name: name, ticked: ticked, section: sec, desc: desc[name],
 			cells: []cell{policy, {text: installedLabel(cs), tone: toneDim}, st},
 		})
 	}
@@ -313,8 +348,15 @@ func (m Model) krewRows() []row {
 		default:
 			st = cell{text: "not installed", tone: toneText}
 		}
+		sec := secUnknown
+		switch {
+		case known && installed:
+			sec = secInstalled
+		case known:
+			sec = secNotInstalled
+		}
 		out = append(out, row{
-			key: k, name: name, ticked: ticked, desc: desc[name],
+			key: k, name: name, ticked: ticked, section: sec, desc: desc[name],
 			cells: []cell{{text: ver, tone: toneDim}, st, {text: desc[name], tone: toneDim}},
 		})
 	}
@@ -426,10 +468,10 @@ func (m Model) pluginRows() []row {
 }
 
 // notes are the lines above a tab's table: section errors and hints.
-func (m Model) notes(tab int, rows []row) []string {
+func (m Model) notes(tab int, rows []row, w int) []string {
 	s := m.sty
 	var out []string
-	add := func(style lipgloss.Style, text string) { out = append(out, m.note(style, text)...) }
+	add := func(style lipgloss.Style, text string) { out = append(out, noteLines(style, text, w)...) }
 	st := m.st
 	switch tab {
 	case tabKrew:
@@ -464,9 +506,15 @@ func (m Model) notes(tab int, rows []row) []string {
 	return out
 }
 
-// note wraps a message to the screen, at most three lines, indented.
+// note wraps a message to the body, at most three lines, indented.
 func (m Model) note(style lipgloss.Style, text string) []string {
-	w := max(10, m.width-4)
+	_, body := m.frame()
+	return noteLines(style, text, body.w)
+}
+
+// noteLines wraps a message to width w, at most three lines, indented.
+func noteLines(style lipgloss.Style, text string, w int) []string {
+	w = max(10, w-4)
 	lines := strings.Split(lipgloss.Wrap(text, w, " /:"), "\n")
 	if len(lines) > 3 {
 		lines = lines[:3]
@@ -509,15 +557,16 @@ func pad(s string, w int) string {
 	return s
 }
 
+// Row geometry: a space, the cursor bar, the marker and a space before the
+// name; the name column has one cell more for the changed mark.
 const (
-	gutter  = 2 // cursor bar and space
-	boxW    = 4 // "[x] "
+	gutter  = 4
 	colGap  = 2
 	nameMax = 24
 )
 
-// layout computes the name and column widths for a tab at width w.
-func layout(tab int, rows []row, w int) (nameW int, widths []int) {
+// columns computes the name and column widths for a tab at width w.
+func columns(tab int, rows []row, w int) (nameW int, widths []int) {
 	nameW = lipgloss.Width(nameTitles[tab])
 	for _, r := range rows {
 		nameW = max(nameW, lipgloss.Width(r.name))
@@ -525,7 +574,7 @@ func layout(tab int, rows []row, w int) (nameW int, widths []int) {
 	nameW = min(nameW, nameMax)
 	cols := tabColumns[tab]
 	widths = make([]int, len(cols))
-	used := gutter + boxW + nameW
+	used := gutter + nameW + 1
 	flex := -1
 	for i, c := range cols {
 		if c.flex {
@@ -542,6 +591,19 @@ func layout(tab int, rows []row, w int) (nameW int, widths []int) {
 	if flex >= 0 {
 		widths[flex] = max(0, w-used-colGap)
 	}
+	// Too narrow: fixed columns give way from the right.
+	for i := len(widths) - 1; i >= 0 && used > w; i-- {
+		if i == flex {
+			continue
+		}
+		cut := min(widths[i], used-w)
+		widths[i] -= cut
+		used -= cut
+		if widths[i] < 3 {
+			used -= colGap + widths[i]
+			widths[i] = 0
+		}
+	}
 	return nameW, widths
 }
 
@@ -549,11 +611,11 @@ func cellWidth(c cell) int {
 	return lipgloss.Width(c.text)
 }
 
-// renderHeader is the dim column title line.
-func (m Model) renderHeader(tab int, nameW int, widths []int) string {
+// titlesLine is the faint column title line.
+func (m Model) titlesLine(tab int, nameW int, widths []int) string {
 	var b strings.Builder
-	b.WriteString(strings.Repeat(" ", gutter+boxW))
-	b.WriteString(pad(nameTitles[tab], nameW))
+	b.WriteString(strings.Repeat(" ", gutter))
+	b.WriteString(pad(nameTitles[tab], nameW+1))
 	for i, c := range tabColumns[tab] {
 		if widths[i] == 0 {
 			continue
@@ -564,46 +626,128 @@ func (m Model) renderHeader(tab int, nameW int, widths []int) string {
 	return m.sty.faint.Render(strings.TrimRight(b.String(), " "))
 }
 
-// renderRow draws one table line; cells are truncated to their columns.
-func (m Model) renderRow(r row, selected bool, nameW int, widths []int) string {
+// sectionLine is a group header: its title and how many rows it holds.
+func (m Model) sectionLine(tab, sec, n int) string {
+	return " " + m.sty.section.Render(sectionTitle(tab, sec)) + " " + m.sty.faint.Render(fmt.Sprint(n))
+}
+
+// painter builds one line from styled pieces, laying the selection
+// background under each piece when the line is selected.
+type painter struct {
+	b   strings.Builder
+	sel bool
+	bg  lipgloss.Style
+	w   int
+}
+
+func (p *painter) add(st lipgloss.Style, text string) {
+	if text == "" {
+		return
+	}
+	if !p.sel && strings.TrimSpace(text) == "" {
+		p.b.WriteString(text)
+		p.w += len(text)
+		return
+	}
+	if p.sel {
+		st = st.Background(p.bg.GetBackground())
+	}
+	p.b.WriteString(st.Render(text))
+	p.w += lipgloss.Width(text)
+}
+
+// line pads to w (in the background when selected) and returns the line.
+func (p *painter) line(w int) string {
+	if n := w - p.w; n > 0 {
+		p.add(lipgloss.NewStyle(), strings.Repeat(" ", n))
+	}
+	return p.b.String()
+}
+
+// removing reports whether k is unticked this session and will be removed
+// on apply.
+func (m Model) removing(k itemKey) bool {
+	return m.unticked[k] && !m.inDraft(k) && m.installedOrUnknown(k)
+}
+
+// changed reports whether k differs from what is saved (on a first run,
+// from what was found): the row has unsaved changes.
+func (m Model) changed(k itemKey) bool {
+	base := m.saved
+	if m.d.FirstRun {
+		base = m.initial
+	}
+	d := m.draft
+	switch k.kind {
+	case kindCLI:
+		a, ok1 := base.CLIs[k.name]
+		b, ok2 := d.CLIs[k.name]
+		return ok1 != ok2 || a != b
+	case kindKrew:
+		return slices.Contains(base.Krew.Plugins, k.name) != slices.Contains(d.Krew.Plugins, k.name)
+	case kindRepo:
+		a, ok1 := base.Helm.Repos[k.name]
+		b, ok2 := d.Helm.Repos[k.name]
+		return ok1 != ok2 || a != b
+	}
+	a, ok1 := base.Helm.Plugins[k.name]
+	b, ok2 := d.Helm.Plugins[k.name]
+	return ok1 != ok2 || a != b
+}
+
+// renderRow draws one table line w cells wide; cells are truncated to
+// their columns.
+func (m Model) renderRow(r row, selected bool, nameW int, widths []int, w int) string {
 	s := m.sty
-	var b strings.Builder
+	p := &painter{sel: selected, bg: s.selected}
+	p.add(s.text, " ")
 	if selected {
-		b.WriteString(s.cursorBar.Render("▌") + " ")
+		p.add(s.cursorBar, "▌")
 	} else {
-		b.WriteString("  ")
+		p.add(s.text, " ")
 	}
-	if r.ticked {
-		b.WriteString(s.dim.Render("[") + s.accentBold.Render("x") + s.dim.Render("]") + " ")
-	} else {
-		b.WriteString(s.faint.Render("[ ]") + " ")
+	switch {
+	case m.removing(r.key):
+		p.add(s.err.Bold(true), "✗")
+	case r.ticked:
+		p.add(s.accentBold, "●")
+	default:
+		p.add(s.faint, "○")
 	}
-	name := pad(truncate(r.name, nameW), nameW)
+	p.add(s.text, " ")
+	name := truncate(r.name, nameW)
 	switch {
 	case selected:
-		b.WriteString(s.bold.Render(name))
+		p.add(s.bold, name)
 	case r.ticked:
-		b.WriteString(s.text.Render(name))
+		p.add(s.text, name)
 	default:
-		b.WriteString(s.dim.Render(name))
+		p.add(s.dim, name)
 	}
+	used := lipgloss.Width(name)
+	if m.changed(r.key) {
+		p.add(s.accentBold, "*")
+		used++
+	}
+	p.add(s.text, strings.Repeat(" ", max(0, nameW+1-used)))
 	for i, c := range r.cells {
-		w := widths[i]
-		if w == 0 {
+		cw := widths[i]
+		if cw == 0 {
 			continue
 		}
-		b.WriteString(strings.Repeat(" ", colGap))
+		p.add(s.text, strings.Repeat(" ", colGap))
 		full := c.text
-		if c.short != "" && cellWidth(c) > w && lipgloss.Width(c.short) <= w {
+		if c.short != "" && cellWidth(c) > cw && lipgloss.Width(c.short) <= cw {
 			full = c.short
 		}
-		text := truncate(full, w)
-		out := s.tone(c.tone).Render(text)
-		used := lipgloss.Width(text)
-		b.WriteString(out)
+		text := truncate(full, cw)
+		p.add(s.tone(c.tone), text)
 		if i < len(r.cells)-1 {
-			b.WriteString(strings.Repeat(" ", max(0, w-used)))
+			p.add(s.text, strings.Repeat(" ", max(0, cw-lipgloss.Width(text))))
 		}
 	}
-	return b.String()
+	if !selected {
+		return p.b.String()
+	}
+	return p.line(w)
 }

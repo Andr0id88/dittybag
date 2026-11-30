@@ -1,0 +1,489 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"github.com/Andr0id88/dittybag/internal/apply"
+	"github.com/Andr0id88/dittybag/internal/config"
+	"github.com/Andr0id88/dittybag/internal/krew"
+	"github.com/Andr0id88/dittybag/internal/plan"
+	"github.com/Andr0id88/dittybag/internal/version"
+)
+
+// flat is the plain view as one line of words, without the panel's side
+// borders, so text wrapped inside the panel reads as written.
+func flat(v string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(plain(v), "│", " ")), " ")
+}
+
+// lineIndex is the index of the first plain view line containing s, or -1.
+func lineIndex(v, s string) int {
+	for i, l := range strings.Split(v, "\n") {
+		if strings.Contains(l, s) {
+			return i
+		}
+	}
+	return -1
+}
+
+// rowLine is the plain view line of the named row: the name followed by a
+// space or the changed mark.
+func rowLine(v, name string) string {
+	for _, l := range strings.Split(v, "\n") {
+		for _, mark := range []string{"●", "○", "✗"} {
+			if strings.Contains(l, mark+" "+name+" ") || strings.Contains(l, mark+" "+name+"*") {
+				return l
+			}
+		}
+	}
+	return ""
+}
+
+func resize(t *testing.T, m Model, w, h int) Model {
+	t.Helper()
+	return update(t, m, tea.WindowSizeMsg{Width: w, Height: h})
+}
+
+func TestCLISections(t *testing.T) {
+	d, st := systemState(t)
+	d.FirstRun = false
+	m := newTestModel(t, d, st)
+	v := plain(view(m))
+	order := []string{"MANAGED", " helm ", " stern ", "ON THIS SYSTEM", " k9s ", "AVAILABLE", " argocd "}
+	last := -1
+	for _, s := range order {
+		i := lineIndex(v, s)
+		if i < 0 || i <= last {
+			t.Fatalf("order %v broken at %q (line %d, previous %d):\n%s", order, s, i, last, v)
+		}
+		last = i
+	}
+	// Headers are not rows: the cursor walks from stern straight to k9s.
+	for _, r := range m.visibleRows() {
+		if r.name == "" {
+			t.Fatalf("a section header is selectable: %+v", r)
+		}
+	}
+	m = press(t, moveTo(t, m, "stern"), "down")
+	if r, _ := m.currentRow(); r.name != "k9s" {
+		t.Fatalf("down from stern landed on %q, want k9s", r.name)
+	}
+	m = press(t, m, "g")
+	if r, _ := m.currentRow(); r.name != "helm" {
+		t.Fatalf("g landed on %q, want helm", r.name)
+	}
+	// Ticking a row never moves it under the cursor.
+	m = moveTo(t, m, "argocd")
+	before := m.cursor[m.tab]
+	m = press(t, m, "space")
+	if r, _ := m.currentRow(); r.name != "argocd" || m.cursor[m.tab] != before {
+		t.Fatalf("ticking moved the cursor to %q", r.name)
+	}
+}
+
+func TestFilterHidesEmptySections(t *testing.T) {
+	d, st := systemState(t)
+	d.FirstRun = false
+	m := press(t, newTestModel(t, d, st), "/")
+	m = typeText(t, m, "k9s")
+	m = press(t, m, "enter")
+	v := plain(view(m))
+	if lineIndex(v, "ON THIS SYSTEM") < 0 || lineIndex(v, "MANAGED") >= 0 || lineIndex(v, "AVAILABLE") >= 0 {
+		t.Fatalf("filter k9s:\n%s", v)
+	}
+	if !strings.Contains(v, "1 of 1") && !strings.Contains(v, `filter "k9s": 1`) {
+		t.Fatalf("filter count missing:\n%s", v)
+	}
+}
+
+func TestKrewSections(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	d.Config.Krew.Plugins = []string{"neat"}
+	st.KrewPresent = true
+	st.KrewPlugins = map[string]string{"neat": "v2.0.4", "krew": "v0.4.5"}
+	m := newTestModel(t, d, st)
+	m = update(t, m, krewIndexMsg{entries: []krew.IndexEntry{{Name: "neat"}, {Name: "ctx"}, {Name: "tree"}}})
+	v := plain(view(press(t, m, "tab")))
+	order := []string{"INSTALLED", " neat ", "AVAILABLE", " ctx ", " tree "}
+	last := -1
+	for _, s := range order {
+		i := lineIndex(v, s)
+		if i < 0 || i <= last {
+			t.Fatalf("order %v broken at %q:\n%s", order, s, v)
+		}
+		last = i
+	}
+	// Helm repos are one list without headers.
+	d.Config.Helm.Repos = map[string]string{"a": "https://a.example"}
+	v = plain(view(press(t, newTestModel(t, d, st), "tab", "tab")))
+	if lineIndex(v, "MANAGED") >= 0 || lineIndex(v, "AVAILABLE") >= 0 || lineIndex(v, " a ") < 0 {
+		t.Fatalf("repos tab:\n%s", v)
+	}
+}
+
+func TestRowMarkers(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	m := newTestModel(t, d, st)
+	v := plain(view(m))
+	if strings.Contains(v, "[x]") || strings.Contains(v, "[ ]") {
+		t.Fatalf("old check boxes:\n%s", v)
+	}
+	if l := rowLine(v, "kubectl"); !strings.Contains(l, "●") || strings.Contains(l, "*") {
+		t.Fatalf("ticked unchanged row: %q", l)
+	}
+	if l := rowLine(v, "argocd"); !strings.Contains(l, "○") {
+		t.Fatalf("unticked row: %q", l)
+	}
+	// A changed row gets a mark; a pending removal an ✗ in the error tone.
+	m = press(t, moveTo(t, m, "stern"), "space")
+	m = press(t, moveTo(t, m, "kubectl"), "space")
+	raw := view(m)
+	v = plain(raw)
+	if l := rowLine(v, "stern"); !strings.Contains(l, "● stern*") {
+		t.Fatalf("ticked row without changed mark: %q", l)
+	}
+	if l := rowLine(v, "kubectl"); !strings.Contains(l, "✗ kubectl*") {
+		t.Fatalf("pending removal: %q", l)
+	}
+	red := strings.TrimSuffix(strings.TrimPrefix(strings.SplitN(m.sty.err.Render("X"), "X", 2)[0], "\x1b["), "m")
+	for _, l := range strings.Split(raw, "\n") {
+		if strings.Contains(plain(l), "✗ kubectl") && !strings.Contains(l, red) {
+			t.Fatalf("removal marker not red: %q", l)
+		}
+	}
+}
+
+// The selected row, and only it, carries the highlight background.
+func TestSelectedRowHighlighted(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	m := moveTo(t, newTestModel(t, d, st), "k9s")
+	bg := m.sty.selected.GetBackground()
+	if bg == nil {
+		t.Fatal("no selection background")
+	}
+	code := strings.TrimPrefix(strings.SplitN(m.sty.selected.Render("X"), "X", 2)[0], "\x1b[")
+	if code = strings.TrimSuffix(code, "m"); !strings.HasPrefix(code, "48;") {
+		t.Fatalf("selection style has no background code: %q", code)
+	}
+	hits := 0
+	for _, l := range strings.Split(view(m), "\n") {
+		if strings.Contains(l, code) {
+			hits++
+			if !strings.Contains(plain(l), "▌") || !strings.Contains(plain(l), "k9s") {
+				t.Fatalf("background on a line that is not the cursor row: %q", plain(l))
+			}
+		}
+	}
+	if hits != 1 {
+		t.Fatalf("%d highlighted lines, want 1", hits)
+	}
+}
+
+func TestDetailsPane(t *testing.T) {
+	d, st := systemState(t)
+	d.FirstRun = false
+	m := moveTo(t, newTestModel(t, d, st), "helm")
+
+	// 80 columns: no pane until i.
+	if v := plain(view(m)); strings.Contains(v, "also on this system") || strings.Contains(v, "homepage") {
+		t.Fatalf("details at 80 cols:\n%s", v)
+	}
+	o := press(t, m, "i")
+	v := plain(view(o))
+	for _, want := range []string{"helm", "3.19.x, patches only", "also on this system", "/usr/local/bin/helm", "homepage"} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("overlay missing %q:\n%s", want, v)
+		}
+	}
+	if o = press(t, o, "esc"); strings.Contains(plain(view(o)), "homepage") || o.mode != modeBrowse {
+		t.Fatalf("esc did not close the overlay:\n%s", plain(view(o)))
+	}
+
+	// 120 columns: the pane is always there and follows the cursor.
+	w := resize(t, m, 120, 30)
+	v = plain(view(w))
+	for _, want := range []string{"3.19.x, patches only", "/usr/local/bin/helm", "homepage"} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("pane missing %q:\n%s", want, v)
+		}
+	}
+	w = moveTo(t, w, "stern")
+	if v := plain(view(w)); !strings.Contains(v, "1.31.x, patches only") || !strings.Contains(v, "/usr/bin/stern") {
+		t.Fatalf("pane did not follow the cursor:\n%s", v)
+	}
+}
+
+func TestDetailsPolicyWords(t *testing.T) {
+	for _, c := range []struct {
+		pol  config.Policy
+		want string
+	}{
+		{config.Policy{Kind: config.Pin, Pin: mustV(t, "1.12.3")}, "pinned to 1.12.3"},
+		{config.Policy{Kind: config.TrackMinor, Major: 3, Minor: 19}, "3.19.x, patches only"},
+		{config.Policy{Kind: config.TrackLatest}, "latest release"},
+	} {
+		if got := policyWords(c.pol); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.pol, got, c.want)
+		}
+	}
+}
+
+func TestDetailsOtherKinds(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	d.Config.Krew.Plugins = []string{"neat"}
+	d.Config.Helm.Repos = map[string]string{"jetstack": "https://charts.jetstack.io"}
+	d.Config.Helm.Plugins = map[string]string{"diff": "https://github.com/databus23/helm-diff"}
+	st.KrewPresent, st.HaveHelm = true, true
+	st.KrewPlugins = map[string]string{"neat": "v2.0.4"}
+	st.HelmPlugins = map[string]string{"diff": "3.9.0"}
+	m := resize(t, newTestModel(t, d, st), 120, 30)
+	m = update(t, m, krewIndexMsg{entries: []krew.IndexEntry{{Name: "neat", Description: "Remove clutter from manifests"}}})
+	m = press(t, m, "tab")
+	if v := plain(view(m)); !strings.Contains(v, "v2.0.4") || !strings.Contains(v, "Remove clutter") {
+		t.Fatalf("krew details:\n%s", v)
+	}
+	m = press(t, m, "tab")
+	if v := plain(view(m)); strings.Count(v, "https://charts.jetstack.io") < 2 {
+		t.Fatalf("repo details:\n%s", v)
+	}
+	m = press(t, m, "tab")
+	if v := plain(view(m)); strings.Count(v, "3.9.0") < 2 || strings.Count(v, "databus23") < 2 {
+		t.Fatalf("plugin details:\n%s", v)
+	}
+}
+
+func TestHeaderSummary(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	d.Version = "v0.2.0"
+	m := newTestModel(t, d, st)
+	head := plain(strings.Split(view(m), "\n")[0])
+	for _, want := range []string{"dittybag v0.2.0", "2 managed · 1 to install · last sync never"} {
+		if !strings.Contains(head, want) {
+			t.Fatalf("header %q missing %q", head, want)
+		}
+	}
+	if strings.Contains(head, "cron") {
+		t.Fatalf("cron shown without CronStatus: %q", head)
+	}
+	// Updates count what apply would update.
+	a, b := mustV(t, "0.50.5"), mustV(t, "0.50.6")
+	st.CLIs["k9s"] = plan.CLIState{Installed: []version.V{a}, Active: &a, Available: []version.V{b, a}}
+	if head := plain(strings.Split(view(newTestModel(t, d, st)), "\n")[0]); !strings.Contains(head, "2 managed · 1 update · last sync never") {
+		t.Fatalf("header %q", head)
+	}
+}
+
+func TestHeaderCron(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		on   bool
+		err  error
+		want string // "" means no cron part
+	}{
+		{"on", true, nil, "cron on"},
+		{"off", false, nil, "cron off"},
+		{"error", false, errors.New("crontab: permission denied"), "cron unknown"},
+		{"no crontab", false, fmt.Errorf("run crontab: %w", exec.ErrNotFound), ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d, st := kubectlInstalled(t)
+			calls := 0
+			d.CronStatus = func(context.Context) (bool, error) { calls++; return c.on, c.err }
+			m := newTestModel(t, d, st)
+			if head := plain(strings.Split(view(m), "\n")[0]); !strings.Contains(head, "cron unknown") {
+				t.Fatalf("while loading: %q", head)
+			}
+			m = drive(t, m, m.Init())
+			if calls != 1 {
+				t.Fatalf("CronStatus called %d times", calls)
+			}
+			head := plain(strings.Split(view(m), "\n")[0])
+			if c.want == "" {
+				if strings.Contains(head, "cron") {
+					t.Fatalf("header %q mentions cron", head)
+				}
+				return
+			}
+			if !strings.Contains(head, c.want) {
+				t.Fatalf("header %q, want %q", head, c.want)
+			}
+		})
+	}
+}
+
+// keyBar is the plain last line of the view.
+func keyBar(m Model) string {
+	lines := strings.Split(plain(view(m)), "\n")
+	return lines[len(lines)-1]
+}
+
+func TestKeyBarIsContextual(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	m := newTestModel(t, d, st)
+	ticked := keyBar(moveTo(t, m, "kubectl"))
+	for _, want := range []string{"space untick", "enter pin", "p policy", "s apply", "? help"} {
+		if !strings.Contains(ticked, want) {
+			t.Fatalf("ticked CLI bar %q missing %q", ticked, want)
+		}
+	}
+	if !strings.Contains(ticked, "i details") {
+		t.Fatalf("narrow bar %q has no i details", ticked)
+	}
+	unticked := keyBar(moveTo(t, m, "argocd"))
+	if !strings.Contains(unticked, "space tick") || strings.Contains(unticked, "p policy") {
+		t.Fatalf("unticked CLI bar %q", unticked)
+	}
+	if wide := keyBar(resize(t, m, 120, 30)); strings.Contains(wide, "i details") {
+		t.Fatalf("wide bar %q offers i although the pane is shown", wide)
+	}
+	repos := keyBar(press(t, m, "tab", "tab"))
+	if !strings.Contains(repos, "a add") || strings.Contains(repos, "enter pin") || strings.Contains(repos, "p policy") {
+		t.Fatalf("repos bar %q", repos)
+	}
+	// Narrow: truncated, help still there.
+	narrow := keyBar(resize(t, moveTo(t, m, "kubectl"), 60, 15))
+	if !strings.HasSuffix(strings.TrimRight(narrow, " "), "? help") || lipgloss.Width(narrow) > 60 {
+		t.Fatalf("60 col bar %q", narrow)
+	}
+	// Nothing to apply and nothing changed: no apply key.
+	d, st = kubectlInstalled(t)
+	delete(d.Config.CLIs, "k9s")
+	if bar := keyBar(newTestModel(t, d, st)); strings.Contains(bar, "s apply") {
+		t.Fatalf("apply offered with nothing to apply: %q", bar)
+	}
+	// Other modes have their own keys.
+	if bar := keyBar(press(t, moveTo(t, m, "kubectl"), "enter")); !strings.Contains(bar, "enter pin") {
+		t.Fatalf("picker bar %q", bar)
+	}
+	if bar := keyBar(press(t, m, "?")); !strings.Contains(bar, "press any key to close") {
+		t.Fatalf("help bar %q", bar)
+	}
+}
+
+func TestHelpListsKeyGroups(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	v := plain(view(press(t, newTestModel(t, d, st), "?")))
+	for _, want := range []string{"Move", "Select", "View", "Apply", "space", "enter", "/", "i", "?"} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("help missing %q:\n%s", want, v)
+		}
+	}
+}
+
+// modeSetups put a model into each screen.
+var modeSetups = []struct {
+	name  string
+	setup func(t *testing.T, m Model) Model
+}{
+	{"browse", func(t *testing.T, m Model) Model { return m }},
+	{"browse end", func(t *testing.T, m Model) Model { return press(t, m, "G") }},
+	{"filter", func(t *testing.T, m Model) Model { return typeText(t, press(t, m, "/"), "k") }},
+	{"help", func(t *testing.T, m Model) Model { return press(t, m, "?") }},
+	{"details", func(t *testing.T, m Model) Model { return press(t, moveTo(t, m, "kubectl"), "i") }},
+	{"picker", func(t *testing.T, m Model) Model { return press(t, moveTo(t, m, "kubectl"), "enter") }},
+	{"add", func(t *testing.T, m Model) Model { return press(t, m, "tab", "tab", "a") }},
+	{"quit", func(t *testing.T, m Model) Model { return press(t, moveTo(t, m, "argocd"), "space", "q") }},
+	{"confirm", func(t *testing.T, m Model) Model { return press(t, moveTo(t, m, "kubectl"), "space", "s") }},
+	{"applying", func(t *testing.T, m Model) Model {
+		m = press(t, moveTo(t, m, "kubectl"), "space", "s", "y")
+		m.run.ch = make(chan tea.Msg)
+		m.run.lines = []progressMsg{{a: m.run.plan.Actions[0]}}
+		return m
+	}},
+	{"result", func(t *testing.T, m Model) Model {
+		m = press(t, moveTo(t, m, "kubectl"), "space", "s", "y")
+		return update(t, m, applyDoneMsg{res: apply.Result{Done: m.run.plan.Actions}, takeover: hint{copies: 2}})
+	}},
+}
+
+func TestEveryModeFitsWindow(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	d.FirstRun = true
+	d.Adopted = []string{"cli:kubectl", "krew:neat", "helm-repo:a", "helm-plugin:diff"}
+	d.Version = "v0.2.0-with-a-long-suffix"
+	d.CronStatus = func(context.Context) (bool, error) { return true, nil }
+	k := st.CLIs["k9s"]
+	k.Conflicts = []string{"/a/very/long/path/that/goes/on/and/on/and/on/and/on/bin/k9s"}
+	st.CLIs["k9s"] = k
+	for _, size := range [][2]int{{60, 15}, {80, 24}, {120, 30}, {200, 50}} {
+		for _, ms := range modeSetups {
+			m := resize(t, newTestModel(t, d, st), size[0], size[1])
+			m = ms.setup(t, m)
+			v := view(m)
+			lines := strings.Split(v, "\n")
+			if len(lines) > size[1] {
+				t.Fatalf("%dx%d %s: %d lines:\n%s", size[0], size[1], ms.name, len(lines), plain(v))
+			}
+			for _, l := range lines {
+				if w := lipgloss.Width(l); w > size[0] {
+					t.Fatalf("%dx%d %s: width %d > %d: %q", size[0], size[1], ms.name, w, size[0], plain(l))
+				}
+			}
+			if !strings.Contains(lines[0], "dittybag") {
+				t.Fatalf("%dx%d %s: no header:\n%s", size[0], size[1], ms.name, plain(v))
+			}
+			if size[0] >= 80 && ms.name == "help" && !strings.Contains(plain(v), "press any key to close") {
+				t.Fatalf("%dx%d help clipped:\n%s", size[0], size[1], plain(v))
+			}
+		}
+	}
+}
+
+// The cursor row stays on screen at every size, also near section headers.
+func TestCursorVisibleAtEverySize(t *testing.T) {
+	d, st := systemState(t)
+	for _, size := range [][2]int{{60, 15}, {80, 24}, {120, 30}} {
+		m := resize(t, newTestModel(t, d, st), size[0], size[1])
+		for _, r := range m.visibleRows() {
+			mm := moveTo(t, m, r.name)
+			if l := rowLine(plain(view(mm)), r.name); !strings.Contains(l, "▌") {
+				t.Fatalf("%v: cursor on %s not visible:\n%s", size, r.name, plain(view(mm)))
+			}
+		}
+	}
+}
+
+func TestFrameDroppedWhenNarrow(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	m := newTestModel(t, d, st)
+	if v := plain(view(m)); !strings.Contains(v, "╭") || !strings.Contains(v, "╯") {
+		t.Fatalf("80x24 without a panel:\n%s", v)
+	}
+	if v := plain(view(resize(t, m, 60, 15))); strings.Contains(v, "╭") || strings.Contains(v, "│") {
+		t.Fatalf("60x15 with a panel:\n%s", v)
+	}
+}
+
+// layout is the single source of the geometry the view draws.
+func TestLayoutGeometry(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	m := newTestModel(t, d, st)
+	l := m.layout()
+	if !l.framed || l.details.w != 0 || l.list.w != 78 || l.body.h != 19 {
+		t.Fatalf("80x24 layout %+v", l)
+	}
+	l = resize(t, m, 120, 30).layout()
+	if l.details.w == 0 || l.list.w+l.details.w+1 != 118 {
+		t.Fatalf("120x30 layout %+v", l)
+	}
+	l = resize(t, m, 60, 15).layout()
+	if l.framed || l.list.w != 60 {
+		t.Fatalf("60x15 layout %+v", l)
+	}
+	// The visible rows are where the view draws them.
+	m = resize(t, m, 80, 24)
+	l = m.layout()
+	lines := strings.Split(plain(view(m)), "\n")
+	r, _ := m.currentRow()
+	if l.rows.y+m.cursorLine()-m.offset[m.tab] >= len(lines) || !strings.Contains(lines[l.rows.y+m.cursorLine()-m.offset[m.tab]], r.name) {
+		t.Fatalf("cursor row %s not at y %d:\n%s", r.name, l.rows.y+m.cursorLine()-m.offset[m.tab], strings.Join(lines, "\n"))
+	}
+}

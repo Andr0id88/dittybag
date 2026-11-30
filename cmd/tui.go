@@ -31,7 +31,7 @@ import (
 var isTerminal = stdoutIsTTY
 
 // runTUI is `dittybag` without a subcommand.
-func runTUI(cmd *cobra.Command) error {
+func runTUI(cmd *cobra.Command, v BuildInfo) error {
 	stderr := cmd.ErrOrStderr()
 	if !isTerminal() {
 		fmt.Fprintln(stderr, "dittybag: the interactive screen needs a terminal.")
@@ -64,12 +64,23 @@ func runTUI(cmd *cobra.Command) error {
 		}
 		firstRun = true
 	}
-	if _, err := tea.NewProgram(tui.New(tuiDeps(ctx, d, firstRun, adopted)), tea.WithContext(ctx)).Run(); err != nil &&
+	td := tuiDeps(ctx, d, firstRun, adopted)
+	td.Version = tuiVersion(v)
+	if _, err := tea.NewProgram(tui.New(td), tea.WithContext(ctx)).Run(); err != nil &&
 		!errors.Is(err, tea.ErrProgramKilled) {
 		fmt.Fprintln(stderr, "dittybag:", err)
 		return exitError{exitFailed}
 	}
 	return nil
+}
+
+// tuiVersion is the version the TUI header shows, from the same build info
+// as `dittybag version`.
+func tuiVersion(v BuildInfo) string {
+	if v = withBuildInfo(v); v.Version != "" {
+		return v.Version
+	}
+	return "(devel)"
 }
 
 // adoptMachine builds the first-run config from what is installed. d holds
@@ -227,6 +238,12 @@ func tuiDeps(ctx context.Context, d *Deps, firstRun bool, adopted []string) tui.
 		},
 		LastSync: func() (*apply.Summary, error) { return apply.ReadSummary(d.Paths) },
 		Takeover: func(context.Context) (int, bool) { return takeoverHint(cur(), os.Getenv) },
+		// CronStatus reads the crontab through the guarded runner, as
+		// doctor does; a missing crontab command surfaces as exec.ErrNotFound.
+		CronStatus: func(ctx context.Context) (bool, error) {
+			line, err := cronLine(ctx, d.runner())()
+			return line != "", err
+		},
 		Versions: func(ctx context.Context, tool string) ([]version.V, error) {
 			t, ok := d.Catalog.Get(tool)
 			if !ok {
