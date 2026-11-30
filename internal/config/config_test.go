@@ -264,3 +264,75 @@ func TestPrereleasePinRoundTrips(t *testing.T) {
 		}
 	}
 }
+
+// Save writes through a unique temp file: a stale or foreign
+// "config.yaml.tmp" is neither needed nor touched, and nothing is left over.
+func TestSaveUsesUniqueTempFile(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.yaml")
+	// A directory where the old fixed temp name was: WriteFile on it fails.
+	if err := os.Mkdir(p+".tmp", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(p, Default()); err != nil {
+		t.Fatalf("save next to a foreign .tmp: %v", err)
+	}
+	if fi, err := os.Stat(p + ".tmp"); err != nil || !fi.IsDir() {
+		t.Fatalf("foreign .tmp touched: %v", err)
+	}
+	left, _ := filepath.Glob(filepath.Join(dir, ".config-*.tmp"))
+	if len(left) != 0 {
+		t.Fatalf("temp files left: %v", left)
+	}
+}
+
+// A failed rename removes the temp file again.
+func TestSaveCleansUpOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.yaml")
+	// A non-empty directory at the target makes the rename fail.
+	if err := os.MkdirAll(filepath.Join(p, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(p, Default()); err == nil {
+		t.Fatal("save over a directory succeeded")
+	}
+	left, _ := filepath.Glob(filepath.Join(dir, ".config-*.tmp"))
+	if len(left) != 0 {
+		t.Fatalf("temp files left: %v", left)
+	}
+}
+
+func TestEqual(t *testing.T) {
+	a := Default()
+	b := Default()
+	b.CLIs = map[string]Policy{}
+	for k, v := range a.CLIs {
+		b.CLIs[k] = v
+	}
+	if !Equal(a, b) {
+		t.Error("copies differ")
+	}
+	b.Helm.Repos = map[string]string{} // empty and nil maps are the same config
+	if !Equal(a, b) {
+		t.Error("empty map differs from nil")
+	}
+	b.CLIs["k9s"] = Policy{Kind: TrackMinor, Major: 0, Minor: 50}
+	if Equal(a, b) {
+		t.Error("changed policy equal")
+	}
+	if Equal(a, nil) || Equal(nil, a) || !Equal(nil, nil) {
+		t.Error("nil handling")
+	}
+}
+
+func TestEqualIgnoresKrewOrder(t *testing.T) {
+	a := &Config{Version: 1, Krew: KrewConfig{Plugins: []string{"b", "a"}}}
+	b := &Config{Version: 1, Krew: KrewConfig{Plugins: []string{"a", "b"}}}
+	if !Equal(a, b) {
+		t.Error("plugin order matters")
+	}
+	if a.Krew.Plugins[0] != "b" {
+		t.Error("Equal sorted its argument")
+	}
+}

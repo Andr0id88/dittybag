@@ -154,7 +154,8 @@ func Load(path string) (*Config, error) {
 	return c, nil
 }
 
-// Save writes c to path atomically (tmp file then rename), creating the
+// Save writes c to path atomically (a unique temp file in the same
+// directory, then rename), creating the
 // parent directory. A symlinked path (dotfiles managed with stow) stays a
 // symlink: the file it points to is replaced instead.
 func Save(path string, c *Config) error {
@@ -178,11 +179,23 @@ func Save(path string, c *Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(path), ".config-*.tmp")
+	if err != nil {
 		return err
 	}
-	if err := os.Chmod(tmp, 0o644); err != nil {
+	tmp := f.Name()
+	fail := func(err error) error {
+		f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		return fail(err)
+	}
+	if err := f.Chmod(0o644); err != nil {
+		return fail(err)
+	}
+	if err := f.Close(); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
@@ -191,6 +204,24 @@ func Save(path string, c *Config) error {
 		return err
 	}
 	return nil
+}
+
+// Equal reports whether a and b hold the same configuration, as they would
+// be saved: an empty section equals a missing one and the order of krew
+// plugins does not matter. nil (no config) equals only nil.
+func Equal(a, b *Config) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	norm := func(c *Config) *Config {
+		n := *c
+		n.Krew.Plugins = append([]string(nil), c.Krew.Plugins...)
+		sort.Strings(n.Krew.Plugins)
+		return &n
+	}
+	da, errA := yaml.Marshal(norm(a))
+	db, errB := yaml.Marshal(norm(b))
+	return errA == nil && errB == nil && bytes.Equal(da, db)
 }
 
 // Validate checks version, tool names (via known) and helm repo URLs. Errors
