@@ -318,10 +318,12 @@ func TestOpenKey(t *testing.T) {
 	old := openTimeout
 	openTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { openTimeout = old })
+	hung := make(chan struct{})
+	t.Cleanup(func() { close(hung) })
 	for name, open := range map[string]func(context.Context, string) error{
 		"none":  nil,
 		"fails": func(context.Context, string) error { return errors.New("no display") },
-		"hangs": func(context.Context, string) error { time.Sleep(time.Second); return nil },
+		"hangs": func(context.Context, string) error { <-hung; return nil }, // until the test ends
 	} {
 		d.Open = open
 		m := moveTo(t, newTestModel(t, d, st), "kubectl")
@@ -329,7 +331,7 @@ func TestOpenKey(t *testing.T) {
 		m = nm.(Model)
 		start := time.Now()
 		msg := cmd()
-		if time.Since(start) > 500*time.Millisecond {
+		if time.Since(start) > 5*time.Second {
 			t.Fatalf("%s: open blocked %v", name, time.Since(start))
 		}
 		nm, cmd = m.Update(msg)

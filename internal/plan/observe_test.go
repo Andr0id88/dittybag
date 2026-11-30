@@ -112,11 +112,17 @@ func TestObservePinnedSkipsVersionFetch(t *testing.T) {
 	}
 }
 
-// slowSrc answers after a delay; tools named in fail get an error.
+// slowSrc answers after a delay; tools named in fail get an error. With
+// together set, each lookup first waits (up to 10s, then records missed)
+// until that many run at once: proof of overlap that does not time the run.
 type slowSrc struct {
 	delay         time.Duration
 	fail          map[string]bool
 	inFlight, max atomic.Int32
+	together      int32
+	allIn         chan struct{}
+	once          sync.Once
+	missed        atomic.Bool
 }
 
 func (s *slowSrc) Versions(_ context.Context, t catalog.Tool) ([]version.V, error) {
@@ -126,6 +132,16 @@ func (s *slowSrc) Versions(_ context.Context, t catalog.Tool) ([]version.V, erro
 		m := s.max.Load()
 		if n <= m || s.max.CompareAndSwap(m, n) {
 			break
+		}
+	}
+	if s.allIn != nil {
+		if n >= s.together {
+			s.once.Do(func() { close(s.allIn) })
+		}
+		select {
+		case <-s.allIn:
+		case <-time.After(10 * time.Second):
+			s.missed.Store(true)
 		}
 	}
 	time.Sleep(s.delay)
@@ -141,16 +157,16 @@ func (s *slowSrc) Fetch(context.Context, catalog.Tool, version.V, catalog.Target
 
 func TestObserveFetchesConcurrently(t *testing.T) {
 	cat, _ := catalog.Load()
-	const delay = 300 * time.Millisecond
-	src := &slowSrc{delay: delay, fail: map[string]bool{"stern": true}}
+	// The four lookups wait for each other: one after another, the first
+	// would wait in vain.
+	src := &slowSrc{fail: map[string]bool{"stern": true}, together: 4, allIn: make(chan struct{})}
 	cfg := &config.Config{Version: 1, CLIs: map[string]config.Policy{}}
 	for _, n := range []string{"k9s", "kubectx", "stern", "helm"} {
 		cfg.CLIs[n] = config.Policy{Kind: config.TrackLatest}
 	}
-	start := time.Now()
 	st := Observe(context.Background(), cfg, cat, testStore(t), src, nil, nil, noPath, nil)
-	if el := time.Since(start); el >= 3*delay {
-		t.Fatalf("4 fetches took %v, want about one delay (%v)", el, delay)
+	if src.missed.Load() {
+		t.Fatal("the 4 lookups never ran at the same time")
 	}
 	for _, n := range []string{"k9s", "kubectx", "helm"} {
 		if cs := st.CLIs[n]; cs.Err != nil || len(cs.Available) != 2 {
@@ -165,10 +181,10 @@ func TestObserveFetchesConcurrently(t *testing.T) {
 	for _, n := range []string{"kubectl", "talosctl", "kustomize", "yq"} {
 		cfg.CLIs[n] = config.Policy{Kind: config.TrackLatest}
 	}
-	src = &slowSrc{delay: 50 * time.Millisecond}
+	src = &slowSrc{delay: 20 * time.Millisecond, together: 4, allIn: make(chan struct{})}
 	Observe(context.Background(), cfg, cat, testStore(t), src, nil, nil, noPath, nil)
-	if got := src.max.Load(); got != 4 {
-		t.Fatalf("max concurrent fetches = %d, want 4", got)
+	if got := src.max.Load(); got > 4 || src.missed.Load() {
+		t.Fatalf("max concurrent fetches = %d (4 at once reached: %v), want 4", got, !src.missed.Load())
 	}
 }
 

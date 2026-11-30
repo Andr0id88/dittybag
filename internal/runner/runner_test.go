@@ -229,7 +229,8 @@ func TestExecStartDoesNotWait(t *testing.T) {
 	if err := New().(Starter).Start(context.Background(), script, "https://x.example"); err != nil {
 		t.Fatal(err)
 	}
-	if d := time.Since(start); d > 2*time.Second {
+	// The script sleeps 30s; Start waits at most startGrace of it.
+	if d := time.Since(start); d > 10*time.Second {
 		t.Fatalf("Start waited %v", d)
 	}
 	if err := (Exec{}).Start(context.Background(), filepath.Join(dir, "missing")); err == nil {

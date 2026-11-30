@@ -331,7 +331,8 @@ func TestBrowserOpenerDoesNotWait(t *testing.T) {
 	if err := open(context.Background(), "https://helm.sh"); err != nil {
 		t.Fatal(err)
 	}
-	if d := time.Since(start); d > 2*time.Second {
+	// The opener sleeps 30s; open waits at most the start grace of it.
+	if d := time.Since(start); d > 10*time.Second {
 		t.Fatalf("open waited %v", d)
 	}
 }

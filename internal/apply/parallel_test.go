@@ -24,10 +24,28 @@ type slowSource struct {
 	block   map[string]bool // wait for ctx to be cancelled
 	onStart func(name string)
 
+	// together, when set, holds every download until that many are in
+	// flight at once; a download still waiting after gateTimeout records
+	// gateMissed. It proves overlap without timing the run.
+	together   int
+	allIn      chan struct{}
+	gateMissed atomic.Bool
+
 	mu        sync.Mutex
 	inFlight  int
 	maxFlight int
 	started   []string
+}
+
+// gateTimeout is how long a gated download waits for the others: long
+// enough for any slow machine, and reached only when downloads do not
+// overlap.
+const gateTimeout = 10 * time.Second
+
+// gate makes the next downloads wait until n of them run at once.
+func (s *slowSource) gate(n int) *slowSource {
+	s.together, s.allIn = n, make(chan struct{})
+	return s
 }
 
 func (s *slowSource) Versions(context.Context, catalog.Tool) ([]version.V, error) { return nil, nil }
@@ -37,7 +55,19 @@ func (s *slowSource) Fetch(ctx context.Context, t catalog.Tool, _ version.V, _ c
 	s.inFlight++
 	s.maxFlight = max(s.maxFlight, s.inFlight)
 	s.started = append(s.started, t.Name)
+	if s.together > 0 && s.inFlight == s.together {
+		close(s.allIn)
+		s.together = -1 // open for good
+	}
+	allIn := s.allIn
 	s.mu.Unlock()
+	if allIn != nil {
+		select {
+		case <-allIn:
+		case <-time.After(gateTimeout):
+			s.gateMissed.Store(true)
+		}
+	}
 	defer func() {
 		s.mu.Lock()
 		s.inFlight--
@@ -131,24 +161,20 @@ func noVersionDir(t *testing.T, env Env, names ...string) {
 }
 
 func TestExecuteDownloadsInParallel(t *testing.T) {
-	const delay = 300 * time.Millisecond
 	tools := []string{"k9s", "yq", "helm", "kubectl"}
-	src := &slowSource{delay: map[string]time.Duration{}}
-	for _, n := range tools {
-		src.delay[n] = delay
-	}
+	// Every download waits until all four run at once: run one after
+	// another, the first would wait in vain.
+	src := (&slowSource{}).gate(4)
 	env := parallelEnv(t, src, 4)
-	start := time.Now()
 	res := Execute(context.Background(), env, installAndSwitch(tools...), nil)
-	elapsed := time.Since(start)
 	if len(res.Failed) != 0 || len(res.Done) != 8 {
 		t.Fatalf("%+v", res)
 	}
-	if elapsed >= 2*delay {
-		t.Errorf("took %v, want about one delay (%v)", elapsed, delay)
+	if src.gateMissed.Load() {
+		t.Error("the four downloads never ran at the same time")
 	}
-	if src.maxFlight != 4 {
-		t.Errorf("max in flight = %d, want 4", src.maxFlight)
+	if src.maxFlight > 4 {
+		t.Errorf("max in flight = %d, want at most 4", src.maxFlight)
 	}
 	for _, n := range tools {
 		if _, err := os.Lstat(filepath.Join(env.Store.P.Bin, n)); err != nil {
@@ -160,16 +186,21 @@ func TestExecuteDownloadsInParallel(t *testing.T) {
 func TestExecuteParallelIsBounded(t *testing.T) {
 	tools := []string{"k9s", "yq", "helm", "kubectl", "stern"}
 	for _, tc := range []struct{ parallel, want int }{{2, 2}, {0, 3}} {
-		src := &slowSource{delay: map[string]time.Duration{}}
+		// The bound is reached (the first downloads wait for each other)
+		// and never passed, however long each download takes.
+		src := (&slowSource{delay: map[string]time.Duration{}}).gate(tc.want)
 		for _, n := range tools {
-			src.delay[n] = 50 * time.Millisecond
+			src.delay[n] = 20 * time.Millisecond
 		}
 		res := Execute(context.Background(), parallelEnv(t, src, tc.parallel), installAndSwitch(tools...), nil)
 		if len(res.Failed) != 0 {
 			t.Fatalf("%+v", res.Failed)
 		}
-		if src.maxFlight != tc.want {
-			t.Errorf("Parallel=%d: max in flight = %d, want %d", tc.parallel, src.maxFlight, tc.want)
+		if src.gateMissed.Load() {
+			t.Errorf("Parallel=%d: %d downloads never ran at once", tc.parallel, tc.want)
+		}
+		if src.maxFlight > tc.want {
+			t.Errorf("Parallel=%d: max in flight = %d, want at most %d", tc.parallel, src.maxFlight, tc.want)
 		}
 	}
 }

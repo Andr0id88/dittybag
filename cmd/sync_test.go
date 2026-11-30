@@ -33,6 +33,12 @@ type fakeSrc struct {
 	failFetch map[string]bool
 	delay     map[string]time.Duration
 
+	// together, when set, holds each download until that many are in
+	// flight; one still waiting after 10s records gateMissed.
+	together   int
+	allIn      chan struct{}
+	gateMissed bool
+
 	mu        sync.Mutex
 	inFlight  int
 	maxFlight int
@@ -58,7 +64,21 @@ func (f *fakeSrc) Fetch(_ context.Context, t catalog.Tool, _ version.V, _ catalo
 	f.mu.Lock()
 	f.inFlight++
 	f.maxFlight = max(f.maxFlight, f.inFlight)
+	if f.together > 0 && f.inFlight == f.together {
+		close(f.allIn)
+		f.together = -1
+	}
+	allIn := f.allIn
 	f.mu.Unlock()
+	if allIn != nil {
+		select {
+		case <-allIn:
+		case <-time.After(10 * time.Second):
+			f.mu.Lock()
+			f.gateMissed = true
+			f.mu.Unlock()
+		}
+	}
 	defer func() {
 		f.mu.Lock()
 		f.inFlight--
@@ -506,13 +526,16 @@ func TestSyncOutputUnchangedWithParallel(t *testing.T) {
 	d := testDeps(t, "version: 1\nclis:\n  helm: {track: latest}\n  k9s: {track: latest}\n", src)
 	install(t, d, src, "helm", "3.19.5")
 	install(t, d, src, "k9s", "0.50.6")
+	// From here the two downloads wait for each other: in a row, the
+	// first would wait in vain.
+	src.together, src.allIn = 2, make(chan struct{})
 	code, out, errOut := run(t, d)
 	want := "upgraded helm 3.19.5 -> 3.19.6\nupgraded k9s 0.50.6 -> 0.50.7\n"
 	if code != 0 || out != want || errOut != "" {
 		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 	}
-	if src.maxFlight != 2 {
-		t.Errorf("max downloads in flight = %d, want 2 (sync uses the parallel default)", src.maxFlight)
+	if src.gateMissed || src.maxFlight > 2 {
+		t.Errorf("both downloads at once: %v, max in flight %d (sync uses the parallel default)", !src.gateMissed, src.maxFlight)
 	}
 }
 
