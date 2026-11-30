@@ -236,3 +236,27 @@ func TestExecStartDoesNotWait(t *testing.T) {
 		t.Fatal("starting a missing binary succeeded")
 	}
 }
+
+// An opener that fails at once (no browser configured) is an error; one
+// that exits cleanly at once is not. Neither waits out the grace period.
+func TestExecStartEarlyExit(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	start := time.Now()
+	err := (Exec{}).Start(context.Background(), write("fail", "echo no browser >&2; exit 3"), "https://x.example")
+	if err == nil || !strings.Contains(err.Error(), "fail") || !strings.Contains(err.Error(), "3") {
+		t.Fatalf("err = %v", err)
+	}
+	if err := (Exec{}).Start(context.Background(), write("ok", "exit 0"), "https://x.example"); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d >= startGrace {
+		t.Fatalf("early exits waited %v", d)
+	}
+}

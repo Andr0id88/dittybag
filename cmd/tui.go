@@ -110,9 +110,10 @@ func mouseOn(noMouse bool, getenv func(string) string) bool {
 
 // browserOpener opens a web URL with xdg-open (Linux and the BSDs, only with
 // a display) or open (macOS), started detached through the guarded runner:
-// it returns once the opener runs, so a browser it keeps in the foreground
-// holds nothing up. Any other case is an error, and the TUI shows and
-// copies the URL instead.
+// it returns once the opener exits or has run for half a second, so a
+// browser it keeps in the foreground holds nothing up. An opener that fails
+// at once, and any other case, is an error, and the TUI shows and copies
+// the URL instead.
 func browserOpener(r runner.Runner, goos string, getenv func(string) string, look func(string) (string, error)) func(context.Context, string) error {
 	return func(ctx context.Context, u string) error {
 		if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {

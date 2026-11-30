@@ -432,3 +432,22 @@ func TestTUIDepsSaveConfigGuards(t *testing.T) {
 		}
 	})
 }
+
+// An opener that fails at once counts as not opened: the TUI then shows
+// and copies the URL.
+func TestBrowserOpenerEarlyFailure(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "xdg-open")
+	if err := os.WriteFile(bad, []byte("#!/bin/sh\nexit 4\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	open := browserOpener(runner.New(), "linux", func(k string) string {
+		if k == "DISPLAY" {
+			return ":0"
+		}
+		return ""
+	}, func(string) (string, error) { return bad, nil })
+	if err := open(context.Background(), "https://helm.sh"); err == nil {
+		t.Fatal("a failed opener counted as opened")
+	}
+}

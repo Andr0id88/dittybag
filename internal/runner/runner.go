@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Runner runs one command. env entries are appended to os.Environ(); name
@@ -37,11 +38,17 @@ type Starter interface {
 // Exec runs real processes.
 type Exec struct{}
 
+// startGrace is how long Start watches a started process for an early
+// exit.
+const startGrace = 500 * time.Millisecond
+
 // Start implements Starter. The process gets the null device for stdin,
 // stdout and stderr and its own session where the OS has one, so neither
-// a terminal signal nor dittybag exiting reaches it. Start returns once
-// the process is running and reaps it in the background. ctx only stops a
-// start that has not happened yet.
+// a terminal signal nor dittybag exiting reaches it. Start waits up to
+// startGrace for an early exit: a non-zero one (an opener with no browser
+// to start) is an error, a clean one is success. A process still running
+// then is left to run and reaped in the background. ctx only stops a start
+// that has not happened yet.
 func (Exec) Start(ctx context.Context, name string, args ...string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -51,7 +58,17 @@ func (Exec) Start(ctx context.Context, name string, args ...string) error {
 	if err := cmd.Start(); err != nil {
 		return &cmdError{msg: fmt.Sprintf("%s: %v", filepath.Base(name), err), err: err}
 	}
-	go func() { _ = cmd.Wait() }() // reap it, so no zombie remains
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }() // reap it, so no zombie remains
+	t := time.NewTimer(startGrace)
+	defer t.Stop()
+	select {
+	case err := <-exited:
+		if err != nil {
+			return &cmdError{msg: fmt.Sprintf("%s: %v", filepath.Base(name), err), err: err}
+		}
+	case <-t.C:
+	}
 	return nil
 }
 
