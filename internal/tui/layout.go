@@ -118,7 +118,7 @@ func (m Model) layout() layout {
 	l.framed, l.body = m.frame()
 	l.msgY, l.keysY = l.height-2, l.height-1
 	l.list = m.inner()
-	if m.listMode() && m.wide() {
+	if m.listMode() && m.wide() && m.tab != tabHome { // Home takes the full width
 		dw := detailsWidth(l.width)
 		sep := l.body.x + l.body.w - dw - 1
 		l.list.w = max(1, sep-padX(l.framed)-l.list.x)
@@ -127,6 +127,12 @@ func (m Model) layout() layout {
 	l.tabsY = 1
 	l.tabLabels, l.tabs = m.tabSpans(l)
 	if !m.listMode() {
+		return l
+	}
+	if m.tab == tabHome {
+		// The steps are Home's rows, for mouse hit-testing.
+		g := m.homeGeometry(l.list.w, l.list.h, len(m.homeSteps()))
+		l.rows = rect{x: l.list.x, y: l.list.y + g.stepsY, w: l.list.w, h: g.shown}
 		return l
 	}
 	rows := m.visibleRows()

@@ -180,7 +180,7 @@ func (m Model) recheckNow() (tea.Model, tea.Cmd) {
 	}
 	cmds = append(cmds, c)
 	m, c = m.runDoctor(false)
-	return m, tea.Batch(append(cmds, c, m.loadCron())...)
+	return m, tea.Batch(append(cmds, c, m.loadCron(), m.loadTakeoverHint())...)
 }
 
 // clusterPending lists the cluster checks that would apply but have not

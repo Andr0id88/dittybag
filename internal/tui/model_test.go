@@ -39,7 +39,10 @@ func testCatalog(t *testing.T) *catalog.Catalog {
 }
 
 // newTestModel builds a model from fixed config and state, as if Observe had
-// returned st, at 80x24.
+// returned st, at 80x24, on the CLIs tab: the table tests start where they
+// did before Home. A first run's welcome is dismissed with a key, as a
+// user would. Home and the welcome are tested in home_test and
+// welcome_test from where the program lands.
 func newTestModel(t *testing.T, d Deps, st plan.State) Model {
 	t.Helper()
 	if d.Catalog == nil {
@@ -50,6 +53,10 @@ func newTestModel(t *testing.T, d Deps, st plan.State) Model {
 	// TestProgressCoalesced; here they only slow the flows down.
 	m.healthDelay, m.frameEvery = time.Millisecond, time.Millisecond
 	m = update(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	if m.mode == modeWelcome {
+		m = update(t, m, key("enter"))
+	}
+	m.tab = tabCLIs
 	return update(t, m, stateMsg{st: st})
 }
 
@@ -230,15 +237,16 @@ func TestPCyclesPolicy(t *testing.T) {
 func TestTabSwitchWraps(t *testing.T) {
 	d, st := kubectlInstalled(t)
 	m := newTestModel(t, d, st)
+	// From CLIs round to Home and back to CLIs.
 	for i := range numTabs {
 		m = press(t, m, "tab")
-		if want := (i + 1) % numTabs; m.tab != want {
+		if want := (tabCLIs + i + 1) % numTabs; m.tab != want {
 			t.Fatalf("tab press %d: tab %d, want %d", i+1, m.tab, want)
 		}
 	}
-	m = press(t, m, "shift+tab")
+	m = press(t, m, "shift+tab", "shift+tab")
 	if m.tab != tabHealth {
-		t.Fatalf("shift+tab from first: tab %d, want %d", m.tab, tabHealth)
+		t.Fatalf("shift+tab from Home: tab %d, want %d", m.tab, tabHealth)
 	}
 }
 
@@ -446,21 +454,6 @@ func TestLoadingShowsSpinner(t *testing.T) {
 	m := update(t, New(d), tea.WindowSizeMsg{Width: 80, Height: 24})
 	if v := view(m); !strings.Contains(v, "checking versions...") {
 		t.Fatalf("no loading line:\n%s", v)
-	}
-}
-
-func TestFirstRunBanner(t *testing.T) {
-	d, st := kubectlInstalled(t)
-	d.FirstRun = true
-	d.Adopted = []string{"cli:kubectl", "krew:neat"}
-	d.Config.Krew.Plugins = []string{"neat"}
-	m := newTestModel(t, d, st)
-	v := flat(view(m))
-	if !strings.Contains(v, "First run: found 1 CLI and 1 krew plugin on this machine. Nothing changes until you press s.") {
-		t.Fatalf("no first-run banner:\n%s", view(m))
-	}
-	if strings.Contains(view(m), "adopted") {
-		t.Fatalf("rows still carry an adopted label:\n%s", view(m))
 	}
 }
 
@@ -684,29 +677,6 @@ func TestInstalledColumnNewestFirst(t *testing.T) {
 	r, _ := m.currentRow()
 	if got := r.cells[1].text; got != "1.34.2, 1.35.0, 1.33.1" {
 		t.Fatalf("installed = %q, want active then newest first", got)
-	}
-}
-
-func TestFirstRunBannerCounts(t *testing.T) {
-	for _, c := range []struct {
-		adopted []string
-		want    string
-	}{
-		{[]string{"cli:kubectl"}, "First run: found 1 CLI on this machine. Nothing changes until you press s."},
-		{[]string{"cli:helm", "cli:kubectl", "krew:neat", "helm-repo:a", "helm-repo:b"},
-			"First run: found 2 CLIs, 1 krew plugin and 2 helm repos on this machine. Nothing changes until you press s."},
-		{[]string{"cli:helm", "krew:a", "krew:b", "helm-repo:a", "helm-plugin:diff"},
-			"First run: found 1 CLI, 2 krew plugins, 1 helm repo and 1 helm plugin on this machine. Nothing changes until you press s."},
-		{[]string{"helm-repo:a", "helm-repo:b"}, "First run: found 2 helm repos on this machine. Nothing changes until you press s."},
-		{nil, "First run: nothing found on this machine, so a starter set is ticked. Review and press s to apply."},
-	} {
-		d, st := kubectlInstalled(t)
-		d.FirstRun = true
-		d.Adopted = c.adopted
-		v := flat(view(newTestModel(t, d, st)))
-		if !strings.Contains(v, c.want) {
-			t.Fatalf("%v: want %q in\n%s", c.adopted, c.want, v)
-		}
 	}
 }
 

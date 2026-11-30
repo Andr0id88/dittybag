@@ -132,8 +132,10 @@ func (m Model) tabBadge(tab int) string {
 		return fmt.Sprint(len(m.draft.Helm.Repos))
 	case tabPlugins:
 		return fmt.Sprint(len(m.draft.Helm.Plugins))
+	case tabHealth:
+		return m.healthBadge()
 	}
-	return m.healthBadge()
+	return "" // Home counts nothing; its steps say what is due
 }
 
 // adoptedSummary counts adopted items by kind: "2 CLIs, 1 krew plugin and
@@ -176,21 +178,17 @@ func joinAnd(parts []string) string {
 	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
 }
 
-// bannerLines is the first-run note above the table, wrapped to w and
-// at most two lines.
+// firstRunReminder is the line above the CLIs table until the first
+// apply or save; the welcome said the rest.
+const firstRunReminder = "First run: nothing is saved yet. s applies, w saves without installing."
+
+// bannerLines is the first-run reminder above the CLIs table, one dim
+// line.
 func (m Model) bannerLines(w int) []string {
-	if !m.d.FirstRun {
+	if !m.d.FirstRun || m.tab != tabCLIs {
 		return nil
 	}
-	text := "First run: nothing found on this machine, so a starter set is ticked. Review and press s to apply."
-	if found := adoptedSummary(m.d.Adopted); found != "" {
-		text = "First run: found " + found + " on this machine. Nothing changes until you press s."
-	}
-	lines := wrapLines(m.sty.banner, text, max(10, w-2), 2)
-	for i, l := range lines {
-		lines[i] = " " + l
-	}
-	return lines
+	return []string{" " + m.sty.dim.Render(truncate(firstRunReminder, max(10, w-2)))}
 }
 
 // bodyHeight is the number of lines inside the frame.
@@ -498,6 +496,10 @@ func (m Model) tabSpans(l layout) (labels []string, spans []rect) {
 	limit := w - 2
 	if sx := l.sepX(); sx > 0 {
 		limit = sx
+	} else if m.tab == tabHome && m.wide() {
+		// Home has no pane, but its labels are the ones the other tabs
+		// fit before theirs, so switching tabs does not reflow them.
+		limit = l.body.x + l.body.w - detailsWidth(w) - 1
 	}
 	pick := m.pickTabs(limit, 2, 1)
 	x := 1
@@ -569,7 +571,7 @@ func (m Model) tabRule(l layout) string {
 
 // listInfo is the filter and position note on the bottom rule.
 func (m Model) listInfo(l layout) string {
-	if !m.listMode() {
+	if !m.listMode() || m.tab == tabHome {
 		return ""
 	}
 	rows := m.visibleRows()
@@ -641,8 +643,14 @@ func (m Model) bodyLines(l layout) []string {
 		left = m.page(m.cronScreen())
 	case modeTakeover:
 		left = m.takeoverPage()
+	case modeWelcome:
+		left = m.welcomeLines(l.list.w, l.list.h)
 	default:
-		left = m.listLines(l)
+		if m.tab == tabHome {
+			left = m.homeLines(l.list.w, l.list.h)
+		} else {
+			left = m.listLines(l)
+		}
 	}
 	switch m.mode {
 	case modeHelp, modeConfirm, modeApplying, modeResult, modeCron, modeTakeover:
@@ -858,8 +866,13 @@ func (m Model) keyItems() []keyItem {
 			return []keyItem{{"esc", "back", false}}
 		}
 		return []keyItem{{"c", "copy all", true}, {"j/k", "scroll", false}, {"g/G", "top, end", false}, {"esc", "back", false}}
+	case modeWelcome:
+		return []keyItem{{"any key", "continue", true}, {"q", "quit", false}}
 	}
-	if m.tab == tabHealth {
+	switch m.tab {
+	case tabHome:
+		return m.homeKeys()
+	case tabHealth:
 		return m.healthKeys()
 	}
 	var out []keyItem
@@ -933,8 +946,11 @@ func (m Model) keyBar() string {
 		drop := len(items) - 1
 		if m.mode == modeBrowse {
 			prio := browsePrio
-			if m.tab == tabHealth {
+			switch m.tab {
+			case tabHealth:
 				prio = healthPrio
+			case tabHome:
+				prio = homePrio
 			}
 			for i, it := range items {
 				if prio[it.key] >= prio[items[drop].key] {
@@ -1032,6 +1048,7 @@ var helpGroups = []helpGroup{
 		{"space", "tick or untick (x)"},
 		{"A N", "tick, untick all shown"},
 		{"enter v", "pick an exact version"},
+		{"enter", "Home: do the next step"},
 		{"enter", "Health: cron, old copies"},
 		{"p", "cycle pin, minor, latest"},
 		{"u U", "update in major (U: all)"},

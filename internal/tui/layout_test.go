@@ -573,7 +573,7 @@ func TestFirstObserveKeepsCursorOnTool(t *testing.T) {
 	d, st := systemState(t)
 	d.FirstRun = false
 	d.Catalog = testCatalog(t)
-	m := resize(t, New(d), 80, 24)
+	m := press(t, resize(t, New(d), 80, 24), fmt.Sprint(tabCLIs+1))
 	m = moveTo(t, m, "k9s") // still loading: k9s is AVAILABLE
 	m = update(t, m, stateMsg{st: st})
 	if r, _ := m.currentRow(); r.name != "k9s" {
@@ -639,6 +639,11 @@ func TestFrameLinesExactBeforeClamp(t *testing.T) {
 			return hs.setup(t, resize(t, healthScreenModel(t), w, h))
 		}})
 	}
+	for _, hs := range homeSetups {
+		screens = append(screens, screen{hs.name, func(t *testing.T, w, h int) Model {
+			return resize(t, hs.setup(t), w, h)
+		}})
+	}
 	sizes := [][2]int{{60, 15}, {70, 16}, {80, 24}, {110, 30}, {120, 30}, {150, 40}, {200, 50}, {330, 80}}
 	for _, th := range Themes {
 		for _, size := range sizes {
@@ -697,7 +702,8 @@ func TestPickerErrorWrapsInPane(t *testing.T) {
 }
 
 // The tee where the details separator meets the top border is always
-// drawn, also with all five tabs and large counts at 110 columns.
+// drawn, also with all six tabs and large counts at 110 columns; Home,
+// which has no pane, draws the same labels.
 func TestTopBorderJunction(t *testing.T) {
 	d, st := kubectlInstalled(t)
 	for i := range 1500 {
@@ -727,7 +733,13 @@ func TestTopBorderJunction(t *testing.T) {
 			}
 		}
 		if !strings.Contains(lines[1], "Health") || len(l.tabs) != numTabs {
-			t.Fatalf("loaded %v: fifth tab missing: %q", loaded, lines[1])
+			t.Fatalf("loaded %v: sixth tab missing: %q", loaded, lines[1])
+		}
+		home := press(t, m, "1").layout()
+		for i := range l.tabs {
+			if home.tabs[i].w != l.tabs[i].w {
+				t.Fatalf("loaded %v: tab %d is %d wide on Home, %d on CLIs", loaded, i, home.tabs[i].w, l.tabs[i].w)
+			}
 		}
 	}
 }

@@ -384,6 +384,9 @@ func (m Model) click(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.tab == tabHome {
+		return m.homeClick(l, msg.X, msg.Y)
+	}
 	rs := l.rows
 	if msg.X < rs.x || msg.X >= rs.x+rs.w || msg.Y < rs.y || msg.Y >= rs.y+rs.h {
 		return m, nil

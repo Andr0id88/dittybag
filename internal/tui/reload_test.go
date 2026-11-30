@@ -166,7 +166,7 @@ func TestTickAllAsksAboveTwenty(t *testing.T) {
 	for i := range 25 {
 		idx = append(idx, krew.IndexEntry{Name: fmt.Sprintf("plugin%02d", i)})
 	}
-	m = press(t, update(t, m, krewIndexMsg{entries: idx}), "2")
+	m = press(t, update(t, m, krewIndexMsg{entries: idx}), fmt.Sprint(tabKrew+1))
 	n := 0
 	for _, r := range m.visibleRows() {
 		if !r.ticked {

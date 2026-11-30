@@ -205,6 +205,9 @@ func (m Model) applyDone(msg applyDoneMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.run.res, m.run.err, m.run.takeover = msg.res, msg.err, msg.takeover
+	if msg.err == nil && m.d.Takeover != nil {
+		m.tkHint, m.tkHintKnown = msg.takeover, true // Home's word on old copies
+	}
 	m.run.ended = m.now()
 	m.run.offset = 0
 	m.mode = modeResult

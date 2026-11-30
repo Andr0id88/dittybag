@@ -135,6 +135,7 @@ const (
 	modeDetails  // the details overlay on narrow screens
 	modeCron     // install or remove the cron line
 	modeTakeover // the takeover commands
+	modeWelcome  // the first-run welcome card
 )
 
 // cronState is what the header says about cron.
@@ -209,6 +210,12 @@ type Model struct {
 	health      health
 	startDoctor tea.Cmd // the first local doctor run, for Init
 	tk          takeoverView
+	// tkHint is what Takeover last said about old copies (at start and
+	// after an apply); tkHintKnown is false until it answered.
+	tkHint      hint
+	tkHintKnown bool
+	homeCursor  int                    // the selected next step on Home
+	homeArmed   bool                   // a click selected the step under homeCursor; the next one acts
 	versions    map[string][]version.V // releases fetched for the picker
 
 	// rowsBuf caches the current tab's visible rows for one update and its
@@ -301,6 +308,11 @@ func New(d Deps) Model {
 	}
 	if d.FirstRun {
 		m.saved = cloneConfig(&config.Config{Version: 1, BinDir: cfg.BinDir})
+		// The welcome first, then the CLIs tab to review what is ticked.
+		m.mode, m.tab = modeWelcome, tabCLIs
+	}
+	if d.Takeover == nil {
+		m.tkHintKnown = true // nothing will tell; there is nothing to wait for
 	}
 	m.input = textinput.New()
 	m.input.Prompt = "/ "
@@ -429,7 +441,24 @@ func (m Model) edited() bool {
 
 // Init starts the async loads.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(tea.RequestBackgroundColor, m.spin.Tick, m.observe(), m.loadKrewIndex(), m.loadLastSync(), m.loadCron(), m.startDoctor)
+	return tea.Batch(tea.RequestBackgroundColor, m.spin.Tick, m.observe(), m.loadKrewIndex(), m.loadLastSync(), m.loadCron(), m.startDoctor, m.loadTakeoverHint())
+}
+
+// takeoverHintMsg is Takeover's word on old copies.
+type takeoverHintMsg struct{ h hint }
+
+// loadTakeoverHint asks Takeover, which only lists directories (no owner
+// is probed), whether old copies shadow managed tools, for Home.
+func (m Model) loadTakeoverHint() tea.Cmd {
+	tk, ctx := m.d.Takeover, m.ctx
+	if tk == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		var h hint
+		h.copies, h.path = tk(ctx)
+		return takeoverHintMsg{h}
+	}
 }
 
 func (m Model) loadCron() tea.Cmd {
@@ -649,9 +678,15 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseWheelMsg:
 		return m.wheel(msg)
 	case tea.MouseClickMsg:
-		if m.mode == modeBrowse {
+		switch m.mode {
+		case modeBrowse:
 			return m.click(msg)
+		case modeWelcome:
+			return m.leaveWelcome()
 		}
+		return m, nil
+	case takeoverHintMsg:
+		m.tkHint, m.tkHintKnown = msg.h, true
 		return m, nil
 	case krewIndexMsg:
 		restore := m.holdCursor()
@@ -692,6 +727,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.spin, cmd = m.spin.Update(msg)
 		return m, cmd
 	case tea.KeyPressMsg:
+		m.homeArmed = false
 		if msg.String() == "ctrl+c" {
 			if m.mode == modeApplying {
 				return m.cancelRun()
@@ -699,6 +735,11 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		switch m.mode {
+		case modeWelcome:
+			if msg.String() == "q" {
+				return m, tea.Quit
+			}
+			return m.leaveWelcome()
 		case modeApplying:
 			return m.updateApplying(msg)
 		case modePicker:
@@ -746,6 +787,11 @@ func (m Model) updateBrowse(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.tab = t
 		m.scroll()
 		return m, nil
+	}
+	if m.tab == tabHome {
+		if nm, cmd, ok := m.homeKey(msg); ok {
+			return nm, cmd
+		}
 	}
 	switch msg.String() {
 	case "q":

@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -502,6 +503,7 @@ func TestTickDuringFirstObserveRechecks(t *testing.T) {
 	d.Observe = func(context.Context, *config.Config) plan.State { observed++; return st }
 	d.Catalog = testCatalog(t)
 	m := update(t, New(d), tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = press(t, m, fmt.Sprint(tabCLIs+1))
 	m = press(t, moveTo(t, m, "stern"), "space") // first Observe still running
 	nm, cmd := m.Update(stateMsg{st: st})
 	m = nm.(Model)

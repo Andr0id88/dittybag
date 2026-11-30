@@ -12,9 +12,10 @@ import (
 	"github.com/Andr0id88/kgear/internal/version"
 )
 
-// The tabs, in order.
+// The tabs, in order. Home is a summary, not a table: it has no rows.
 const (
-	tabCLIs = iota
+	tabHome = iota
+	tabCLIs
 	tabKrew
 	tabRepos
 	tabPlugins
@@ -25,8 +26,8 @@ const (
 // tabNames and tabShort label the tabs; the short names are used when the
 // full ones do not fit. A new tab is one entry in each.
 var (
-	tabNames = []string{"CLIs", "Krew plugins", "Helm repos", "Helm plugins", "Health"}
-	tabShort = []string{"CLIs", "Krew", "Repos", "Plugins", "Health"}
+	tabNames = []string{"Home", "CLIs", "Krew plugins", "Helm repos", "Helm plugins", "Health"}
+	tabShort = []string{"Home", "CLIs", "Krew", "Repos", "Plugins", "Health"}
 )
 
 // kind is what a row manages; it matches the tab it lives on. The Health
@@ -188,7 +189,7 @@ var tabColumns = [numTabs][]column{
 	tabHealth:  {{title: "STATUS", max: 18}, {title: "DETAIL", flex: true}},
 }
 
-var nameTitles = [numTabs]string{"TOOL", "PLUGIN", "REPO", "PLUGIN", "CHECK"}
+var nameTitles = [numTabs]string{tabCLIs: "TOOL", tabKrew: "PLUGIN", tabRepos: "REPO", tabPlugins: "PLUGIN", tabHealth: "CHECK"}
 
 // ordered puts the names in top first (sorted), then the rest (sorted). top
 // is fixed for the session so toggling never moves rows under the cursor.

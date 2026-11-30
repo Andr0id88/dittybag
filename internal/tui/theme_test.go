@@ -129,6 +129,10 @@ func allScreens(t *testing.T, th string, fn func(what, out string)) {
 			m := withTheme(hs.setup(t, resize(t, healthScreenModel(t), size[0], size[1])), th)
 			fn(fmt.Sprintf("%v %s", size, hs.name), view(m))
 		}
+		for _, hs := range homeSetups {
+			m := withTheme(resize(t, hs.setup(t), size[0], size[1]), th)
+			fn(fmt.Sprintf("%v %s", size, hs.name), view(m))
+		}
 		// The filter input and the add dialog draw text inputs.
 		m := withTheme(typeText(t, press(t, resize(t, newTestModel(t, d, st), size[0], size[1]), "/"), "ku"), th)
 		fn(fmt.Sprintf("%v filter typed", size), view(m))
@@ -264,7 +268,7 @@ func TestPillAndRulesInMono(t *testing.T) {
 	m := withTheme(resize(t, newTestModel(t, d, st), 120, 30), ThemeMono)
 	raw := view(m)
 	lines := strings.Split(plain(raw), "\n")
-	if !strings.HasPrefix(lines[1], "╭ CLIs 2 ──") {
+	if !strings.HasPrefix(lines[1], "╭ Home ── CLIs 2 ──") {
 		t.Fatalf("top border %q", lines[1])
 	}
 	pill := m.sty.tabActive.Render(" CLIs ")
@@ -402,7 +406,7 @@ func TestKeyBadges(t *testing.T) {
 // A tab with no rows says what it is for and which key adds something.
 func TestEmptyStates(t *testing.T) {
 	d, st := kubectlInstalled(t)
-	m := press(t, newTestModel(t, d, st), "3") // Helm repos
+	m := press(t, newTestModel(t, d, st), fmt.Sprint(tabRepos+1))
 	v := plain(view(m))
 	i := lineIndex(v, "press  a  to add one")
 	if i < 0 || lineIndex(v, "Helm chart repos") != i-1 {
@@ -536,7 +540,7 @@ func TestNoEmptyStateUnderAnError(t *testing.T) {
 	st.HelmErr = errors.New("helm repo list: exit status 1")
 	st.KrewErr = errors.New("krew: exit status 1")
 	m := newTestModel(t, d, st)
-	for _, tab := range []string{"2", "3", "4"} {
+	for _, tab := range []string{fmt.Sprint(tabKrew + 1), fmt.Sprint(tabRepos + 1), fmt.Sprint(tabPlugins + 1)} {
 		v := plain(view(press(t, m, tab)))
 		if !strings.Contains(v, "exit status 1") || strings.Contains(v, "press  a  to add one") || strings.Contains(v, "press  r ") {
 			t.Fatalf("tab %s:\n%s", tab, v)
