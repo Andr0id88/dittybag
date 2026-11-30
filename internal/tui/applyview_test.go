@@ -362,8 +362,12 @@ func TestApplyingFitsWindow(t *testing.T) {
 					t.Fatalf("%v %s: width %d: %q", size, name, w, plain(l))
 				}
 			}
-			if v := plain(strings.Join(lines, "\n")); !strings.Contains(v, "of ") || !strings.Contains(v, " done") {
-				t.Fatalf("%v %s: overall line clipped:\n%s", size, name, v)
+			tail := "ctrl+c cancels"
+			if name == "cancelled" {
+				tail = "ctrl+c again quits now"
+			}
+			if v := plain(strings.Join(lines, "\n")); !strings.Contains(v, tail) {
+				t.Fatalf("%v %s: overall line clipped, no %q:\n%s", size, name, tail, v)
 			}
 		}
 	}
@@ -430,5 +434,57 @@ func TestHealthDebounce(t *testing.T) {
 	}
 	if n := clusterCalls(); n != 2 {
 		t.Fatalf("r on Health: %d cluster calls", n)
+	}
+}
+
+// Once cancelled, a download that is aborting no longer shows as
+// downloading, and a tool whose install finished but whose switch did not
+// run says so.
+func TestApplyCancelRows(t *testing.T) {
+	m := applyingModel(t, applyPlan(), 100, 30)
+	m = ev(t, m, apply.Started, 0, 0, 0, nil)
+	m = ev(t, m, apply.Progress, 0, 20_000_000, 48_000_000, nil)
+	m = ev(t, m, apply.Finished, 0, 0, 0, nil) // kubectl installed, switch pending
+	m = ev(t, m, apply.Started, 5, 0, 0, nil)
+	m = ev(t, m, apply.Progress, 5, 1_000_000, 8_000_000, nil) // yq downloading
+	m = update(t, m, key("ctrl+c"))
+	if l := lineWith(t, m, "yq 4.48.1"); !strings.Contains(l, "cancelling") || strings.Contains(l, "%") || strings.Contains(l, "█") {
+		t.Fatalf("aborting download: %q", l)
+	}
+	if l := lineWith(t, m, "kubectl 1.34.2"); !strings.Contains(l, "installed, not activated") || strings.Contains(l, "not run") {
+		t.Fatalf("installed, switch not run: %q", l)
+	}
+	if o := lineWith(t, m, "of 10 done"); strings.Contains(o, "downloading") {
+		t.Fatalf("overall counts aborting downloads: %q", o)
+	}
+}
+
+// The cancel hint is never cut off, however much else the overall line
+// has to say.
+func TestOverallLineKeepsCancelHint(t *testing.T) {
+	for _, w := range []int{60, 80, 120} {
+		m := applyingModel(t, longPlan(40), w, 24)
+		for i := 0; i < 12; i += 2 {
+			m = ev(t, m, apply.Started, i, 0, 0, nil)
+			m = ev(t, m, apply.Progress, i, 5_000_000, 50_000_000, nil)
+		}
+		m.run.samples = []sample{{time.Unix(1000, 0), 0}, {time.Unix(1001, 0), 123_456_789}}
+		if o := lineWith(t, m, "ctrl+c cancels"); lipgloss.Width(o) > w {
+			t.Fatalf("%d: %q", w, o)
+		}
+		m = update(t, m, key("ctrl+c"))
+		if o := lineWith(t, m, "ctrl+c again quits now"); lipgloss.Width(o) > w {
+			t.Fatalf("%d cancelling: %q", w, o)
+		}
+	}
+}
+
+// An action that ran and changed nothing is not listed as not run.
+func TestNotRunSkipsUnchanged(t *testing.T) {
+	p := plan.Plan{Actions: []plan.Action{{Kind: plan.HelmRepoUpdate}, {Kind: plan.KrewInstall, Name: "neat"}}}
+	r := newRun(p, plan.Removals{})
+	r.event(apply.Event{Action: p.Actions[0], Kind: apply.Unchanged, Step: 0})
+	if got := r.notRun(); len(got) != 1 || got[0] != p.Actions[1] {
+		t.Fatalf("not run: %v", got)
 	}
 }

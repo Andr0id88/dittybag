@@ -318,10 +318,13 @@ func (r run) notRun() []plan.Action {
 		left[f.Action]++
 	}
 	var out []plan.Action
-	for _, a := range r.plan.Actions {
+	for i, a := range r.plan.Actions {
 		if left[a] > 0 {
 			left[a]--
 			continue
+		}
+		if i < len(r.steps) && r.steps[i].state == stepUnchanged {
+			continue // it ran and changed nothing
 		}
 		out = append(out, a)
 	}

@@ -208,6 +208,7 @@ const (
 	rowUnchanged
 	rowFailed
 	rowNotRun
+	rowInstalled // cancelled after the install, before the switch
 )
 
 // state is the row's state and, when it failed, the first error.
@@ -233,6 +234,8 @@ func (r run) state(row applyRow) (rowState, error) {
 		return rowUnchanged, nil
 	case terminal == len(row.steps):
 		return rowDone, nil
+	case r.cancelled && !started && terminal > 0:
+		return rowInstalled, nil // its switch will not get its turn
 	case r.cancelled && !started:
 		return rowNotRun, nil // it will not get its turn
 	case started || terminal > 0:
@@ -359,6 +362,8 @@ func (m Model) rowLines(row applyRow, w, labelW int) []string {
 		return line(s.faint.Render("·"), s.faint.Render(label), s.faint.Render(todo))
 	case rowNotRun:
 		return line(s.faint.Render("-"), s.faint.Render(label), s.faint.Render("not run"))
+	case rowInstalled:
+		return line(s.dim.Render("-"), s.text.Render(label), s.warn.Render("installed, not activated"))
 	case rowUnchanged:
 		return line(s.dim.Render("✓"), s.dim.Render(label), s.dim.Render("no change"))
 	case rowDone:
@@ -391,6 +396,8 @@ func (m Model) rowLines(row applyRow, w, labelW int) []string {
 	_, doing, _ := verbs(a.Kind)
 	room := w - 7 - labelW // after "  ⠋ ", the label and the gap, one cell spare
 	switch {
+	case r.cancelled && cs.downloading(a.Kind):
+		doing = "cancelling" // the download is aborting
 	case cs.downloading(a.Kind) && cs.bytes && cs.total > 0:
 		frac := float64(cs.done) / float64(cs.total)
 		text := fmt.Sprintf("%3d%%  %s", int(frac*100), fmtBytesOf(cs.done, cs.total))
@@ -490,9 +497,10 @@ func (m Model) applyScrolls() bool {
 	return len(lines) > m.rowsHeight()
 }
 
-// overallLine sums up the run: steps done, downloads, speed, and how to
-// cancel.
-func (m Model) overallLine() string {
+// overallLine sums up the run in width w: steps done, downloads, speed,
+// and how to cancel. The cancel hint always shows; the speed and then the
+// download count give way when the line would not fit.
+func (m Model) overallLine(w int) string {
 	s := m.sty
 	r := m.run
 	n, done, dl := len(r.plan.Actions), 0, 0
@@ -500,8 +508,8 @@ func (m Model) overallLine() string {
 		if st.state.terminal() {
 			done++
 		}
-		if st.downloading(r.plan.Actions[i].Kind) {
-			dl++
+		if !r.cancelled && st.downloading(r.plan.Actions[i].Kind) {
+			dl++ // an aborting download is no longer counted
 		}
 	}
 	parts := []string{fmt.Sprintf("%d of %d done", done, n)}
@@ -511,12 +519,20 @@ func (m Model) overallLine() string {
 			parts = append(parts, fmtBytes(sp)+"/s")
 		}
 	}
+	hint, hintSty := "ctrl+c cancels", s.dim
 	if r.cancelled {
-		return "  " + s.dim.Render(strings.Join(parts, " · ")+" · ") +
-			s.warn.Render("cancelling; ctrl+c again quits now")
+		hint, hintSty = "cancelling; ctrl+c again quits now", s.warn
 	}
-	parts = append(parts, "ctrl+c cancels")
-	return "  " + s.dim.Render(strings.Join(parts, " · "))
+	for k := len(parts); k >= 0; k-- {
+		head := strings.Join(parts[:k], " · ")
+		if head != "" {
+			head += " · "
+		}
+		if k == 0 || 2+lipgloss.Width(head+hint) <= w {
+			return "  " + s.dim.Render(head) + hintSty.Render(hint)
+		}
+	}
+	return ""
 }
 
 // applyingLines is the applying screen: a heading, the rows (scrolled to
@@ -533,7 +549,7 @@ func (m Model) applyingLines() []string {
 	off := m.applyOffset(lines, starts)
 	end := min(len(lines), off+m.rowsHeight())
 	out = append(out, lines[off:end]...)
-	return append(out, "", m.overallLine())
+	return append(out, "", m.overallLine(body.w))
 }
 
 // nextFrame takes the buffered progress after frameEvery.
