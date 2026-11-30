@@ -7,9 +7,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/krew"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/krew"
 )
 
 // A save refused because the config changed on disk writes nothing and,
@@ -19,7 +19,7 @@ func TestSaveRefusedWhenConfigChanged(t *testing.T) {
 		err  error
 		want string
 	}{
-		{ErrConfigChanged, "config changed outside dittybag; press r to reload"},
+		{ErrConfigChanged, "config changed outside kgear; press r to reload"},
 		{fmt.Errorf("save: %w", apply.ErrLocked), "a sync is running, try again shortly"},
 	} {
 		t.Run(c.want, func(t *testing.T) {

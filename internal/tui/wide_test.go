@@ -16,7 +16,7 @@ func wideModel(t *testing.T) Model {
 	d.Adopted = []string{"cli:kubectl", "krew:neat", "helm-repo:a", "helm-plugin:diff"}
 	d.Version = "v0.2.0-with-a-long-suffix"
 	d.CronStatus = func(context.Context) ([]string, error) {
-		return []string{"10 11 * * 1-5 /opt/dittybag sync # dittybag"}, nil
+		return []string{"10 11 * * 1-5 /opt/kgear sync # kgear"}, nil
 	}
 	return newTestModel(t, d, st)
 }

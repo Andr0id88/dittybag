@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/catalog"
 )
 
 // ErrChecksumMismatch means the downloaded file does not match its published sha256.

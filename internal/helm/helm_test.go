@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/Andr0id88/dittybag/internal/runner"
+	"github.com/Andr0id88/kgear/internal/runner"
 )
 
 func newHelm(res map[string]runner.Result) (Helm, *runner.Fake) {

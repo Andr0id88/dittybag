@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/plan"
-	"github.com/Andr0id88/dittybag/internal/runner"
-	"github.com/Andr0id88/dittybag/internal/tui"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/plan"
+	"github.com/Andr0id88/kgear/internal/runner"
+	"github.com/Andr0id88/kgear/internal/tui"
 )
 
 func TestRootWithoutTerminal(t *testing.T) {
@@ -36,7 +36,7 @@ func TestRootWithoutTerminal(t *testing.T) {
 	if !errors.As(err, &ee) || ee.code != 2 {
 		t.Fatalf("err = %v, want exit 2", err)
 	}
-	if !strings.Contains(errOut.String(), "dittybag sync") || !strings.Contains(errOut.String(), "--help") {
+	if !strings.Contains(errOut.String(), "kgear sync") || !strings.Contains(errOut.String(), "--help") {
 		t.Fatalf("stderr = %q", errOut.String())
 	}
 	if out.Len() != 0 {
@@ -182,7 +182,7 @@ func TestTUIDepsCronStatus(t *testing.T) {
 		on   bool
 		err  bool
 	}{
-		{"installed", runner.Result{Stdout: "0 1 * * * other\n10 11 * * 1-5 /opt/dittybag sync # dittybag\n"}, true, false},
+		{"installed", runner.Result{Stdout: "0 1 * * * other\n10 11 * * 1-5 /opt/kgear sync # kgear\n"}, true, false},
 		{"not installed", runner.Result{Stdout: "0 1 * * * other\n"}, false, false},
 		{"no crontab yet", runner.Result{Stderr: "no crontab for u\n", Err: errors.New("exit status 1")}, false, false},
 		{"failed", runner.Result{Stderr: "permission denied\n", Err: errors.New("exit status 1")}, false, true},
@@ -195,7 +195,7 @@ func TestTUIDepsCronStatus(t *testing.T) {
 			if (len(lines) > 0) != c.on || (err != nil) != c.err {
 				t.Fatalf("lines %q err %v", lines, err)
 			}
-			if c.on && lines[0] != "10 11 * * 1-5 /opt/dittybag sync # dittybag" {
+			if c.on && lines[0] != "10 11 * * 1-5 /opt/kgear sync # kgear" {
 				t.Fatalf("line %q", lines[0])
 			}
 			if len(f.Calls) != 1 || f.Calls[0] != "crontab -l" {
@@ -418,7 +418,7 @@ func TestTUIDepsSaveConfigGuards(t *testing.T) {
 		if _, changed, _ := td.LoadConfig(); changed {
 			t.Fatal("missing config reported as changed on a first run")
 		}
-		rewriteConfig(t, d, k9sLatest) // another dittybag created one meanwhile
+		rewriteConfig(t, d, k9sLatest) // another kgear created one meanwhile
 		if err := td.SaveConfig(helmOnly); !errors.Is(err, tui.ErrConfigChanged) {
 			t.Fatalf("err = %v", err)
 		}
@@ -461,7 +461,7 @@ func TestBrowserOpenerEarlyFailure(t *testing.T) {
 	}
 }
 
-// The theme comes from the flag, DITTYBAG_THEME, ui.yaml or the default;
+// The theme comes from the flag, KGEAR_THEME, ui.yaml or the default;
 // NO_COLOR forces mono. A broken ui.yaml is a notice, never fatal.
 func TestUISettings(t *testing.T) {
 	dir := t.TempDir()
@@ -477,9 +477,9 @@ func TestUISettings(t *testing.T) {
 	}{
 		{"", nil, "terminal"},
 		{"mono", nil, "mono"},
-		{"", map[string]string{"DITTYBAG_THEME": "dittybag"}, "dittybag"},
-		{"terminal", map[string]string{"DITTYBAG_THEME": "mono"}, "terminal"},
-		{"dittybag", map[string]string{"NO_COLOR": "1"}, "mono"},
+		{"", map[string]string{"KGEAR_THEME": "kgear"}, "kgear"},
+		{"terminal", map[string]string{"KGEAR_THEME": "mono"}, "terminal"},
+		{"kgear", map[string]string{"NO_COLOR": "1"}, "mono"},
 	} {
 		ui, err := uiSettings(path, c.flag, false, env(c.env))
 		if err != nil || ui.theme != c.theme || ui.mouse || ui.notice != "" {
@@ -492,12 +492,12 @@ func TestUISettings(t *testing.T) {
 	if _, err := uiSettings(path, "neon", false, env(nil)); err == nil {
 		t.Fatal("unknown --theme accepted")
 	}
-	if _, err := uiSettings(path, "", false, env(map[string]string{"DITTYBAG_THEME": "neon"})); err == nil {
-		t.Fatal("unknown DITTYBAG_THEME accepted")
+	if _, err := uiSettings(path, "", false, env(map[string]string{"KGEAR_THEME": "neon"})); err == nil {
+		t.Fatal("unknown KGEAR_THEME accepted")
 	}
 	// No file: the defaults.
 	ui, err := uiSettings(filepath.Join(dir, "none.yaml"), "", false, env(nil))
-	if err != nil || ui.theme != tui.ThemeDittybag || !ui.mouse || ui.notice != "" {
+	if err != nil || ui.theme != tui.ThemeKgear || !ui.mouse || ui.notice != "" {
 		t.Fatalf("no file: %+v %v", ui, err)
 	}
 	// A broken file is ignored with a notice.
@@ -505,15 +505,32 @@ func TestUISettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	ui, err = uiSettings(path, "", false, env(nil))
-	if err != nil || ui.theme != tui.ThemeDittybag || !ui.mouse || !strings.Contains(ui.notice, "ui.yaml") {
+	if err != nil || ui.theme != tui.ThemeKgear || !ui.mouse || !strings.Contains(ui.notice, "ui.yaml") {
 		t.Fatalf("broken file: %+v %v", ui, err)
 	}
 	// An unknown saved theme too.
 	if err := os.WriteFile(path, []byte("theme: neon\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if ui, err = uiSettings(path, "", false, env(nil)); err != nil || ui.theme != tui.ThemeDittybag || !strings.Contains(ui.notice, "neon") {
+	if ui, err = uiSettings(path, "", false, env(nil)); err != nil || ui.theme != tui.ThemeKgear || !strings.Contains(ui.notice, "neon") {
 		t.Fatalf("unknown saved theme: %+v %v", ui, err)
+	}
+	// The default theme's name before the rename to kgear is unknown now:
+	// a saved one falls back to the default with a one-line notice and keeps
+	// the other preferences, while the flag and the env var reject it.
+	oldDefault := "ditty" + "bag"
+	if err := os.WriteFile(path, []byte("theme: "+oldDefault+"\nmouse: false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ui, err = uiSettings(path, "", false, env(nil))
+	if err != nil || ui.theme != tui.ThemeKgear || ui.mouse || !strings.Contains(ui.notice, oldDefault) || strings.Contains(ui.notice, "\n") {
+		t.Fatalf("old default theme in ui.yaml: %+v %v", ui, err)
+	}
+	if _, err := uiSettings(path, oldDefault, false, env(nil)); err == nil {
+		t.Fatal("old default name accepted as --theme")
+	}
+	if _, err := uiSettings(path, "", false, env(map[string]string{"KGEAR_THEME": oldDefault})); err == nil {
+		t.Fatal("old default name accepted as KGEAR_THEME")
 	}
 	if newRootCmd(BuildInfo{}).Flags().Lookup("theme") == nil {
 		t.Fatal("no --theme flag")
@@ -543,7 +560,7 @@ func TestSaveTheme(t *testing.T) {
 	if err := os.WriteFile(path, []byte("theme: ["), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := saveTheme(path)("dittybag"); err == nil {
+	if err := saveTheme(path)("kgear"); err == nil {
 		t.Fatal("a broken ui.yaml was overwritten")
 	}
 	if data, _ := os.ReadFile(path); string(data) != "theme: [" {

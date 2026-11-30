@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 func TestVersionOutput(t *testing.T) {
@@ -17,13 +17,13 @@ func TestVersionOutput(t *testing.T) {
 	if err := root.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "dittybag 1.2.3 (abc, 2026-01-01)" {
+	if got := strings.TrimSpace(out.String()); got != "kgear 1.2.3 (abc, 2026-01-01)" {
 		t.Errorf("got %q", got)
 	}
 }
 
 func TestVersionFallback(t *testing.T) {
-	if got := versionLine(BuildInfo{}); !strings.HasPrefix(got, "dittybag (devel)") {
+	if got := versionLine(BuildInfo{}); !strings.HasPrefix(got, "kgear (devel)") {
 		t.Errorf("got %q", got)
 	}
 }

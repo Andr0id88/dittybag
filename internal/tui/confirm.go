@@ -9,9 +9,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/plan"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/plan"
 )
 
 // Messages of the apply flow.
@@ -41,7 +41,7 @@ type run struct {
 	saveErr   error
 	err       error // setup failure from Apply
 	res       apply.Result
-	takeover  hint // what `dittybag takeover` would still do
+	takeover  hint // what `kgear takeover` would still do
 	// reobserved is set when Apply's end started the observe that the
 	// browse screen shows next; leaving the result screen then waits for
 	// it instead of starting another.
@@ -471,7 +471,7 @@ func (m Model) confirmLines() []string {
 		}
 		out = append(out, m.ruleTitle(2, head.Render(groupNames[g])+" "+s.faint.Render(fmt.Sprint(len(acts))), w))
 		if g == groupTakeOver {
-			out = append(out, m.note(s.dim, "  files not managed by dittybag are renamed with .pre-dittybag")...)
+			out = append(out, m.note(s.dim, "  files not managed by kgear are renamed with .pre-kgear")...)
 		}
 		for _, a := range acts {
 			out = append(out, m.note(body, "  "+actionText(a))...)
@@ -670,7 +670,7 @@ func (m Model) flowStatus() string {
 	case modeCron:
 		switch {
 		case m.cronAsk.refusal != nil:
-			return " " + s.err.Render("dittybag cannot put this binary in the crontab")
+			return " " + s.err.Render("kgear cannot put this binary in the crontab")
 		case m.cronAsk.install:
 			return " " + s.accentBold.Render("Install the cron line? [y/N]")
 		}

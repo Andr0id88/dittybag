@@ -1,4 +1,4 @@
-// Package selfupdate replaces the running dittybag binary with the latest
+// Package selfupdate replaces the running kgear binary with the latest
 // release, after verifying its sha256 against the release's checksums.txt.
 package selfupdate
 
@@ -13,15 +13,15 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/fetch"
-	"github.com/Andr0id88/dittybag/internal/github"
-	"github.com/Andr0id88/dittybag/internal/paths"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/fetch"
+	"github.com/Andr0id88/kgear/internal/github"
+	"github.com/Andr0id88/kgear/internal/paths"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 const (
-	repo = "Andr0id88/dittybag"
+	repo = "Andr0id88/kgear"
 	// DefaultDownloadBase is where release assets live; tests pass their own.
 	DefaultDownloadBase = "https://github.com/" + repo + "/releases/download"
 )
@@ -55,7 +55,7 @@ func Update(ctx context.Context, gh *github.Client, hc *http.Client, p paths.Pat
 		return "", nil
 	}
 
-	asset := fmt.Sprintf("dittybag_%s_%s_%s.tar.gz", latest, tg.OS, tg.Arch)
+	asset := fmt.Sprintf("kgear_%s_%s_%s.tar.gz", latest, tg.OS, tg.Arch)
 	base := downloadBase + "/" + rel.Tag + "/"
 	tmp, err := p.TempDir("selfupdate-")
 	if err != nil {
@@ -74,8 +74,8 @@ func Update(ctx context.Context, gh *github.Client, hc *http.Client, p paths.Pat
 	if err := fetch.Verify(archive, want); err != nil {
 		return "", fmt.Errorf("%s: %w", asset, err)
 	}
-	staged := filepath.Join(tmp, "dittybag")
-	if err := fetch.Extract(archive, "tar.gz", "dittybag", staged); err != nil {
+	staged := filepath.Join(tmp, "kgear")
+	if err := fetch.Extract(archive, "tar.gz", "kgear", staged); err != nil {
 		return "", err
 	}
 	if err := replace(staged, exe); err != nil {

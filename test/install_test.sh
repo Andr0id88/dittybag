@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tests for install.sh. Plain POSIX sh; builds a fake release directory and
-# serves it through file:// via DITTYBAG_BASE_URL. Run: sh test/install_test.sh
+# serves it through file:// via KGEAR_BASE_URL. Run: sh test/install_test.sh
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -10,7 +10,7 @@ FAILS=0
 N=0
 
 # Work under $HOME: /tmp may be noexec (the stub binary must be runnable).
-WORK=$(mktemp -d "$HOME/.dittybag-test.XXXXXX") || exit 1
+WORK=$(mktemp -d "$HOME/.kgear-test.XXXXXX") || exit 1
 trap 'rm -rf "$WORK"' EXIT
 
 sha() {
@@ -26,20 +26,20 @@ make_release() {
 	rel=$1
 	dl="$rel/download/$VERSION"
 	mkdir -p "$dl" "$WORK/stage"
-	cat >"$WORK/stage/dittybag" <<'STUB'
+	cat >"$WORK/stage/kgear" <<'STUB'
 #!/bin/sh
 if [ "${1:-}" = "version" ]; then
-	echo "dittybag v0.0.0-test (test, test)"
+	echo "kgear v0.0.0-test (test, test)"
 fi
 STUB
-	chmod 755 "$WORK/stage/dittybag"
+	chmod 755 "$WORK/stage/kgear"
 	echo readme >"$WORK/stage/README.md"
 	echo license >"$WORK/stage/LICENSE"
 	: >"$dl/checksums.txt"
 	for os in linux darwin; do
 		for arch in amd64 arm64; do
-			name="dittybag_${VERSION#v}_${os}_${arch}.tar.gz"
-			tar -czf "$dl/$name" -C "$WORK/stage" dittybag README.md LICENSE
+			name="kgear_${VERSION#v}_${os}_${arch}.tar.gz"
+			tar -czf "$dl/$name" -C "$WORK/stage" kgear README.md LICENSE
 			printf '%s  %s\n' "$(sha "$dl/$name")" "$name" >>"$dl/checksums.txt"
 		done
 	done
@@ -51,9 +51,9 @@ run_installer() {
 	OUT=$(HOME="$HOMEDIR" \
 		PATH="${PATH_OVERRIDE:-${EXTRA_PATH:+$EXTRA_PATH:}$PATH}" \
 		TMPDIR="${TMPDIR_OVERRIDE:-${TMPDIR:-/tmp}}" \
-		DITTYBAG_VERSION="$VERSION" \
-		DITTYBAG_BIN_DIR="$BIN" \
-		DITTYBAG_BASE_URL="file://$REL" \
+		KGEAR_VERSION="$VERSION" \
+		KGEAR_BIN_DIR="$BIN" \
+		KGEAR_BASE_URL="file://$REL" \
 		SHELL="${SHELL_OVERRIDE:-/bin/sh}" \
 		"$SH" "$INSTALLER" 2>&1)
 	RC=$?
@@ -123,15 +123,15 @@ STUB
 # 1. installs into the bin dir
 fresh
 run_installer
-if [ "$RC" -eq 0 ] && [ -x "$BIN/dittybag" ] && echo "$OUT" | grep -q 'dittybag v0.0.0-test' &&
-	echo "$OUT" | grep -q 'Run dittybag to start.'; then
-	ok "installs into DITTYBAG_BIN_DIR"
-else bad "installs into DITTYBAG_BIN_DIR (rc=$RC)"; fi
+if [ "$RC" -eq 0 ] && [ -x "$BIN/kgear" ] && echo "$OUT" | grep -q 'kgear v0.0.0-test' &&
+	echo "$OUT" | grep -q 'Run kgear to start.'; then
+	ok "installs into KGEAR_BIN_DIR"
+else bad "installs into KGEAR_BIN_DIR (rc=$RC)"; fi
 
 # 2. only the binary lands in the bin dir, no leftovers
-if [ "$(find "$BIN" -mindepth 1 | wc -l | tr -d ' ')" = "1" ]; then ok "bin dir holds only dittybag"; else
+if [ "$(find "$BIN" -mindepth 1 | wc -l | tr -d ' ')" = "1" ]; then ok "bin dir holds only kgear"; else
 	OUT=$(find "$BIN")
-	bad "bin dir holds only dittybag"
+	bad "bin dir holds only kgear"
 fi
 
 # 3. bad checksum: exit 1, nothing installed
@@ -142,7 +142,7 @@ sed 's/^[0-9a-f]\{8\}/00000000/' "$BADREL/download/$VERSION/checksums.txt" >"$BA
 cat "$BADREL/c.txt" >"$BADREL/download/$VERSION/checksums.txt"
 REL="$BADREL"
 run_installer
-if [ "$RC" -eq 1 ] && [ ! -e "$BIN/dittybag" ] && echo "$OUT" | grep -qi 'checksum'; then
+if [ "$RC" -eq 1 ] && [ ! -e "$BIN/kgear" ] && echo "$OUT" | grep -qi 'checksum'; then
 	ok "checksum mismatch aborts, nothing installed"
 else bad "checksum mismatch aborts, nothing installed (rc=$RC)"; fi
 
@@ -150,7 +150,7 @@ else bad "checksum mismatch aborts, nothing installed (rc=$RC)"; fi
 fresh
 TMPDIR_OVERRIDE=/nonexistent
 run_installer
-if [ "$RC" -eq 0 ] && [ -x "$BIN/dittybag" ]; then ok "works with TMPDIR=/nonexistent"; else
+if [ "$RC" -eq 0 ] && [ -x "$BIN/kgear" ]; then ok "works with TMPDIR=/nonexistent"; else
 	bad "works with TMPDIR=/nonexistent (rc=$RC)"
 fi
 
@@ -167,7 +167,7 @@ STUB
 chmod 755 "$CASE/stubs/uname"
 EXTRA_PATH="$CASE/stubs"
 run_installer
-if [ "$RC" -eq 1 ] && echo "$OUT" | grep -q 'unsupported architecture: mips' && [ ! -e "$BIN/dittybag" ]; then
+if [ "$RC" -eq 1 ] && echo "$OUT" | grep -q 'unsupported architecture: mips' && [ ! -e "$BIN/kgear" ]; then
 	ok "unsupported architecture"
 else bad "unsupported architecture (rc=$RC)"; fi
 
@@ -220,7 +220,7 @@ fi
 # 10. temp dir removed, on success and on failure
 fresh
 run_installer
-left=$(find "$HOMEDIR" -maxdepth 1 -name '.dittybag-install.*' | wc -l)
+left=$(find "$HOMEDIR" -maxdepth 1 -name '.kgear-install.*' | wc -l)
 if [ "$left" -eq 0 ]; then ok "temp dir removed after success"; else
 	OUT="left=$left"
 	bad "temp dir removed after success"
@@ -228,7 +228,7 @@ fi
 fresh
 REL="$BADREL"
 run_installer
-left=$(find "$HOMEDIR" -maxdepth 1 -name '.dittybag-install.*' | wc -l)
+left=$(find "$HOMEDIR" -maxdepth 1 -name '.kgear-install.*' | wc -l)
 if [ "$left" -eq 0 ]; then ok "temp dir removed after failure"; else
 	OUT="left=$left"
 	bad "temp dir removed after failure"
@@ -237,21 +237,21 @@ fi
 # 11. refuses to clobber someone else's binary
 fresh
 mkdir -p "$BIN"
-printf '#!/bin/sh\necho other-tool 1.0\n' >"$BIN/dittybag"
-chmod 755 "$BIN/dittybag"
+printf '#!/bin/sh\necho other-tool 1.0\n' >"$BIN/kgear"
+chmod 755 "$BIN/kgear"
 run_installer
-if [ "$RC" -eq 1 ] && grep -q other-tool "$BIN/dittybag" && echo "$OUT" | grep -q -e 'not dittybag' -e refusing; then
-	ok "refuses to overwrite a non-dittybag file"
-else bad "refuses to overwrite a non-dittybag file (rc=$RC)"; fi
+if [ "$RC" -eq 1 ] && grep -q other-tool "$BIN/kgear" && echo "$OUT" | grep -q -e 'not kgear' -e refusing; then
+	ok "refuses to overwrite a non-kgear file"
+else bad "refuses to overwrite a non-kgear file (rc=$RC)"; fi
 
-# 12. replaces an existing dittybag
+# 12. replaces an existing kgear
 fresh
 mkdir -p "$BIN"
-printf '#!/bin/sh\necho "dittybag v0.0.0-old (x, y)"\n' >"$BIN/dittybag"
-chmod 755 "$BIN/dittybag"
+printf '#!/bin/sh\necho "kgear v0.0.0-old (x, y)"\n' >"$BIN/kgear"
+chmod 755 "$BIN/kgear"
 run_installer
-if [ "$RC" -eq 0 ] && "$BIN/dittybag" version | grep -q 'v0.0.0-test'; then ok "replaces an existing dittybag"; else
-	bad "replaces an existing dittybag (rc=$RC)"
+if [ "$RC" -eq 0 ] && "$BIN/kgear" version | grep -q 'v0.0.0-test'; then ok "replaces an existing kgear"; else
+	bad "replaces an existing kgear (rc=$RC)"
 fi
 
 # 13. missing asset fails cleanly
@@ -259,7 +259,7 @@ fresh
 REL="$WORK/empty"
 mkdir -p "$REL"
 run_installer
-if [ "$RC" -eq 1 ] && [ ! -e "$BIN/dittybag" ]; then ok "download failure exits 1"; else
+if [ "$RC" -eq 1 ] && [ ! -e "$BIN/kgear" ]; then ok "download failure exits 1"; else
 	bad "download failure exits 1 (rc=$RC)"
 fi
 
@@ -280,27 +280,27 @@ STUB
 fresh
 make_curl_stub "https://example.invalid/releases/tag/$VERSION"
 run_installer_nover() {
-	OUT=$(HOME="$HOMEDIR" PATH="$EXTRA_PATH:$PATH" DITTYBAG_BIN_DIR="$BIN" \
-		DITTYBAG_BASE_URL="file://$REL" SHELL=/bin/sh sh "$INSTALLER" 2>&1)
+	OUT=$(HOME="$HOMEDIR" PATH="$EXTRA_PATH:$PATH" KGEAR_BIN_DIR="$BIN" \
+		KGEAR_BASE_URL="file://$REL" SHELL=/bin/sh sh "$INSTALLER" 2>&1)
 	RC=$?
 }
 run_installer_nover
-if [ "$RC" -eq 0 ] && [ -x "$BIN/dittybag" ]; then ok "latest tag taken from redirect"; else
+if [ "$RC" -eq 0 ] && [ -x "$BIN/kgear" ]; then ok "latest tag taken from redirect"; else
 	bad "latest tag taken from redirect (rc=$RC)"
 fi
 fresh
 make_curl_stub "https://example.invalid/releases/latest"
 run_installer_nover
-if [ "$RC" -eq 1 ] && [ ! -e "$BIN/dittybag" ]; then ok "garbage latest url is an error"; else
+if [ "$RC" -eq 1 ] && [ ! -e "$BIN/kgear" ]; then ok "garbage latest url is an error"; else
 	bad "garbage latest url is an error (rc=$RC)"
 fi
 
-# 15. invalid DITTYBAG_VERSION
+# 15. invalid KGEAR_VERSION
 fresh
-OUT=$(HOME="$HOMEDIR" DITTYBAG_VERSION=banana DITTYBAG_BIN_DIR="$BIN" DITTYBAG_BASE_URL="file://$REL" sh "$INSTALLER" 2>&1)
+OUT=$(HOME="$HOMEDIR" KGEAR_VERSION=banana KGEAR_BIN_DIR="$BIN" KGEAR_BASE_URL="file://$REL" sh "$INSTALLER" 2>&1)
 RC=$?
-if [ "$RC" -eq 1 ] && echo "$OUT" | grep -q 'invalid DITTYBAG_VERSION'; then ok "invalid DITTYBAG_VERSION rejected"; else
-	bad "invalid DITTYBAG_VERSION rejected (rc=$RC)"
+if [ "$RC" -eq 1 ] && echo "$OUT" | grep -q 'invalid KGEAR_VERSION'; then ok "invalid KGEAR_VERSION rejected"; else
+	bad "invalid KGEAR_VERSION rejected (rc=$RC)"
 fi
 
 # 16. checksums.txt without the asset line, and with only a prefix-sharing name,
@@ -321,7 +321,7 @@ for plat in host darwin; do for mode in missing prefix; do
 	cat "$c.new" >"$c"
 	REL="$R"
 	run_installer
-	if [ "$RC" -eq 1 ] && [ ! -e "$BIN/dittybag" ] && echo "$OUT" | grep -q 'no checksum'; then
+	if [ "$RC" -eq 1 ] && [ ! -e "$BIN/kgear" ] && echo "$OUT" | grep -q 'no checksum'; then
 		ok "checksums.txt $mode ($plat): aborts"
 	else bad "checksums.txt $mode ($plat): aborts (rc=$RC)"; fi
 done; done
@@ -330,14 +330,14 @@ done; done
 fresh
 darwin_toolbox
 run_installer
-if [ "$RC" -eq 0 ] && [ -x "$BIN/dittybag" ] && echo "$OUT" | grep -q 'darwin/arm64'; then
+if [ "$RC" -eq 0 ] && [ -x "$BIN/kgear" ] && echo "$OUT" | grep -q 'darwin/arm64'; then
 	ok "darwin shasum: good checksum installs"
 else bad "darwin shasum: good checksum installs (rc=$RC)"; fi
 fresh
 darwin_toolbox
 REL="$BADREL"
 run_installer
-if [ "$RC" -eq 1 ] && [ ! -e "$BIN/dittybag" ] && echo "$OUT" | grep -q 'checksum mismatch'; then
+if [ "$RC" -eq 1 ] && [ ! -e "$BIN/kgear" ] && echo "$OUT" | grep -q 'checksum mismatch'; then
 	ok "darwin shasum: mismatch aborts"
 else bad "darwin shasum: mismatch aborts (rc=$RC)"; fi
 
@@ -357,32 +357,32 @@ SHELL_OVERRIDE=/usr/bin/fish
 run_installer
 if echo "$OUT" | grep -qF "fish_add_path '$BIN'"; then ok "fish hint quotes the dir"; else bad "fish hint quotes the dir"; fi
 
-# 18. binary that does not run: old dittybag untouched
+# 18. binary that does not run: old kgear untouched
 fresh
 mkdir -p "$BIN"
-printf '#!/bin/sh\necho "dittybag v0.0.0-old (x, y)"\n' >"$BIN/dittybag"
-chmod 755 "$BIN/dittybag"
+printf '#!/bin/sh\necho "kgear v0.0.0-old (x, y)"\n' >"$BIN/kgear"
+chmod 755 "$BIN/kgear"
 BADBIN="$WORK/badbin"
 make_release "$BADBIN"
-printf '#!/bin/sh\nexit 3\n' >"$WORK/stage/dittybag"
+printf '#!/bin/sh\nexit 3\n' >"$WORK/stage/kgear"
 d="$BADBIN/download/$VERSION"
 for os in linux darwin; do for arch in amd64 arm64; do
-	n="dittybag_${VERSION#v}_${os}_${arch}.tar.gz"
-	tar -czf "$d/$n" -C "$WORK/stage" dittybag
+	n="kgear_${VERSION#v}_${os}_${arch}.tar.gz"
+	tar -czf "$d/$n" -C "$WORK/stage" kgear
 done; done
 : >"$d/checksums.txt"
 for f in "$d"/*.tar.gz; do printf '%s  %s\n' "$(sha "$f")" "$(basename "$f")" >>"$d/checksums.txt"; done
 REL="$BADBIN"
 run_installer
-if [ "$RC" -eq 1 ] && "$BIN/dittybag" version | grep -q 'v0.0.0-old' && [ ! -e "$BIN/.dittybag.new" ]; then
+if [ "$RC" -eq 1 ] && "$BIN/kgear" version | grep -q 'v0.0.0-old' && [ ! -e "$BIN/.kgear.new" ]; then
 	ok "failing new binary leaves old one untouched"
 else bad "failing new binary leaves old one untouched (rc=$RC)"; fi
 
 # 19. existing non-runnable file is reported as such
 fresh
 mkdir -p "$BIN"
-echo data >"$BIN/dittybag"
-chmod 644 "$BIN/dittybag"
+echo data >"$BIN/kgear"
+chmod 644 "$BIN/kgear"
 run_installer
 if [ "$RC" -eq 1 ] && echo "$OUT" | grep -q 'could not be run'; then ok "non-runnable existing file reported"; else
 	bad "non-runnable existing file reported (rc=$RC)"

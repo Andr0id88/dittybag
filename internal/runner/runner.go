@@ -1,4 +1,4 @@
-// Package runner runs external commands. Everything dittybag executes goes
+// Package runner runs external commands. Everything kgear executes goes
 // through a Runner; Guarded makes cluster writes impossible by construction.
 package runner
 
@@ -44,7 +44,7 @@ const startGrace = 500 * time.Millisecond
 
 // Start implements Starter. The process gets the null device for stdin,
 // stdout and stderr and its own session where the OS has one, so neither
-// a terminal signal nor dittybag exiting reaches it. Start waits up to
+// a terminal signal nor kgear exiting reaches it. Start waits up to
 // startGrace for an early exit: a non-zero one (an opener with no browser
 // to start) is an error, a clean one is success. A process still running
 // then is left to run and reaped in the background. ctx only stops a start
@@ -116,9 +116,9 @@ func (e *cmdError) Error() string { return e.msg }
 func (e *cmdError) Unwrap() error { return e.err }
 
 // ErrForbidden is returned by Guarded for any command that could write to a cluster.
-var ErrForbidden = errors.New("forbidden: dittybag never runs this against a cluster")
+var ErrForbidden = errors.New("forbidden: kgear never runs this against a cluster")
 
-// krewAllowed are the only `kubectl krew` subcommands dittybag may run.
+// krewAllowed are the only `kubectl krew` subcommands kgear may run.
 // Krew never touches clusters; the list just keeps the surface explicit.
 var krewAllowed = map[string]bool{
 	"list": true, "search": true, "install": true, "upgrade": true,

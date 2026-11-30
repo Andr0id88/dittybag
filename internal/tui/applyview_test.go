@@ -10,25 +10,25 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/doctor"
-	"github.com/Andr0id88/dittybag/internal/plan"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/doctor"
+	"github.com/Andr0id88/kgear/internal/plan"
 )
 
 // applyPlan: kubectl and stern install and switch, a take-over, a k9s
 // removal, a helm repo refresh and a krew plugin.
 func applyPlan() plan.Plan {
 	return plan.Plan{Actions: []plan.Action{
-		{Kind: plan.InstallCLI, Name: "kubectl", To: "1.34.13"},                                                              // 0
-		{Kind: plan.SwitchCLI, Name: "kubectl", From: "1.34.2", To: "1.34.13"},                                               // 1
-		{Kind: plan.MoveAside, Name: "stern", From: "/home/u/.local/bin/stern", To: "/home/u/.local/bin/stern.pre-dittybag"}, // 2
-		{Kind: plan.InstallCLI, Name: "stern", To: "1.33.0"},                                                                 // 3
-		{Kind: plan.SwitchCLI, Name: "stern", To: "1.33.0"},                                                                  // 4
-		{Kind: plan.InstallCLI, Name: "yq", To: "4.48.1"},                                                                    // 5
-		{Kind: plan.SwitchCLI, Name: "yq", To: "4.48.1"},                                                                     // 6
-		{Kind: plan.RemoveCLI, Name: "k9s", To: "0.50.6"},                                                                    // 7
-		{Kind: plan.HelmRepoUpdate},                                                                                          // 8
-		{Kind: plan.KrewInstall, Name: "neat"},                                                                               // 9
+		{Kind: plan.InstallCLI, Name: "kubectl", To: "1.34.13"},                                                           // 0
+		{Kind: plan.SwitchCLI, Name: "kubectl", From: "1.34.2", To: "1.34.13"},                                            // 1
+		{Kind: plan.MoveAside, Name: "stern", From: "/home/u/.local/bin/stern", To: "/home/u/.local/bin/stern.pre-kgear"}, // 2
+		{Kind: plan.InstallCLI, Name: "stern", To: "1.33.0"},                                                              // 3
+		{Kind: plan.SwitchCLI, Name: "stern", To: "1.33.0"},                                                               // 4
+		{Kind: plan.InstallCLI, Name: "yq", To: "4.48.1"},                                                                 // 5
+		{Kind: plan.SwitchCLI, Name: "yq", To: "4.48.1"},                                                                  // 6
+		{Kind: plan.RemoveCLI, Name: "k9s", To: "0.50.6"},                                                                 // 7
+		{Kind: plan.HelmRepoUpdate},                                                                                       // 8
+		{Kind: plan.KrewInstall, Name: "neat"},                                                                            // 9
 	}}
 }
 
@@ -298,7 +298,7 @@ func TestLongPlanFollowsProgress(t *testing.T) {
 func TestResultShowsDuration(t *testing.T) {
 	d, st := removalState(t)
 	f := &fakes{result: apply.Result{
-		Done:   []plan.Action{{Kind: plan.MoveAside, Name: "kubectl", From: "/home/u/.local/bin/kubectl", To: "/home/u/.local/bin/kubectl.pre-dittybag"}},
+		Done:   []plan.Action{{Kind: plan.MoveAside, Name: "kubectl", From: "/home/u/.local/bin/kubectl", To: "/home/u/.local/bin/kubectl.pre-kgear"}},
 		Failed: []apply.Failure{{Action: plan.Action{Kind: plan.InstallCLI, Name: "kubectl", To: "1.34.2"}, Err: errors.New("checksum mismatch")}},
 	}}
 	d = f.deps(d)

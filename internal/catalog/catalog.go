@@ -13,7 +13,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 //go:generate go run ./gen ../../README.md
@@ -53,7 +53,7 @@ type Tool struct {
 // Target is an OS/arch pair.
 type Target struct{ OS, Arch string }
 
-// Targets lists every platform dittybag builds for.
+// Targets lists every platform kgear builds for.
 var Targets = []Target{{"linux", "amd64"}, {"linux", "arm64"}, {"darwin", "amd64"}, {"darwin", "arm64"}}
 
 // Rendered is a tool resolved for one tag and target.

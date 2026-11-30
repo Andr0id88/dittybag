@@ -8,7 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/catalog"
 )
 
 // krewPluginsURL is the krew plugin list; there is no per-plugin lookup.

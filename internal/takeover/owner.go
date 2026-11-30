@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Andr0id88/dittybag/internal/runner"
+	"github.com/Andr0id88/kgear/internal/runner"
 )
 
 // ProbeTimeout bounds each package manager query.

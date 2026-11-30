@@ -1,6 +1,6 @@
 // Package uiprefs keeps the interactive screen's preferences (theme,
 // mouse) in ui.yaml beside config.yaml. They live in their own file
-// because config.yaml is read by `dittybag sync`, and by older versions
+// because config.yaml is read by `kgear sync`, and by older versions
 // from cron, which reject keys they do not know.
 package uiprefs
 
@@ -13,7 +13,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/Andr0id88/dittybag/internal/atomicfile"
+	"github.com/Andr0id88/kgear/internal/atomicfile"
 )
 
 // Prefs are the saved preferences; zero values mean "not set".

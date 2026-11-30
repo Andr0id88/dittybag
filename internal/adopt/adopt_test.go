@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/helm"
-	"github.com/Andr0id88/dittybag/internal/krew"
-	"github.com/Andr0id88/dittybag/internal/probe"
-	"github.com/Andr0id88/dittybag/internal/runner"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/helm"
+	"github.com/Andr0id88/kgear/internal/krew"
+	"github.com/Andr0id88/kgear/internal/probe"
+	"github.com/Andr0id88/kgear/internal/runner"
 )
 
 func loadCat(t *testing.T) *catalog.Catalog {

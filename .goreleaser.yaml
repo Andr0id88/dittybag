@@ -1,10 +1,10 @@
 version: 2
-project_name: dittybag
+project_name: kgear
 
 builds:
-  - id: dittybag
+  - id: kgear
     main: .
-    binary: dittybag
+    binary: kgear
     env:
       - CGO_ENABLED=0
     goos: [linux, darwin]
@@ -15,7 +15,7 @@ builds:
       - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.Date}}
 
 archives:
-  - id: dittybag
+  - id: kgear
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:

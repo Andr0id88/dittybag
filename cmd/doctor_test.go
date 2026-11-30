@@ -5,12 +5,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Andr0id88/dittybag/internal/doctor"
+	"github.com/Andr0id88/kgear/internal/doctor"
 )
 
 var sample = []doctor.Check{
 	{Name: "path-bin", Status: doctor.OK, Detail: "fine"},
-	{Name: "cron", Status: doctor.FAIL, Detail: "dead", Fix: "run dittybag cron install"},
+	{Name: "cron", Status: doctor.FAIL, Detail: "dead", Fix: "run kgear cron install"},
 	{Name: "kube-skew", Status: doctor.UNREACHABLE, Detail: "timeout"},
 }
 
@@ -19,7 +19,7 @@ func TestRenderChecksAlignedPlain(t *testing.T) {
 	renderChecks(&b, sample, false)
 	want := "OK           path-bin   fine\n" +
 		"FAIL         cron       dead\n" +
-		"  fix: run dittybag cron install\n" +
+		"  fix: run kgear cron install\n" +
 		"UNREACHABLE  kube-skew  timeout\n"
 	if b.String() != want {
 		t.Fatalf("got:\n%q\nwant:\n%q", b.String(), want)

@@ -1,5 +1,5 @@
 // Package adopt builds the first-run config from what is already installed,
-// so dittybag reflects the machine instead of showing an empty list.
+// so kgear reflects the machine instead of showing an empty list.
 package adopt
 
 import (
@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/helm"
-	"github.com/Andr0id88/dittybag/internal/krew"
-	"github.com/Andr0id88/dittybag/internal/probe"
-	"github.com/Andr0id88/dittybag/internal/runner"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/helm"
+	"github.com/Andr0id88/kgear/internal/krew"
+	"github.com/Andr0id88/kgear/internal/probe"
+	"github.com/Andr0id88/kgear/internal/runner"
 )
 
 // Adopt returns a config describing the machine and the sorted list of what

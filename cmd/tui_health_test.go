@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Andr0id88/dittybag/internal/doctor"
-	"github.com/Andr0id88/dittybag/internal/runner"
+	"github.com/Andr0id88/kgear/internal/doctor"
+	"github.com/Andr0id88/kgear/internal/runner"
 )
 
 const otherCron = "0 1 * * * backup\n"
@@ -23,10 +23,10 @@ func TestTUIDepsCronInstallAndRemove(t *testing.T) {
 	}}
 	d.Runner = f
 	td := tuiDeps(context.Background(), d, false, nil)
-	if err := td.CronInstall(context.Background(), "/opt/dittybag"); err != nil {
+	if err := td.CronInstall(context.Background(), "/opt/kgear"); err != nil {
 		t.Fatal(err)
 	}
-	want := otherCron + "10 11 * * 1-5 /opt/dittybag sync # dittybag\n"
+	want := otherCron + "10 11 * * 1-5 /opt/kgear sync # kgear\n"
 	if got := string(f.Stdin["crontab -"]); got != want {
 		t.Fatalf("wrote %q, want %q", got, want)
 	}
@@ -45,7 +45,7 @@ func TestTUIDepsCronInstallRefusesTemporaryBuild(t *testing.T) {
 	f := &runner.Fake{Results: map[string]runner.Result{"crontab -l": {Stdout: otherCron}, "crontab -": {}}}
 	d.Runner = f
 	td := tuiDeps(context.Background(), d, false, nil)
-	for _, bin := range []string{filepath.Join(os.TempDir(), "x", "dittybag"), "/home/u/.cache/go-build/ab/exe/dittybag", "/opt/ditty\nbag"} {
+	for _, bin := range []string{filepath.Join(os.TempDir(), "x", "kgear"), "/home/u/.cache/go-build/ab/exe/kgear", "/opt/kg\near"} {
 		if err := td.CronInstall(context.Background(), bin); err == nil {
 			t.Fatalf("%q: installed", bin)
 		}
@@ -56,14 +56,14 @@ func TestTUIDepsCronInstallRefusesTemporaryBuild(t *testing.T) {
 	// CronBinary gives the CLI's refusal message for the running binary.
 	old := executable
 	t.Cleanup(func() { executable = old })
-	tmpBin := filepath.Join(os.TempDir(), "go-build123", "exe", "dittybag")
+	tmpBin := filepath.Join(os.TempDir(), "go-build123", "exe", "kgear")
 	executable = func() (string, error) { return tmpBin, nil }
 	_, err := td.CronBinary()
-	if err == nil || err.Error() != tmpBin+" is a temporary build; a cron entry for it would break. Install dittybag first (install.sh) and run cron install from there" {
+	if err == nil || err.Error() != tmpBin+" is a temporary build; a cron entry for it would break. Install kgear first (install.sh) and run cron install from there" {
 		t.Fatalf("err %v", err)
 	}
-	executable = func() (string, error) { return "/opt/dittybag", nil }
-	if bin, err := td.CronBinary(); err != nil || bin != "/opt/dittybag" {
+	executable = func() (string, error) { return "/opt/kgear", nil }
+	if bin, err := td.CronBinary(); err != nil || bin != "/opt/kgear" {
 		t.Fatalf("bin %q err %v", bin, err)
 	}
 	executable = func() (string, error) { return "", errors.New("no /proc") }
@@ -72,7 +72,7 @@ func TestTUIDepsCronInstallRefusesTemporaryBuild(t *testing.T) {
 	}
 }
 
-// Doctor runs the same checks as `dittybag doctor`, through the fake
+// Doctor runs the same checks as `kgear doctor`, through the fake
 // runner. The local scope reads only the crontab; kubectl is asked only in
 // the cluster scope.
 func TestTUIDepsDoctor(t *testing.T) {
@@ -163,7 +163,7 @@ func TestExitHintOnlyWithShadowingCopies(t *testing.T) {
 	getenv := func(k string) string { return env[k] }
 	var b bytes.Buffer
 	printExitHint(&b, d, d.Cfg, getenv)
-	if b.String() != "Old copies still shadow managed tools: run dittybag takeover\n" {
+	if b.String() != "Old copies still shadow managed tools: run kgear takeover\n" {
 		t.Fatalf("hint %q", b.String())
 	}
 	b.Reset()

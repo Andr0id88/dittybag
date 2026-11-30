@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/catalog"
 )
 
 func sha(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }

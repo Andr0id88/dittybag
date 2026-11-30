@@ -12,12 +12,12 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/doctor"
-	"github.com/Andr0id88/dittybag/internal/krew"
-	"github.com/Andr0id88/dittybag/internal/plan"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/doctor"
+	"github.com/Andr0id88/kgear/internal/krew"
+	"github.com/Andr0id88/kgear/internal/plan"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 // flat is the plain view as one line of words, without the panel's side
@@ -283,7 +283,7 @@ func TestHeaderSummary(t *testing.T) {
 	d.Version = "v0.2.0"
 	m := newTestModel(t, d, st)
 	head := plain(strings.Split(view(m), "\n")[0])
-	for _, want := range []string{"dittybag v0.2.0", "2 in config · 1 to install · last sync never"} {
+	for _, want := range []string{"kgear v0.2.0", "2 in config · 1 to install · last sync never"} {
 		if !strings.Contains(head, want) {
 			t.Fatalf("header %q missing %q", head, want)
 		}
@@ -317,7 +317,7 @@ func TestHeaderCron(t *testing.T) {
 			d.CronStatus = func(context.Context) ([]string, error) {
 				calls++
 				if c.on {
-					return []string{"10 11 * * 1-5 /opt/dittybag sync # dittybag"}, c.err
+					return []string{"10 11 * * 1-5 /opt/kgear sync # kgear"}, c.err
 				}
 				return nil, c.err
 			}
@@ -461,7 +461,7 @@ func TestEveryModeFitsWindow(t *testing.T) {
 	d.Adopted = []string{"cli:kubectl", "krew:neat", "helm-repo:a", "helm-plugin:diff"}
 	d.Version = "v0.2.0-with-a-long-suffix"
 	d.CronStatus = func(context.Context) ([]string, error) {
-		return []string{"10 11 * * 1-5 /opt/dittybag sync # dittybag"}, nil
+		return []string{"10 11 * * 1-5 /opt/kgear sync # kgear"}, nil
 	}
 	k := st.CLIs["k9s"]
 	k.Conflicts = []string{"/a/very/long/path/that/goes/on/and/on/and/on/and/on/bin/k9s"}
@@ -480,7 +480,7 @@ func TestEveryModeFitsWindow(t *testing.T) {
 					t.Fatalf("%dx%d %s: width %d > %d: %q", size[0], size[1], ms.name, w, size[0], plain(l))
 				}
 			}
-			if !strings.Contains(lines[0], "dittybag") {
+			if !strings.Contains(lines[0], "kgear") {
 				t.Fatalf("%dx%d %s: no header:\n%s", size[0], size[1], ms.name, plain(v))
 			}
 			if size[0] >= 80 && ms.name == "help" && !strings.Contains(plain(v), "press any key to close") {
@@ -622,7 +622,7 @@ func TestFrameLinesExactBeforeClamp(t *testing.T) {
 	d.Adopted = []string{"cli:kubectl", "krew:neat", "helm-repo:a", "helm-plugin:diff"}
 	d.Version = "v0.2.0-with-a-long-suffix"
 	d.CronStatus = func(context.Context) ([]string, error) {
-		return []string{"10 11 * * 1-5 /opt/dittybag sync # dittybag"}, nil
+		return []string{"10 11 * * 1-5 /opt/kgear sync # kgear"}, nil
 	}
 	type screen struct {
 		name  string

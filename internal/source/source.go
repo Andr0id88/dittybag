@@ -10,10 +10,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/fetch"
-	"github.com/Andr0id88/dittybag/internal/github"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/fetch"
+	"github.com/Andr0id88/kgear/internal/github"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 // Source lists and fetches tool versions.

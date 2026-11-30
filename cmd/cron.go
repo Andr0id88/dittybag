@@ -13,8 +13,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/Andr0id88/dittybag/internal/cron"
-	"github.com/Andr0id88/dittybag/internal/runner"
+	"github.com/Andr0id88/kgear/internal/cron"
+	"github.com/Andr0id88/kgear/internal/runner"
 )
 
 func newCronCmd() *cobra.Command {
@@ -26,8 +26,8 @@ func newCronCmd() *cobra.Command {
 	var yes bool
 	install := &cobra.Command{
 		Use:   "install",
-		Short: "Add a weekday `dittybag sync` entry to your crontab",
-		Long: "Add one line running `dittybag sync` on weekdays at 11:10. Lines ending in `# dittybag` " +
+		Short: "Add a weekday `kgear sync` entry to your crontab",
+		Long: "Add one line running `kgear sync` on weekdays at 11:10. Lines ending in `# kgear` " +
 			"are replaced; every other crontab line is left untouched.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -35,7 +35,7 @@ func newCronCmd() *cobra.Command {
 			defer stop()
 			bin, err := executable()
 			if err != nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), "dittybag:", err)
+				fmt.Fprintln(cmd.ErrOrStderr(), "kgear:", err)
 				return exitError{1}
 			}
 			code := runCronInstall(ctx, cronRunner(), bin, yes, stdinIsTTY(), cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
@@ -48,7 +48,7 @@ func newCronCmd() *cobra.Command {
 	install.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask for confirmation")
 	remove := &cobra.Command{
 		Use:   "remove",
-		Short: "Remove dittybag's crontab entry",
+		Short: "Remove kgear's crontab entry",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
@@ -102,7 +102,7 @@ func ephemeralBin(bin string) bool {
 // cronRefusal is why bin must not go into the crontab, or nil.
 func cronRefusal(bin string) error {
 	if ephemeralBin(bin) {
-		return fmt.Errorf("%s is a temporary build; a cron entry for it would break. Install dittybag first (install.sh) and run cron install from there", bin)
+		return fmt.Errorf("%s is a temporary build; a cron entry for it would break. Install kgear first (install.sh) and run cron install from there", bin)
 	}
 	if strings.ContainsAny(bin, "\n\r") {
 		return errors.New("binary path contains a line break")
@@ -112,12 +112,12 @@ func cronRefusal(bin string) error {
 
 func runCronInstall(ctx context.Context, r runner.StdinRunner, bin string, yes, tty bool, in io.Reader, stdout, stderr io.Writer) int {
 	if err := cronRefusal(bin); err != nil {
-		fmt.Fprintln(stderr, "dittybag:", err)
+		fmt.Fprintln(stderr, "kgear:", err)
 		return exitFailed
 	}
 	tab, err := cron.Read(ctx, r)
 	if err != nil {
-		fmt.Fprintf(stderr, "dittybag: read crontab: %v\n", err)
+		fmt.Fprintf(stderr, "kgear: read crontab: %v\n", err)
 		return exitFailed
 	}
 	if cron.Apply(tab, bin) == tab {
@@ -130,7 +130,7 @@ func runCronInstall(ctx context.Context, r runner.StdinRunner, bin string, yes, 
 	fmt.Fprintf(stdout, "add:     %s\n", cron.Line(bin))
 	if !yes {
 		if !tty {
-			fmt.Fprintln(stderr, "dittybag: refusing to edit the crontab without confirmation on a non-interactive stdin; pass --yes")
+			fmt.Fprintln(stderr, "kgear: refusing to edit the crontab without confirmation on a non-interactive stdin; pass --yes")
 			return exitFailed
 		}
 		if !confirm(in, stdout, "Update your crontab? [y/N] ") {
@@ -139,7 +139,7 @@ func runCronInstall(ctx context.Context, r runner.StdinRunner, bin string, yes, 
 		}
 	}
 	if _, _, err := cron.Install(ctx, r, bin); err != nil {
-		fmt.Fprintf(stderr, "dittybag: %v\n", err)
+		fmt.Fprintf(stderr, "kgear: %v\n", err)
 		return exitFailed
 	}
 	fmt.Fprintln(stdout, "crontab updated")
@@ -149,17 +149,17 @@ func runCronInstall(ctx context.Context, r runner.StdinRunner, bin string, yes, 
 func runCronRemove(ctx context.Context, r runner.StdinRunner, stdout, stderr io.Writer) int {
 	tab, err := cron.Read(ctx, r)
 	if err != nil {
-		fmt.Fprintf(stderr, "dittybag: read crontab: %v\n", err)
+		fmt.Fprintf(stderr, "kgear: read crontab: %v\n", err)
 		return exitFailed
 	}
 	lines := cron.Lines(tab)
 	changed, err := cron.Remove(ctx, r)
 	if err != nil {
-		fmt.Fprintf(stderr, "dittybag: %v\n", err)
+		fmt.Fprintf(stderr, "kgear: %v\n", err)
 		return exitFailed
 	}
 	if !changed {
-		fmt.Fprintln(stdout, "no dittybag entry in crontab")
+		fmt.Fprintln(stdout, "no kgear entry in crontab")
 		return exitOK
 	}
 	for _, l := range lines {

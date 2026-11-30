@@ -9,11 +9,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/github"
-	"github.com/Andr0id88/dittybag/internal/paths"
-	"github.com/Andr0id88/dittybag/internal/runner"
-	"github.com/Andr0id88/dittybag/internal/selfupdate"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/github"
+	"github.com/Andr0id88/kgear/internal/paths"
+	"github.com/Andr0id88/kgear/internal/runner"
+	"github.com/Andr0id88/kgear/internal/selfupdate"
 )
 
 func newSelfUpdateCmd(v BuildInfo) *cobra.Command {
@@ -21,14 +21,14 @@ func newSelfUpdateCmd(v BuildInfo) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "self-update",
 		Short: "Replace this binary with the latest release",
-		Long: "Download the latest dittybag release, verify its sha256 and replace the running binary. " +
+		Long: "Download the latest kgear release, verify its sha256 and replace the running binary. " +
 			"Does nothing when already up to date. A development build is refused unless --force is given.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			fail := func(err error) error {
-				fmt.Fprintln(cmd.ErrOrStderr(), "dittybag:", err)
+				fmt.Fprintln(cmd.ErrOrStderr(), "kgear:", err)
 				return exitError{1}
 			}
 			p, err := paths.Resolve(os.Getenv)
@@ -50,7 +50,7 @@ func newSelfUpdateCmd(v BuildInfo) *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), "already up to date")
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "updated dittybag to %s\n", nv)
+			fmt.Fprintf(cmd.OutOrStdout(), "updated kgear to %s\n", nv)
 			return nil
 		},
 	}

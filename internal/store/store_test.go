@@ -8,9 +8,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/paths"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/paths"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 type fakeSource struct {
@@ -106,7 +106,7 @@ func TestActivateSwitches(t *testing.T) {
 			t.Fatalf("Active = %v, %v; want %v", act, err, v)
 		}
 	}
-	if _, err := os.Lstat(filepath.Join(s.P.Bin, "talosctl.dittybag-tmp")); !os.IsNotExist(err) {
+	if _, err := os.Lstat(filepath.Join(s.P.Bin, "talosctl.kgear-tmp")); !os.IsNotExist(err) {
 		t.Fatal("temp symlink left behind")
 	}
 	inst, _ := s.Installed("talosctl")
@@ -293,7 +293,7 @@ func TestMoveAside(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := s.MoveAside(p)
-	if err != nil || got != p+".pre-dittybag" {
+	if err != nil || got != p+".pre-kgear" {
 		t.Fatalf("MoveAside = %q, %v", got, err)
 	}
 	if b, _ := os.ReadFile(got); string(b) != "orig" {
@@ -306,7 +306,7 @@ func TestMoveAside(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := s.MoveAside(p); err == nil {
-		t.Fatal("expected error when .pre-dittybag exists")
+		t.Fatal("expected error when .pre-kgear exists")
 	}
 	if b, _ := os.ReadFile(got); string(b) != "orig" {
 		t.Fatal("existing backup was overwritten")
@@ -526,12 +526,12 @@ func TestManagedFollowsLinksToManagedLinks(t *testing.T) {
 
 func TestIsVersioned(t *testing.T) {
 	for name, want := range map[string]bool{
-		"talosctl-1-11-3":              true,
-		"talosctl-1-12-0-beta-1":       true,
-		"talosctl-1-11-3.pre-dittybag": false,
-		"talosctl-1-11":                false,
-		"talosctl":                     false,
-		"kubectl-1-34-2":               false,
+		"talosctl-1-11-3":           true,
+		"talosctl-1-12-0-beta-1":    true,
+		"talosctl-1-11-3.pre-kgear": false,
+		"talosctl-1-11":             false,
+		"talosctl":                  false,
+		"kubectl-1-34-2":            false,
 	} {
 		if got := IsVersioned("talosctl", name); got != want {
 			t.Errorf("IsVersioned(talosctl, %q) = %v, want %v", name, got, want)

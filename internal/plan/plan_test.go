@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 func v(s string) version.V {
@@ -199,7 +199,7 @@ func TestSyncConflictIsError(t *testing.T) {
 		Available: vs("1.34.2"), Conflicts: []string{"~/.local/bin/kubectl"},
 	}}}
 	p := Build(cfg, st, Sync, Removals{})
-	if len(p.Actions) != 0 || errs(p) != "kubectl: ~/.local/bin/kubectl is not managed by dittybag; open dittybag to take it over" {
+	if len(p.Actions) != 0 || errs(p) != "kubectl: ~/.local/bin/kubectl is not managed by kgear; open kgear to take it over" {
 		t.Fatalf("%v / %q", lines(p), errs(p))
 	}
 }
@@ -210,7 +210,7 @@ func TestApplyConflictMovesAside(t *testing.T) {
 		Available: vs("1.34.2"), Conflicts: []string{"/b/kubectl"},
 	}}}
 	eq(t, lines(Build(cfg, st, Apply, Removals{})),
-		"moved aside /b/kubectl -> /b/kubectl.pre-dittybag", "installed kubectl 1.34.2", "activated kubectl 1.34.2")
+		"moved aside /b/kubectl -> /b/kubectl.pre-kgear", "installed kubectl 1.34.2", "activated kubectl 1.34.2")
 }
 
 func TestKrewBootstrapOrderedAfterKubectl(t *testing.T) {
@@ -276,7 +276,7 @@ func TestActionStrings(t *testing.T) {
 		{Action{Kind: SwitchCLI, Name: "k9s", From: "0.50.6", To: "0.50.7"}, "switched k9s 0.50.6 -> 0.50.7"},
 		{Action{Kind: SwitchCLI, Name: "k9s", To: "0.50.7"}, "activated k9s 0.50.7"},
 		{Action{Kind: RemoveCLI, Name: "k9s", To: "0.50.7"}, "removed k9s 0.50.7"},
-		{Action{Kind: MoveAside, Name: "kubectl", From: "/b/kubectl", To: "/b/kubectl.pre-dittybag"}, "moved aside /b/kubectl -> /b/kubectl.pre-dittybag"},
+		{Action{Kind: MoveAside, Name: "kubectl", From: "/b/kubectl", To: "/b/kubectl.pre-kgear"}, "moved aside /b/kubectl -> /b/kubectl.pre-kgear"},
 		{Action{Kind: BootstrapKrew}, "installed krew"},
 		{Action{Kind: KrewUpdateIndex}, "updated krew index"},
 		{Action{Kind: KrewInstall, Name: "ctx"}, "installed krew plugin ctx"},
@@ -331,7 +331,7 @@ func TestApplyVersionedConflictMovesAside(t *testing.T) {
 		VersionedConflicts: map[string][]string{"1-11-3": {"/b/talosctl-1-11-3"}, "1-10-0": {"/b/talosctl-1-10-0"}},
 	}}}
 	eq(t, lines(Build(cfg, st, Apply, Removals{})),
-		"moved aside /b/talosctl-1-11-3 -> /b/talosctl-1-11-3.pre-dittybag", "installed talosctl 1.11.3", "activated talosctl 1.11.3")
+		"moved aside /b/talosctl-1-11-3 -> /b/talosctl-1-11-3.pre-kgear", "installed talosctl 1.11.3", "activated talosctl 1.11.3")
 }
 
 func TestSyncVersionedConflictIsError(t *testing.T) {
@@ -341,7 +341,7 @@ func TestSyncVersionedConflictIsError(t *testing.T) {
 		VersionedConflicts: map[string][]string{"1-11-3": {"/b/talosctl-1-11-3"}},
 	}}}
 	p := Build(cfg, st, Sync, Removals{})
-	if len(p.Actions) != 0 || errs(p) != "talosctl: /b/talosctl-1-11-3 is not managed by dittybag; open dittybag to take it over" {
+	if len(p.Actions) != 0 || errs(p) != "talosctl: /b/talosctl-1-11-3 is not managed by kgear; open kgear to take it over" {
 		t.Fatalf("%v / %q", lines(p), errs(p))
 	}
 }

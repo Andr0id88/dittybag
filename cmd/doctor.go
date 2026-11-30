@@ -16,12 +16,12 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/cron"
-	"github.com/Andr0id88/dittybag/internal/doctor"
-	"github.com/Andr0id88/dittybag/internal/runner"
-	"github.com/Andr0id88/dittybag/internal/store"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/cron"
+	"github.com/Andr0id88/kgear/internal/doctor"
+	"github.com/Andr0id88/kgear/internal/runner"
+	"github.com/Andr0id88/kgear/internal/store"
 )
 
 func newDoctorCmd() *cobra.Command {
@@ -36,7 +36,7 @@ func newDoctorCmd() *cobra.Command {
 			defer stop()
 			d, err := loadDeps(ctx, os.Getenv)
 			if err != nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), "dittybag:", err)
+				fmt.Fprintln(cmd.ErrOrStderr(), "kgear:", err)
 				return exitError{1}
 			}
 			checks := doctor.Run(ctx, doctorDeps(ctx, d, os.Getenv))
@@ -74,7 +74,7 @@ func doctorDeps(ctx context.Context, d *Deps, getenv func(string) string) doctor
 	}
 }
 
-// cronLine reads dittybag's crontab line using the command's context.
+// cronLine reads kgear's crontab line using the command's context.
 func cronLine(ctx context.Context, r runner.Runner) func() (string, error) {
 	return func() (string, error) {
 		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)

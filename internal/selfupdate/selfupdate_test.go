@@ -15,9 +15,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/github"
-	"github.com/Andr0id88/dittybag/internal/paths"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/github"
+	"github.com/Andr0id88/kgear/internal/paths"
 )
 
 var tg = catalog.Target{OS: "linux", Arch: "amd64"}
@@ -27,7 +27,7 @@ func tarball(t *testing.T, content string) []byte {
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
-	for _, f := range []struct{ name, body string }{{"README.md", "hi"}, {"dittybag", content}} {
+	for _, f := range []struct{ name, body string }{{"README.md", "hi"}, {"kgear", content}} {
 		if err := tw.WriteHeader(&tar.Header{Name: f.name, Mode: 0o755, Size: int64(len(f.body)), Typeflag: tar.TypeReg}); err != nil {
 			t.Fatal(err)
 		}
@@ -45,14 +45,14 @@ func tarball(t *testing.T, content string) []byte {
 func release(t *testing.T, tag, newBin, sum string) (*github.Client, string) {
 	t.Helper()
 	ver := strings.TrimPrefix(tag, "v")
-	asset := fmt.Sprintf("dittybag_%s_linux_amd64.tar.gz", ver)
+	asset := fmt.Sprintf("kgear_%s_linux_amd64.tar.gz", ver)
 	data := tarball(t, newBin)
 	if sum == "" {
 		h := sha256.Sum256(data)
 		sum = hex.EncodeToString(h[:])
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/repos/Andr0id88/dittybag/releases", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/repos/Andr0id88/kgear/releases", func(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewEncoder(w).Encode([]map[string]any{{"tag_name": tag}}); err != nil {
 			t.Error(err)
 		}
@@ -72,7 +72,7 @@ func release(t *testing.T, tag, newBin, sum string) (*github.Client, string) {
 
 func setup(t *testing.T) (paths.Paths, string) {
 	home := t.TempDir()
-	exe := filepath.Join(home, "bin", "dittybag")
+	exe := filepath.Join(home, "bin", "kgear")
 	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
 		t.Fatal(err)
 	}

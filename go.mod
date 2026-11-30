@@ -1,4 +1,4 @@
-module github.com/Andr0id88/dittybag
+module github.com/Andr0id88/kgear
 
 go 1.27.4
 

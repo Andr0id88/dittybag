@@ -12,15 +12,15 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/Andr0id88/dittybag/internal/atomicfile"
+	"github.com/Andr0id88/kgear/internal/atomicfile"
 
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 // ErrInvalid is wrapped by every error caused by bad config content.
 var ErrInvalid = errors.New("invalid config")
 
-// Config is the on-disk dittybag configuration.
+// Config is the on-disk kgear configuration.
 type Config struct {
 	Version int               `yaml:"version"`
 	BinDir  string            `yaml:"binDir,omitempty"`

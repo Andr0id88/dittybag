@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/catalog"
 )
 
 func TestGenReplacesBetweenMarkersOnly(t *testing.T) {

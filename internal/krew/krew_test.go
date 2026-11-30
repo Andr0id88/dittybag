@@ -17,10 +17,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/github"
-	"github.com/Andr0id88/dittybag/internal/paths"
-	"github.com/Andr0id88/dittybag/internal/runner"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/github"
+	"github.com/Andr0id88/kgear/internal/paths"
+	"github.com/Andr0id88/kgear/internal/runner"
 )
 
 func newKrew(f *runner.Fake) Krew {

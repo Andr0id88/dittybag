@@ -12,26 +12,26 @@ import (
 
 // Theme names, in the order T cycles through them.
 const (
-	ThemeDittybag = "dittybag" // the designed palette, for dark and light backgrounds
+	ThemeKgear    = "kgear"    // the designed palette, for dark and light backgrounds
 	ThemeTerminal = "terminal" // only the terminal's 16 ANSI colours
 	ThemeMono     = "mono"     // no colour: bold, faint, reverse and underline
 )
 
 // Themes lists the theme names.
-var Themes = []string{ThemeDittybag, ThemeTerminal, ThemeMono}
+var Themes = []string{ThemeKgear, ThemeTerminal, ThemeMono}
 
 // ValidTheme reports whether name is a theme.
 func ValidTheme(name string) bool { return slices.Contains(Themes, name) }
 
 // ResolveTheme picks the theme: NO_COLOR (any non-empty value) forces mono;
-// else the --theme flag, else DITTYBAG_THEME, else the saved preference,
-// else dittybag. An unknown flag or environment value is an error; an
+// else the --theme flag, else KGEAR_THEME, else the saved preference,
+// else kgear. An unknown flag or environment value is an error; an
 // unknown saved value is skipped and notice says so.
 func ResolveTheme(flag, env, saved, noColor string) (name, notice string, err error) {
 	if noColor != "" {
 		return ThemeMono, "", nil
 	}
-	for _, c := range []struct{ what, v string }{{"--theme", flag}, {"DITTYBAG_THEME", env}} {
+	for _, c := range []struct{ what, v string }{{"--theme", flag}, {"KGEAR_THEME", env}} {
 		if c.v == "" {
 			continue
 		}
@@ -41,12 +41,12 @@ func ResolveTheme(flag, env, saved, noColor string) (name, notice string, err er
 		return c.v, "", nil
 	}
 	if saved != "" && !ValidTheme(saved) {
-		return ThemeDittybag, fmt.Sprintf("ui.yaml names an unknown theme %q; using %s", saved, ThemeDittybag), nil
+		return ThemeKgear, fmt.Sprintf("ui.yaml names an unknown theme %q; using %s", saved, ThemeKgear), nil
 	}
 	if saved != "" {
 		return saved, "", nil
 	}
-	return ThemeDittybag, "", nil
+	return ThemeKgear, "", nil
 }
 
 // nextTheme is the theme after name in Themes.
@@ -107,7 +107,7 @@ func newTheme(name string, dark bool) theme {
 	c := func(light, dark string) color.Color { return ld(lipgloss.Color(light), lipgloss.Color(dark)) }
 	accent := c("#5B4BD5", "#B4A7FF")
 	return theme{
-		name:   ThemeDittybag,
+		name:   ThemeKgear,
 		text:   c("#1F2328", "#E6EDF3"),
 		dim:    c("#57606A", "#A0A8B4"),
 		faint:  c("#8C959F", "#7D8590"),

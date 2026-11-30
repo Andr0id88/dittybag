@@ -3,7 +3,7 @@ package tui
 import (
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/Andr0id88/dittybag/internal/config"
+	"github.com/Andr0id88/kgear/internal/config"
 )
 
 // diskMsg is the config on disk as r found it.
@@ -14,7 +14,7 @@ type diskMsg struct {
 }
 
 // recheck is r: it first looks whether the config on disk changed outside
-// this session (another dittybag, a hand edit) and offers to reload it,
+// this session (another kgear, a hand edit) and offers to reload it,
 // then checks versions and health again (recheckNow).
 func (m Model) recheck() (tea.Model, tea.Cmd) {
 	load := m.d.LoadConfig

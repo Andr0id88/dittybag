@@ -14,15 +14,15 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/paths"
-	"github.com/Andr0id88/dittybag/internal/source"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/paths"
+	"github.com/Andr0id88/kgear/internal/source"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 var (
-	// ErrUnmanaged means a path in the bin dir exists and dittybag does not own it.
-	ErrUnmanaged = errors.New("path exists and is not managed by dittybag")
+	// ErrUnmanaged means a path in the bin dir exists and kgear does not own it.
+	ErrUnmanaged = errors.New("path exists and is not managed by kgear")
 	// ErrActive means the version is the active one and cannot be removed.
 	ErrActive = errors.New("version is active")
 )
@@ -208,7 +208,7 @@ func (s Store) replaceLink(target, link string) error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	tmp := link + ".dittybag-tmp"
+	tmp := link + ".kgear-tmp"
 	if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -228,7 +228,7 @@ func (s Store) Owned(path string) bool {
 	return ok
 }
 
-// Managed reports whether path is dittybag's: an owned link, or any path
+// Managed reports whether path is kgear's: an owned link, or any path
 // that resolves into the tools dir (a user's symlink to a managed link).
 func (s Store) Managed(path string) bool {
 	if s.Owned(path) {
@@ -379,9 +379,9 @@ func (s Store) VersionedConflicts(t catalog.Tool) map[string][]string {
 	return out
 }
 
-// MoveAside renames path to path.pre-dittybag; it fails if that already exists.
+// MoveAside renames path to path.pre-kgear; it fails if that already exists.
 func (s Store) MoveAside(path string) (string, error) {
-	dest := path + ".pre-dittybag"
+	dest := path + ".pre-kgear"
 	if _, err := os.Lstat(dest); err == nil {
 		return "", fmt.Errorf("%s already exists", dest)
 	} else if !errors.Is(err, fs.ErrNotExist) {

@@ -1,4 +1,4 @@
-// Package tui is dittybag's interactive screen: tabs of tools to tick, with
+// Package tui is kgear's interactive screen: tabs of tools to tick, with
 // every decision about what changes left to the planner.
 package tui
 
@@ -16,13 +16,13 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/doctor"
-	"github.com/Andr0id88/dittybag/internal/krew"
-	"github.com/Andr0id88/dittybag/internal/plan"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/doctor"
+	"github.com/Andr0id88/kgear/internal/krew"
+	"github.com/Andr0id88/kgear/internal/plan"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 // Deps is what the TUI needs from the outside world.
@@ -33,7 +33,7 @@ type Deps struct {
 	Observe   func(ctx context.Context, cfg *config.Config) plan.State
 	KrewIndex func(ctx context.Context) ([]krew.IndexEntry, error)
 	Catalog   *catalog.Catalog
-	// BinDir is where dittybag installs CLIs, as shown to the user (~ for $HOME).
+	// BinDir is where kgear installs CLIs, as shown to the user (~ for $HOME).
 	BinDir string
 	// BinDirAbs is the same directory as an absolute path, for copying a
 	// tool's path; "" falls back to BinDir.
@@ -66,9 +66,9 @@ type Deps struct {
 	// Context bounds the async loads (the command's signal context); nil
 	// means context.Background().
 	Context context.Context
-	// Version is dittybag's own version for the header; "" leaves it out.
+	// Version is kgear's own version for the header; "" leaves it out.
 	Version string
-	// CronStatus returns dittybag's crontab lines; none means cron is off.
+	// CronStatus returns kgear's crontab lines; none means cron is off.
 	// An error wrapping exec.ErrNotFound (no crontab command) leaves cron
 	// out of the header; nil does too.
 	CronStatus func(ctx context.Context) (lines []string, err error)
@@ -76,17 +76,17 @@ type Deps struct {
 	// line runs. An error (a temporary go build) is shown instead of the
 	// confirm screen.
 	CronBinary func() (string, error)
-	// CronInstall and CronRemove edit only dittybag's crontab line; every
+	// CronInstall and CronRemove edit only kgear's crontab line; every
 	// other byte of the crontab stays. CronInstall refuses a temporary
 	// binary as the CLI does.
 	CronInstall func(ctx context.Context, bin string) error
 	CronRemove  func(ctx context.Context) error
-	// Doctor runs the health checks of `dittybag doctor` in scope
+	// Doctor runs the health checks of `kgear doctor` in scope
 	// (doctor.Local or doctor.Cluster; read-only, the cluster checks keep
 	// their own timeouts). An error is shown on the Health tab; nil leaves
 	// the tab without checks.
 	Doctor func(ctx context.Context, scope doctor.Scope) ([]doctor.Check, error)
-	// TakeoverPlan renders `dittybag takeover`'s block, probing who owns
+	// TakeoverPlan renders `kgear takeover`'s block, probing who owns
 	// each old copy. The TUI only shows and copies it.
 	TakeoverPlan func(ctx context.Context) (string, error)
 	// Open opens a URL in the browser through the guarded runner; an error
@@ -94,9 +94,9 @@ type Deps struct {
 	// nil always falls back.
 	Open func(ctx context.Context, url string) error
 	// Mouse turns on mouse reporting (clicks and the wheel). The command
-	// sets it unless --no-mouse or DITTYBAG_NO_MOUSE is given.
+	// sets it unless --no-mouse or KGEAR_NO_MOUSE is given.
 	Mouse bool
-	// Theme is the theme to start with (see ResolveTheme); "" is dittybag.
+	// Theme is the theme to start with (see ResolveTheme); "" is kgear.
 	Theme string
 	// NoColor is set when NO_COLOR is: the theme stays mono and T says so.
 	NoColor bool
@@ -110,7 +110,7 @@ type Deps struct {
 
 // ErrConfigChanged is SaveConfig's refusal to overwrite a config another
 // writer changed; r reloads it.
-var ErrConfigChanged = errors.New("config changed outside dittybag; press r to reload")
+var ErrConfigChanged = errors.New("config changed outside kgear; press r to reload")
 
 // question is a yes/no prompt in the message line; anything but y is no.
 type question struct {
@@ -203,7 +203,7 @@ type Model struct {
 	lastSync    *apply.Summary
 	lastSyncErr error
 	cron        cronState
-	cronEntries []string // dittybag's crontab lines when cron is on
+	cronEntries []string // kgear's crontab lines when cron is on
 	cronBusy    bool     // a crontab change is running
 	cronAsk     cronAsk
 	health      health
@@ -282,7 +282,7 @@ func New(d Deps) Model {
 		width:    80, height: 24, termWidth: 80,
 		frameEvery:  frameEvery,
 		healthDelay: healthDelay,
-		theme:       ThemeDittybag,
+		theme:       ThemeKgear,
 		dark:        true,
 		spin:        spinner.New(spinner.WithSpinner(spinner.MiniDot)),
 	}

@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/paths"
-	"github.com/Andr0id88/dittybag/internal/store"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/paths"
+	"github.com/Andr0id88/kgear/internal/store"
 )
 
 type fixture struct {
@@ -28,8 +28,8 @@ func newFixture(t *testing.T) *fixture {
 	root := t.TempDir()
 	home := filepath.Join(root, "home", "you")
 	p := paths.Paths{
-		Home: home, Config: filepath.Join(home, ".config", "dittybag"),
-		Data: filepath.Join(home, ".local", "share", "dittybag"),
+		Home: home, Config: filepath.Join(home, ".config", "kgear"),
+		Data: filepath.Join(home, ".local", "share", "kgear"),
 		Bin:  filepath.Join(home, ".local", "bin"),
 	}
 	if err := os.MkdirAll(p.Bin, 0o755); err != nil {
@@ -138,18 +138,18 @@ func TestUnownedCopiesGoToSudoRmWithVersionedLeftovers(t *testing.T) {
 	}
 	f.path(usr, f.env.Bin)
 	got := f.render()
-	want := "# dittybag manages these now; remove the old copies so they stop shadowing it.\n" +
+	want := "# kgear manages these now; remove the old copies so they stop shadowing it.\n" +
 		"\n" +
 		"# 1. Manual installs\n" +
 		"sudo rm " + filepath.Join(usr, "helm") + " "
 	if !strings.HasPrefix(got, want) {
 		t.Fatalf("got:\n%s\nwant prefix:\n%s", got, want)
 	}
-	main, optional, ok := strings.Cut(got, "# 2. Optional: older copies that no longer shadow dittybag (only needed if nothing else uses them)\n")
+	main, optional, ok := strings.Cut(got, "# 2. Optional: older copies that no longer shadow kgear (only needed if nothing else uses them)\n")
 	if !ok {
 		t.Fatalf("no optional group:\n%s", got)
 	}
-	// talosctl-1-12-2 shadows dittybag's own versioned link; 1-12-1 shadows nothing.
+	// talosctl-1-12-2 shadows kgear's own versioned link; 1-12-1 shadows nothing.
 	for _, n := range []string{"talosctl", "talosctl-1-12-2"} {
 		if !strings.Contains(main, filepath.Join(usr, n)+" ") && !strings.Contains(main, filepath.Join(usr, n)+"\n") {
 			t.Fatalf("missing %s in the main group:\n%s", n, got)
@@ -164,7 +164,7 @@ func TestUnownedCopiesGoToSudoRmWithVersionedLeftovers(t *testing.T) {
 	if strings.Contains(got, "PATH") && strings.Contains(got, "export") {
 		t.Fatalf("no PATH step expected:\n%s", got)
 	}
-	if !strings.HasSuffix(got, "\n# Afterwards, `dittybag doctor` should show no shadowed binaries.\n") {
+	if !strings.HasSuffix(got, "\n# Afterwards, `kgear doctor` should show no shadowed binaries.\n") {
 		t.Fatalf("missing closing line:\n%s", got)
 	}
 }
@@ -225,7 +225,7 @@ func TestPackageManagedCopiesGroupedAndDeduplicated(t *testing.T) {
 	}.probe
 	f.path(local, usr, bin, f.env.Bin)
 	got := f.render()
-	want := "# dittybag manages these now; remove the old copies so they stop shadowing it.\n" +
+	want := "# kgear manages these now; remove the old copies so they stop shadowing it.\n" +
 		"\n" +
 		"# 1. Manual installs\n" +
 		"sudo rm " + filepath.Join(local, "kubectl") + "\n" +
@@ -235,7 +235,7 @@ func TestPackageManagedCopiesGroupedAndDeduplicated(t *testing.T) {
 		"# yq: " + filepath.Join(usr, "yq") + "\n" +
 		"sudo dnf remove k9s yq\n" +
 		"\n" +
-		"# Afterwards, `dittybag doctor` should show no shadowed binaries.\n"
+		"# Afterwards, `kgear doctor` should show no shadowed binaries.\n"
 	if got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
@@ -354,7 +354,7 @@ func TestCopiesAfterBinDirAreOptional(t *testing.T) {
 	}
 	got := f.render()
 	for _, want := range []string{
-		". Optional: older copies that no longer shadow dittybag (only needed if nothing else uses them)\n",
+		". Optional: older copies that no longer shadow kgear (only needed if nothing else uses them)\n",
 		"sudo dnf remove k9s\n",
 		"# sudo rm " + unknown + "   (owner check: probe failed)\n",
 	} {
@@ -433,7 +433,7 @@ func TestVersionedLeftoverMustMatchExactly(t *testing.T) {
 	f := newFixture(t)
 	f.managed("talosctl", "1.12.2")
 	usr := f.dir("usr/local/bin")
-	f.exe(filepath.Join(usr, "talosctl-1-11-3.pre-dittybag"))
+	f.exe(filepath.Join(usr, "talosctl-1-11-3.pre-kgear"))
 	f.exe(filepath.Join(usr, "talosctl-1-11-3.bak"))
 	f.path(usr, f.env.Bin)
 	if p := f.build(); !p.Empty() {
@@ -695,7 +695,7 @@ func TestIntroWhenEveryShadowingOwnerIsUnknown(t *testing.T) {
 	f.env.Owner = owners{p: {Package: "ERR"}}.probe
 	f.path(usr, f.env.Bin)
 	got := f.render()
-	if !strings.HasPrefix(got, "# dittybag manages these now, but could not tell who installed the old copies:\n") {
+	if !strings.HasPrefix(got, "# kgear manages these now, but could not tell who installed the old copies:\n") {
 		t.Fatalf("intro:\n%s", got)
 	}
 	if strings.Contains(got, "remove the old copies") || strings.Contains(got, "Afterwards") {

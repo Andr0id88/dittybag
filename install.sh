@@ -1,25 +1,25 @@
 #!/bin/sh
-# dittybag installer. Usage:
-#   curl -fsSL https://raw.githubusercontent.com/Andr0id88/dittybag/main/install.sh | sh
+# kgear installer. Usage:
+#   curl -fsSL https://raw.githubusercontent.com/Andr0id88/kgear/main/install.sh | sh
 #
 # Environment:
-#   DITTYBAG_VERSION   release tag to install, e.g. v0.1.0 (default: latest)
-#   DITTYBAG_BIN_DIR   install directory (default: $HOME/.local/bin)
-#   DITTYBAG_BASE_URL  releases base URL (tests only; default is GitHub)
+#   KGEAR_VERSION   release tag to install, e.g. v0.1.0 (default: latest)
+#   KGEAR_BIN_DIR   install directory (default: $HOME/.local/bin)
+#   KGEAR_BASE_URL  releases base URL (tests only; default is GitHub)
 #
-# With a file:// DITTYBAG_BASE_URL there is no redirect to follow, so
-# DITTYBAG_VERSION is required there.
+# With a file:// KGEAR_BASE_URL there is no redirect to follow, so
+# KGEAR_VERSION is required there.
 #
 # Never uses sudo, never writes to /tmp, never edits shell rc files.
 # The whole script lives in main(), called on the last line, so a download
 # truncated over a pipe cannot execute a partial script.
 
-REPO="Andr0id88/dittybag"
+REPO="Andr0id88/kgear"
 TMP_DIR=""
 NEW_FILE=""
 
 say() { printf '%s\n' "$*"; }
-err() { printf 'dittybag install: %s\n' "$*" >&2; }
+err() { printf 'kgear install: %s\n' "$*" >&2; }
 die() {
 	err "$*"
 	exit 1
@@ -75,7 +75,7 @@ latest_tag() {
 	fi
 	case "$tag" in
 	v[0-9]*) echo "$tag" ;;
-	*) die "could not resolve the latest release (got '$tag'); set DITTYBAG_VERSION" ;;
+	*) die "could not resolve the latest release (got '$tag'); set KGEAR_VERSION" ;;
 	esac
 }
 
@@ -114,22 +114,22 @@ main() {
 	[ -n "${HOME:-}" ] || die "HOME is not set"
 	have tar || die "need tar"
 
-	base=${DITTYBAG_BASE_URL:-https://github.com/$REPO/releases}
-	bin_dir=${DITTYBAG_BIN_DIR:-$HOME/.local/bin}
-	target="$bin_dir/dittybag"
+	base=${KGEAR_BASE_URL:-https://github.com/$REPO/releases}
+	bin_dir=${KGEAR_BIN_DIR:-$HOME/.local/bin}
+	target="$bin_dir/kgear"
 
 	os=$(detect_os) || exit 1
 	arch=$(detect_arch) || exit 1
 
-	tag=${DITTYBAG_VERSION:-}
+	tag=${KGEAR_VERSION:-}
 	if [ -z "$tag" ]; then
 		tag=$(latest_tag "$base") || exit 1
 	fi
 	case "$tag" in
 	v[0-9]*) ;;
-	*) die "invalid DITTYBAG_VERSION '$tag' (expected a tag like v0.1.0)" ;;
+	*) die "invalid KGEAR_VERSION '$tag' (expected a tag like v0.1.0)" ;;
 	esac
-	asset="dittybag_${tag#v}_${os}_${arch}.tar.gz"
+	asset="kgear_${tag#v}_${os}_${arch}.tar.gz"
 	url="$base/download/$tag"
 
 	# Never clobber someone else's binary. Note: this probe executes the
@@ -139,16 +139,16 @@ main() {
 			die "$target exists but could not be run ($existing); remove it or fix permissions"
 		fi
 		case "$existing" in
-		"dittybag "*) ;;
-		*) die "$target exists and is not dittybag, refusing to overwrite it" ;;
+		"kgear "*) ;;
+		*) die "$target exists and is not kgear, refusing to overwrite it" ;;
 		esac
 	fi
 
 	# Under $HOME, not /tmp: /tmp is often mounted noexec on hardened hosts.
-	TMP_DIR=$(mktemp -d "$HOME/.dittybag-install.XXXXXX") ||
+	TMP_DIR=$(mktemp -d "$HOME/.kgear-install.XXXXXX") ||
 		die "could not create a temp directory under $HOME"
 
-	say "Downloading dittybag $tag for $os/$arch"
+	say "Downloading kgear $tag for $os/$arch"
 	fetch "$url/$asset" "$TMP_DIR/$asset" || die "download failed: $url/$asset"
 	fetch "$url/checksums.txt" "$TMP_DIR/checksums.txt" || die "download failed: $url/checksums.txt"
 
@@ -159,16 +159,16 @@ main() {
 		die "checksum mismatch for $asset (expected $want, got $got), nothing installed"
 	fi
 
-	tar -xzf "$TMP_DIR/$asset" -C "$TMP_DIR" dittybag || die "could not extract $asset"
+	tar -xzf "$TMP_DIR/$asset" -C "$TMP_DIR" kgear || die "could not extract $asset"
 
 	mkdir -p "$bin_dir" || die "could not create $bin_dir"
-	NEW_FILE="$bin_dir/.dittybag.new"
+	NEW_FILE="$bin_dir/.kgear.new"
 	rm -f "$NEW_FILE"
-	cp "$TMP_DIR/dittybag" "$NEW_FILE" || die "could not write to $bin_dir"
+	cp "$TMP_DIR/kgear" "$NEW_FILE" || die "could not write to $bin_dir"
 	chmod 755 "$NEW_FILE" || die "could not chmod $NEW_FILE"
 
 	# Exec-test before replacing anything: catches a wrong architecture or a
-	# noexec bin dir while any existing dittybag is still untouched.
+	# noexec bin dir while any existing kgear is still untouched.
 	if ! installed=$("$NEW_FILE" version 2>&1); then
 		err "the downloaded binary does not run in $bin_dir:"
 		err "$installed"
@@ -184,7 +184,7 @@ main() {
 	esac
 
 	say ""
-	say "Run dittybag to start."
+	say "Run kgear to start."
 }
 
 main "$@"

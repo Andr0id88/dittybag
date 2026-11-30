@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/Andr0id88/dittybag/internal/config"
+	"github.com/Andr0id88/kgear/internal/config"
 )
 
 // maxUndo caps the undo stack.

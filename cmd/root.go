@@ -1,4 +1,4 @@
-// Package cmd defines the dittybag command line.
+// Package cmd defines the kgear command line.
 package cmd
 
 import (
@@ -15,15 +15,15 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/github"
-	"github.com/Andr0id88/dittybag/internal/helm"
-	"github.com/Andr0id88/dittybag/internal/krew"
-	"github.com/Andr0id88/dittybag/internal/paths"
-	"github.com/Andr0id88/dittybag/internal/runner"
-	"github.com/Andr0id88/dittybag/internal/source"
-	"github.com/Andr0id88/dittybag/internal/store"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/github"
+	"github.com/Andr0id88/kgear/internal/helm"
+	"github.com/Andr0id88/kgear/internal/krew"
+	"github.com/Andr0id88/kgear/internal/paths"
+	"github.com/Andr0id88/kgear/internal/runner"
+	"github.com/Andr0id88/kgear/internal/source"
+	"github.com/Andr0id88/kgear/internal/store"
 )
 
 // BuildInfo describes the running binary.
@@ -37,15 +37,15 @@ func (e exitError) Error() string { return fmt.Sprintf("exit status %d", e.code)
 
 func newRootCmd(v BuildInfo) *cobra.Command {
 	root := &cobra.Command{
-		Use:           "dittybag",
+		Use:           "kgear",
 		Short:         "Manage the tools on a Kubernetes workstation",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Args:          cobra.NoArgs,
 		RunE:          func(cmd *cobra.Command, _ []string) error { return runTUI(cmd, v) },
 	}
-	root.Flags().Bool("no-mouse", false, "leave the mouse to the terminal (also DITTYBAG_NO_MOUSE=1), so text can be selected as usual")
-	root.Flags().String("theme", "", "colour theme: dittybag, terminal (the terminal's 16 colours) or mono (also DITTYBAG_THEME; NO_COLOR forces mono; T switches)")
+	root.Flags().Bool("no-mouse", false, "leave the mouse to the terminal (also KGEAR_NO_MOUSE=1), so text can be selected as usual")
+	root.Flags().String("theme", "", "colour theme: kgear, terminal (the terminal's 16 colours) or mono (also KGEAR_THEME; NO_COLOR forces mono; T switches)")
 	root.AddCommand(newVersionCmd(v), newSyncCmd(), newDoctorCmd(), newCleanupCmd(), newCronCmd(), newTakeoverCmd(), newSelfUpdateCmd(v),
 		newUseCmd(os.Getenv), newInstallCmd(os.Getenv), newRemoveCmd(os.Getenv), newListCmd(os.Getenv), newOutdatedCmd(os.Getenv))
 	return root
@@ -75,13 +75,13 @@ type Deps struct {
 	Store   store.Store
 	Source  source.Source
 	// Krew and Helm point at the binaries sync will use, by absolute path.
-	// A binary that dittybag is about to install may not exist yet.
+	// A binary that kgear is about to install may not exist yet.
 	Krew      *krew.Krew
 	Helm      *helm.Helm
 	Bootstrap func(ctx context.Context) error
 	Target    catalog.Target
 	LookPath  func(string) (string, error) // defaults to exec.LookPath
-	// SysLookPath finds a tool's copy on PATH that dittybag does not own;
+	// SysLookPath finds a tool's copy on PATH that kgear does not own;
 	// it defaults to walking $PATH past paths that resolve into the store.
 	SysLookPath func(string) (string, error)
 	Runner      runner.Runner // defaults to runner.New()
@@ -159,7 +159,7 @@ func (d *Deps) wireTools() {
 	}
 }
 
-// resolveBin finds name: the link in the bin dir when dittybag owns it or is
+// resolveBin finds name: the link in the bin dir when kgear owns it or is
 // configured to install it, else an existing executable there (cron's PATH
 // excludes the bin dir), else PATH, else "".
 func (d *Deps) resolveBin(name string) string {

@@ -1,4 +1,4 @@
-// Package paths resolves the directories dittybag reads and writes.
+// Package paths resolves the directories kgear reads and writes.
 package paths
 
 import (
@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// Paths holds every directory dittybag touches.
+// Paths holds every directory kgear touches.
 type Paths struct {
 	Home, Config, Data, Cache, State, Bin, KrewRoot string
 }
@@ -24,7 +24,7 @@ func Resolve(getenv func(string) string) (Paths, error) {
 		if !filepath.IsAbs(base) { // XDG: relative values are invalid; cron's cwd is unpredictable
 			base = filepath.Join(home, fallback)
 		}
-		return filepath.Join(base, "dittybag")
+		return filepath.Join(base, "kgear")
 	}
 	krew := getenv("KREW_ROOT")
 	if krew == "" {

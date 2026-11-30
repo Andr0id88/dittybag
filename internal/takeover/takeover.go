@@ -1,6 +1,6 @@
 // Package takeover plans the move from system copies of a tool (a manual
-// install in /usr/local/bin, a distro package) to dittybag's managed copy.
-// It only plans and prints: dittybag never runs sudo or removes a file it
+// install in /usr/local/bin, a distro package) to kgear's managed copy.
+// It only plans and prints: kgear never runs sudo or removes a file it
 // does not own, so the user copies the printed commands.
 package takeover
 
@@ -15,9 +15,9 @@ import (
 	"syscall"
 	"unicode"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/store"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/store"
 )
 
 // Owner is what installed a file. Remove is the command prefix that
@@ -50,14 +50,14 @@ type Env struct {
 	Writable func(dir string) bool
 }
 
-// Copy is one file named like a managed binary that dittybag does not own.
+// Copy is one file named like a managed binary that kgear does not own.
 type Copy struct {
 	Path string
 	Tool string
 	// Bin is the managed binary the file is a copy of (kubectl for both
 	// kubectl and kubectl-1-34-2).
 	Bin string
-	// Shadowing is set when PATH finds this file before dittybag's link of
+	// Shadowing is set when PATH finds this file before kgear's link of
 	// the same name. Other copies only need removing if nothing uses them.
 	Shadowing bool
 	Owner     Owner
@@ -130,7 +130,7 @@ func shortReason(err error) string {
 	return s
 }
 
-// Shadowing counts the copies that win over dittybag's links today.
+// Shadowing counts the copies that win over kgear's links today.
 func (p Plan) Shadowing() int {
 	n := 0
 	for _, c := range p.Copies {

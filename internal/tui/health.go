@@ -11,8 +11,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/Andr0id88/dittybag/internal/cron"
-	"github.com/Andr0id88/dittybag/internal/doctor"
+	"github.com/Andr0id88/kgear/internal/cron"
+	"github.com/Andr0id88/kgear/internal/doctor"
 )
 
 // doctorRun is one kind of doctor run: the local checks, or the cluster
@@ -348,7 +348,7 @@ func (m Model) check(r row) (doctor.Check, bool) {
 	return doctor.Check{}, false
 }
 
-// cronRow is the first Health row: whether the crontab runs dittybag sync.
+// cronRow is the first Health row: whether the crontab runs kgear sync.
 func (m Model) cronRow() row {
 	var st, detail cell
 	glyph := cell{text: "○", tone: toneFaint}
@@ -363,7 +363,7 @@ func (m Model) cronRow() row {
 		glyph = cell{text: "✓", tone: toneOK}
 	case cronOff:
 		st = cell{text: "off", tone: toneDim}
-		detail = cell{text: "enter adds a weekday dittybag sync", tone: toneDim}
+		detail = cell{text: "enter adds a weekday kgear sync", tone: toneDim}
 	case cronUnknown:
 		st = cell{text: "unknown", tone: toneWarn}
 		detail = cell{text: "could not read the crontab; r reads it again", tone: toneWarn}
@@ -431,7 +431,7 @@ func (m Model) healthDetails(r row, w int) []string {
 			field("line", s.text, l)
 		}
 		if m.cron == cronOn {
-			out = append(out, wrapLines(s.dim, "runs dittybag sync on weekdays at 11:10", w, 2)...)
+			out = append(out, wrapLines(s.dim, "runs kgear sync on weekdays at 11:10", w, 2)...)
 		}
 	}
 	if ok {
@@ -551,12 +551,12 @@ func (m Model) openCron() (tea.Model, tea.Cmd) {
 		m.cronAsk = cronAsk{lines: slices.Clone(m.cronEntries)}
 	default:
 		m.cronAsk = cronAsk{install: true}
-		bin, err := "", errors.New("the path of dittybag is unknown")
+		bin, err := "", errors.New("the path of kgear is unknown")
 		if m.d.CronBinary != nil {
 			bin, err = m.d.CronBinary()
 		}
 		if err == nil && strings.ContainsAny(bin, "\n\r") {
-			err = errors.New("the path of dittybag contains a line break")
+			err = errors.New("the path of kgear contains a line break")
 		}
 		if err != nil {
 			m.cronAsk.refusal = err
@@ -607,7 +607,7 @@ func (m Model) gotCronDone(msg cronDoneMsg) (tea.Model, tea.Cmd) {
 	case msg.err != nil:
 		m.setStatus("could not update the crontab: "+oneLine(msg.err.Error()), toneErr)
 	case msg.install:
-		m.setStatus("cron installed: dittybag sync runs on weekdays at 11:10", toneOK)
+		m.setStatus("cron installed: kgear sync runs on weekdays at 11:10", toneOK)
 	default:
 		m.setStatus("cron line removed; sync now runs only when you start it", toneOK)
 	}
@@ -639,7 +639,7 @@ func (m Model) cronScreen() []string {
 		out = append(out, "")
 		out = append(out, code(a.line)...)
 		out = append(out, "")
-		return append(out, text("It runs dittybag sync on weekdays at 11:10. Every other line of your crontab stays exactly as it is.")...)
+		return append(out, text("It runs kgear sync on weekdays at 11:10. Every other line of your crontab stays exactly as it is.")...)
 	}
 	out := []string{"  " + s.bold.Render("Remove the cron line"), ""}
 	head := "This line is removed from your crontab:"
@@ -652,5 +652,5 @@ func (m Model) cronScreen() []string {
 		out = append(out, code(l)...)
 	}
 	out = append(out, "")
-	return append(out, text("dittybag sync then only runs when you start it. Every other line of your crontab stays exactly as it is.")...)
+	return append(out, text("kgear sync then only runs when you start it. Every other line of your crontab stays exactly as it is.")...)
 }

@@ -61,13 +61,13 @@ func versionLine(v BuildInfo) string {
 	if v.Date == "" {
 		v.Date = "unknown"
 	}
-	return fmt.Sprintf("dittybag %s (%s, %s)", v.Version, v.Commit, v.Date)
+	return fmt.Sprintf("kgear %s (%s, %s)", v.Version, v.Commit, v.Date)
 }
 
 func newVersionCmd(v BuildInfo) *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
-		Short: "Print the dittybag version",
+		Short: "Print the kgear version",
 		Args:  cobra.NoArgs,
 		Run: func(cmd *cobra.Command, _ []string) {
 			fmt.Fprintln(cmd.OutOrStdout(), versionLine(v))

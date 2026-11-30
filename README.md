@@ -1,26 +1,26 @@
-<img align="right" width="180" src="docs/dittybag.svg" alt="A ditty bag">
+<img align="right" width="180" src="docs/kgear.svg" alt="A bag of Kubernetes gear">
 
-# dittybag
+# kgear
 
-Your ditty bag of Kubernetes tools: install, pin, switch and keep current, from one TUI.
+Your Kubernetes gear: install, pin, switch and keep current, from one TUI.
 
-[![Release](https://img.shields.io/github/v/release/Andr0id88/dittybag?include_prereleases&sort=semver)](https://github.com/Andr0id88/dittybag/releases)
-[![CI](https://img.shields.io/github/actions/workflow/status/Andr0id88/dittybag/ci.yml?branch=main&label=CI)](https://github.com/Andr0id88/dittybag/actions/workflows/ci.yml)
-[![Go Report Card](https://goreportcard.com/badge/github.com/Andr0id88/dittybag)](https://goreportcard.com/report/github.com/Andr0id88/dittybag)
+[![Release](https://img.shields.io/github/v/release/Andr0id88/kgear?include_prereleases&sort=semver)](https://github.com/Andr0id88/kgear/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/Andr0id88/kgear/ci.yml?branch=main&label=CI)](https://github.com/Andr0id88/kgear/actions/workflows/ci.yml)
+[![Go Report Card](https://goreportcard.com/badge/github.com/Andr0id88/kgear)](https://goreportcard.com/report/github.com/Andr0id88/kgear)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-linux%20%7C%20macOS-lightgrey)](#install)
 
 <br clear="right">
 
-![dittybag demo: a first run with a starter set, ticking tools, pinning an older kubectl and applying the plan with parallel downloads](docs/demo.gif)
+![kgear demo: a first run with a starter set, ticking tools, pinning an older kubectl and applying the plan with parallel downloads](docs/demo.gif)
 
-Every sailor keeps a ditty bag. This is yours for Kubernetes.
+All your Kubernetes command-line gear in one bag.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Andr0id88/dittybag/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Andr0id88/kgear/main/install.sh | sh
 ```
 
-Then run `dittybag`, tick what you want and press `s`.
+Then run `kgear`, tick what you want and press `s`.
 
 ## What's new in 0.2
 
@@ -28,14 +28,12 @@ Then run `dittybag`, tick what you want and press `s`.
 - **Health tab.** The `doctor` checks inside the TUI, the cron line on and off with one key, and the commands that retire old system copies, ready to copy.
 - **Parallel downloads.** Three at a time, with a live progress bar per tool; `ctrl+c` cancels cleanly. `sync` downloads in parallel too, and its output stays the same.
 - **More keys.** `u` updates within the major, `ctrl+z` undoes, `c` copies, `o` opens the web page, `A`/`N` tick or untick everything shown, `w` saves without installing, and the mouse works.
-- **Quick commands.** `dittybag use`, `install`, `remove`, `list` and `outdated` do one thing without the TUI.
-- **Safer config handling.** The TUI never saves over a config that changed outside it (by `dittybag use`, another dittybag or an editor); `r` reloads it.
+- **Quick commands.** `kgear use`, `install`, `remove`, `list` and `outdated` do one thing without the TUI.
+- **Safer config handling.** The TUI never saves over a config that changed outside it (by `kgear use`, another kgear or an editor); `r` reloads it.
 
 ## Why
 
-A ditty bag is the small canvas bag a sailor keeps their personal tools in.
-
-- **No more install scripts.** kubectl, helm, talosctl, k9s, krew plugins and helm repos usually live in a pile of shell scripts and crontab lines that quietly stop working. dittybag replaces them with one screen and one config file.
+- **No more install scripts.** kubectl, helm, talosctl, k9s, krew plugins and helm repos usually live in a pile of shell scripts and crontab lines that quietly stop working. kgear replaces them with one screen and one config file.
 - **Versions that match your clusters.** Pin a CLI, track a minor line or follow the latest release. Keep several versions side by side and call any of them by name (`talosctl-1-11-3`). `doctor` and the Health tab warn when kubectl or talosctl drifts from the cluster you talk to.
 - **No root.** Everything lands in your home directory (`~/.local/bin`), every download is checked against the upstream sha256, and nothing ever runs `sudo`.
 
@@ -44,29 +42,29 @@ A ditty bag is the small canvas bag a sailor keeps their personal tools in.
 **One-liner** (Linux and macOS, amd64 and arm64):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Andr0id88/dittybag/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Andr0id88/kgear/main/install.sh | sh
 ```
 
-Pin a version with `DITTYBAG_VERSION`: `curl -fsSL .../install.sh | DITTYBAG_VERSION=vX.Y.Z sh`.
+Pin a version with `KGEAR_VERSION`: `curl -fsSL .../install.sh | KGEAR_VERSION=vX.Y.Z sh`.
 
-It downloads the latest release into a temporary directory under `$HOME`, verifies it against the release's `checksums.txt` and installs `dittybag` to `~/.local/bin`. It never uses `sudo` and never edits your shell startup files; if the bin dir is not on your PATH it prints the exact line to add. Two knobs:
+It downloads the latest release into a temporary directory under `$HOME`, verifies it against the release's `checksums.txt` and installs `kgear` to `~/.local/bin`. It never uses `sudo` and never edits your shell startup files; if the bin dir is not on your PATH it prints the exact line to add. Two knobs:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DITTYBAG_VERSION` | latest release | Install a specific tag, e.g. `v0.1.0` |
-| `DITTYBAG_BIN_DIR` | `~/.local/bin` | Where to put the binary |
+| `KGEAR_VERSION` | latest release | Install a specific tag, e.g. `v0.1.0` |
+| `KGEAR_BIN_DIR` | `~/.local/bin` | Where to put the binary |
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Andr0id88/dittybag/main/install.sh | DITTYBAG_BIN_DIR="$HOME/bin" sh
+curl -fsSL https://raw.githubusercontent.com/Andr0id88/kgear/main/install.sh | KGEAR_BIN_DIR="$HOME/bin" sh
 ```
 
 **With Go** (1.27 or newer):
 
 ```sh
-go install github.com/Andr0id88/dittybag@latest
+go install github.com/Andr0id88/kgear@latest
 ```
 
-**Manual download:** grab `dittybag_<version>_<os>_<arch>.tar.gz` from the [releases page](https://github.com/Andr0id88/dittybag/releases), check it against `checksums.txt`, unpack it and put `dittybag` somewhere on your PATH.
+**Manual download:** grab `kgear_<version>_<os>_<arch>.tar.gz` from the [releases page](https://github.com/Andr0id88/kgear/releases), check it against `checksums.txt`, unpack it and put `kgear` somewhere on your PATH.
 
 ### macOS notes
 
@@ -76,26 +74,26 @@ go install github.com/Andr0id88/dittybag@latest
   export PATH="$HOME/.local/bin:$PATH"
   ```
 
-  `dittybag doctor` tells you when it is missing.
-- Binaries fetched with `curl` (the one-liner, and every tool dittybag installs) are not quarantined. If you downloaded the tarball with a browser, clear the quarantine flag once:
+  `kgear doctor` tells you when it is missing.
+- Binaries fetched with `curl` (the one-liner, and every tool kgear installs) are not quarantined. If you downloaded the tarball with a browser, clear the quarantine flag once:
 
   ```sh
-  xattr -d com.apple.quarantine ./dittybag
+  xattr -d com.apple.quarantine ./kgear
   ```
 
 ### Shell completion
 
-`dittybag completion <shell>` prints a completion script. It completes tool names, and for `dittybag use` the version: installed versions, the minor lines from the last release lookup and `latest`. Completion reads only local files and never waits for the network.
+`kgear completion <shell>` prints a completion script. It completes tool names, and for `kgear use` the version: installed versions, the minor lines from the last release lookup and `latest`. Completion reads only local files and never waits for the network.
 
 ```sh
 # zsh, in ~/.zshrc (after compinit)
-source <(dittybag completion zsh)
+source <(kgear completion zsh)
 
 # bash, in ~/.bashrc (needs the bash-completion package)
-source <(dittybag completion bash)
+source <(kgear completion bash)
 
 # fish
-dittybag completion fish > ~/.config/fish/completions/dittybag.fish
+kgear completion fish > ~/.config/fish/completions/kgear.fish
 ```
 
 ## Tour
@@ -103,7 +101,7 @@ dittybag completion fish > ~/.config/fish/completions/dittybag.fish
 ### The screen
 
 ```
- dittybag v0.2.0                                            4 in config · nothing to apply · last sync never · cron off
+ kgear v0.2.0                                               4 in config · nothing to apply · last sync never · cron off
 ╭ CLIs 4 ── Krew plugins 0 ── Helm repos 0 ── Helm plugins 0 ── Health 3 ─────────┬────────────────────────────────────╮
 │    TOOL          POLICY         INSTALLED        STATUS                         │ kubectl                            │
 │ MANAGED 4                                                                       │ Kubernetes command-line client     │
@@ -133,7 +131,7 @@ dittybag completion fish > ~/.config/fish/completions/dittybag.fish
 
 - **Header:** the version, then a summary: how many items are in the config, what apply would do (`2 updates · 1 to install · 1 to remove`, or `nothing to apply`; `checking…` while versions are looked up, `applying…` during an apply and its outcome, such as `14 changes`, on the result screen), the last sync and whether cron runs it. Less important parts give way on a narrow terminal.
 - **Tabs** in the panel's top edge, each with a count: what is in the config, or on Health the checks that need a look.
-- **Groups.** CLIs are split into MANAGED (in the config or installed by dittybag), ON THIS SYSTEM (a copy on your PATH that dittybag does not manage) and AVAILABLE (the rest of the [catalog](#supported-tools)). Krew plugins are split into INSTALLED and AVAILABLE (the krew index, once krew is installed). Ticking or unticking never moves a row away from the cursor. `●` is ticked, `○` is not, and a `*` after the name marks a change you have not applied yet.
+- **Groups.** CLIs are split into MANAGED (in the config or installed by kgear), ON THIS SYSTEM (a copy on your PATH that kgear does not manage) and AVAILABLE (the rest of the [catalog](#supported-tools)). Krew plugins are split into INSTALLED and AVAILABLE (the krew index, once krew is installed). Ticking or unticking never moves a row away from the cursor. `●` is ticked, `○` is not, and a `*` after the name marks a change you have not applied yet.
 - **Details pane** on the right: what the row is, its policy and status, the active and other installed versions, what apply would do to it, its path and homepage, and any copy elsewhere on your PATH. Below 110 columns the pane is hidden and `i` opens it over the list. The screen fits 80x24, and on terminals wider than 150 columns it stays 150 wide and centred.
 - **Message line** under the panel: the row's description, or the answer to the last key.
 
@@ -143,7 +141,7 @@ dittybag completion fish > ~/.config/fish/completions/dittybag.fish
 | **Krew plugins** | Any plugin from the krew index (krew itself is installed for you when needed) |
 | **Helm repos** | Repo name and URL; press `a` to add one |
 | **Helm plugins** | Plugins by URL; press `a` to add one |
-| **Health** | The [`doctor`](#dittybag-doctor) checks, the cron line and old copies to retire; nothing to tick |
+| **Health** | The [`doctor`](#kgear-doctor) checks, the cron line and old copies to retire; nothing to tick |
 
 Nothing changes until you press `s` and confirm. Unticking something that is installed removes it on apply, after a confirmation that lists exactly what goes.
 
@@ -158,16 +156,16 @@ What the STATUS column of a CLI says:
 | `pinned · 1.37.3 available` | Pinned, and its major has a newer release; `u` moves the pin there |
 | `will install 0.51.0 to ~/.local/bin` | Ticked, not installed yet |
 | `→ 1.10.7 on apply` | Apply switches to another version (a lower pin, say) |
-| `on PATH, not managed` | Unticked; a copy outside dittybag is on your PATH |
-| `not managed: /home/you/.local/bin/kubectl` | A file dittybag does not own is in the way; apply asks before moving it aside |
-| `installed, not in config` | dittybag has versions of it, but it is not ticked; nothing removes it unless you untick it this session |
+| `on PATH, not managed` | Unticked; a copy outside kgear is on your PATH |
+| `not managed: /home/you/.local/bin/kubectl` | A file kgear does not own is in the way; apply asks before moving it aside |
+| `installed, not in config` | kgear has versions of it, but it is not ticked; nothing removes it unless you untick it this session |
 | `removed on apply` | You unticked it; apply removes every managed version |
-| `checking...` | Its releases are being looked up (a CLI just ticked), or an apply just changed it and dittybag is looking at it again |
+| `checking...` | Its releases are being looked up (a CLI just ticked), or an apply just changed it and kgear is looking at it again |
 | `versions not checked, press r` | The release lookup did not run or failed |
 
 ### First run
 
-Without a config, dittybag first looks at what is already on the machine (CLIs on your PATH, krew plugins, helm repos and plugins) and ticks it, so the first screen shows your setup, not an empty list: `First run: found 3 CLIs and 2 helm repos on this machine. Nothing changes until you press s.` On an empty machine it ticks a starter set instead: kubectl, helm, k9s and kubectx. A CLI found outside dittybag shows as `3.19.0 (system)` under INSTALLED; ticked, its status says `will install 3.19.2 to ~/.local/bin`. A CLI adopted on first run gets `track: "<its major.minor>"`, never `latest`, so the first sync cannot surprise you.
+Without a config, kgear first looks at what is already on the machine (CLIs on your PATH, krew plugins, helm repos and plugins) and ticks it, so the first screen shows your setup, not an empty list: `First run: found 3 CLIs and 2 helm repos on this machine. Nothing changes until you press s.` On an empty machine it ticks a starter set instead: kubectl, helm, k9s and kubectx. A CLI found outside kgear shows as `3.19.0 (system)` under INSTALLED; ticked, its status says `will install 3.19.2 to ~/.local/bin`. A CLI adopted on first run gets `track: "<its major.minor>"`, never `latest`, so the first sync cannot surprise you.
 
 ### Keys
 
@@ -206,7 +204,7 @@ The same list is on `?` inside the TUI.
 
 The key bar at the bottom shows the keys that work on the current screen. `c` copies through the terminal (OSC 52), which also works over SSH in terminals that support it.
 
-The mouse is on by default. It takes over the terminal's own text selection, so `dittybag --no-mouse` (or `DITTYBAG_NO_MOUSE=1`) leaves the mouse to the terminal.
+The mouse is on by default. It takes over the terminal's own text selection, so `kgear --no-mouse` (or `KGEAR_NO_MOUSE=1`) leaves the mouse to the terminal.
 
 ### Version picker and pinning
 
@@ -231,7 +229,7 @@ kubectl  kubectl-1-32-9  kubectl-1-34-2  talosctl  talosctl-1-10-7  talosctl-1-1
 $ talosctl-1-10-7 version --client --short
 ```
 
-Versions live in `~/.local/share/dittybag/tools/<tool>/<version>/`; the bin dir only holds symlinks. dittybag never overwrites a file in the bin dir that it does not own: an existing `~/.local/bin/kubectl` shows up as `not managed`, and the TUI asks before moving it aside to `kubectl.pre-dittybag`.
+Versions live in `~/.local/share/kgear/tools/<tool>/<version>/`; the bin dir only holds symlinks. kgear never overwrites a file in the bin dir that it does not own: an existing `~/.local/bin/kubectl` shows up as `not managed`, and the TUI asks before moving it aside to `kubectl.pre-kgear`.
 
 ### Applying changes
 
@@ -258,13 +256,13 @@ Versions live in `~/.local/share/dittybag/tools/<tool>/<version>/`; the bin dir 
 ### Health tab
 
 ```
- dittybag v0.2.0                                            4 in config · nothing to apply · last sync never · cron off
+ kgear v0.2.0                                               4 in config · nothing to apply · last sync never · cron off
 ╭ CLIs 4 ── Krew plugins 0 ── Helm repos 0 ── Helm plugins 0 ── Health 4 ─────────┬────────────────────────────────────╮
 │    CHECK           STATUS       DETAIL                                          │ completions                        │
-│  ! cron            off          no dittybag line in crontab                     │                                    │
+│  ! cron            off          no kgear line in crontab                        │                                    │
 │ NEEDS ATTENTION 3                                                               │ status    WARN                     │
 │ ▌! completions     WARN         no completion for some tools in ~/.bashrc       │ detail                             │
-│  ! last-sync       WARN         dittybag sync has never run                     │   no completion for some tools in  │
+│  ! last-sync       WARN         kgear sync has never run                        │   no completion for some tools in  │
 │  ? kube-skew       UNREACHABLE  kubectl: exit status 1: The connection to the s…│   ~/.bashrc                        │
 │ PASSING 6                                                                       │ fix                                │
 │  ✓ config          OK           config loaded                                   │   add to ~/.bashrc: source         │
@@ -279,10 +277,10 @@ Versions live in `~/.local/share/dittybag/tools/<tool>/<version>/`; the bin dir 
  c copy fix · / filter · r run checks · tab next tab · q quit · ? help
 ```
 
-The same checks as [`dittybag doctor`](#dittybag-doctor), worst first, with the details and fix of the row under the cursor in the pane. The checks that only read this machine run when the TUI starts; `r` runs them again. The cluster checks (`kube-skew`, `talos-skew`) never run on their own: only after the Health tab has been open for half a second, or when you press `r` on it. Until then they are listed as NOT CHECKED.
+The same checks as [`kgear doctor`](#kgear-doctor), worst first, with the details and fix of the row under the cursor in the pane. The checks that only read this machine run when the TUI starts; `r` runs them again. The cluster checks (`kube-skew`, `talos-skew`) never run on their own: only after the Health tab has been open for half a second, or when you press `r` on it. Until then they are listed as NOT CHECKED.
 
-- **cron** is the first row. `enter` opens a confirm screen that shows the exact crontab line it adds (`dittybag sync` on weekdays at 11:10) or removes; only `y` changes the crontab, and every other line stays as it is.
-- **shadowed** and **old-versioned**: when either needs a look, `enter` opens the takeover screen with the commands that retire the old copies (the same as [`dittybag takeover`](#moving-off-system-copies)). `c` copies them all; paste them in a shell. dittybag never runs them itself.
+- **cron** is the first row. `enter` opens a confirm screen that shows the exact crontab line it adds (`kgear sync` on weekdays at 11:10) or removes; only `y` changes the crontab, and every other line stays as it is.
+- **shadowed** and **old-versioned**: when either needs a look, `enter` opens the takeover screen with the commands that retire the old copies (the same as [`kgear takeover`](#moving-off-system-copies)). `c` copies them all; paste them in a shell. kgear never runs them itself.
 - **`c`** on any other check copies its fix, or its detail when there is no fix.
 
 ### Quick commands
@@ -290,34 +288,34 @@ The same checks as [`dittybag doctor`](#dittybag-doctor), worst first, with the 
 When you know what you want, five commands do it without the TUI, for example when hopping between clusters that need different `talosctl` versions. They act only on the tools you name, never on other pending changes, krew or helm, and never contact a cluster.
 
 ```console
-$ dittybag use talosctl 1.11
+$ kgear use talosctl 1.11
 upgraded talosctl 1.10.9 -> 1.11.6
-$ dittybag install k9s stern@1.30
+$ kgear install k9s stern@1.30
 installed k9s 0.51.0
 installed stern 1.30.0
-$ dittybag outdated
+$ kgear outdated
 helm 3.19.2 (major 4.3.2 available)
 kubectl 1.34.1 -> 1.34.2
 ```
 
 | Command | What it does |
 |---|---|
-| `dittybag use <tool> <version>` | Sets the policy and applies it: `1.11.3` pins, `1.11` follows patch releases of 1.11, `latest` tracks the newest release within the current major. A tool that is not in the config is added. The version must exist as a release. |
-| `dittybag install <tool>[@<version>]...` | Adds tools and installs them. A new tool tracks `latest`; a configured tool keeps its policy unless you give a version. Without a config it creates one holding only these tools. |
-| `dittybag remove <tool>...` | Lists the config entry, versions and links that will go, then asks. `--yes` skips the question; without a terminal `--yes` is required. Files dittybag does not own are left alone. |
-| `dittybag list` | A table of `TOOL POLICY ACTIVE INSTALLED LATEST`. LATEST is the newest release the policy allows; for a pinned tool it shows the newest stable release of the same major, in parentheses, when that is newer than the pin. `--all` adds every catalog tool and marks copies outside dittybag `(system)`. `--offline` skips the release lookup and the LATEST column. |
-| `dittybag outdated` | One line per tool whose policy now points at another version than the active one (or that is not installed yet), plus a note when a newer major exists. Pinned tools are not listed. |
+| `kgear use <tool> <version>` | Sets the policy and applies it: `1.11.3` pins, `1.11` follows patch releases of 1.11, `latest` tracks the newest release within the current major. A tool that is not in the config is added. The version must exist as a release. |
+| `kgear install <tool>[@<version>]...` | Adds tools and installs them. A new tool tracks `latest`; a configured tool keeps its policy unless you give a version. Without a config it creates one holding only these tools. |
+| `kgear remove <tool>...` | Lists the config entry, versions and links that will go, then asks. `--yes` skips the question; without a terminal `--yes` is required. Files kgear does not own are left alone. |
+| `kgear list` | A table of `TOOL POLICY ACTIVE INSTALLED LATEST`. LATEST is the newest release the policy allows; for a pinned tool it shows the newest stable release of the same major, in parentheses, when that is newer than the pin. `--all` adds every catalog tool and marks copies outside kgear `(system)`. `--offline` skips the release lookup and the LATEST column. |
+| `kgear outdated` | One line per tool whose policy now points at another version than the active one (or that is not installed yet), plus a note when a newer major exists. Pinned tools are not listed. |
 
-`use`, `install` and `remove` take the same lock as `sync` and the TUI's apply. A file in the bin dir that dittybag does not own stops `use` and `install`: open `dittybag` to take it over, or pass `--take-over` to move it aside to `<file>.pre-dittybag`. They read the config again once they hold the lock, so a change saved in the meantime (by the TUI, another command or an editor) is kept; `remove` asks before it takes the lock and stops if what would go changed while it asked. The config is saved right before the change runs, so when a download fails or you press ctrl+c the new policy stays: the command names the tools that did not get there, and rerunning it or the next sync installs them. These commands do not count as a sync: the last-sync record stays the one `sync` wrote. Exit codes: 0 ok, 1 a lookup or change failed, 2 a bad tool or version, or the config missing or invalid, 3 another dittybag is running.
+`use`, `install` and `remove` take the same lock as `sync` and the TUI's apply. A file in the bin dir that kgear does not own stops `use` and `install`: open `kgear` to take it over, or pass `--take-over` to move it aside to `<file>.pre-kgear`. They read the config again once they hold the lock, so a change saved in the meantime (by the TUI, another command or an editor) is kept; `remove` asks before it takes the lock and stops if what would go changed while it asked. The config is saved right before the change runs, so when a download fails or you press ctrl+c the new policy stays: the command names the tools that did not get there, and rerunning it or the next sync installs them. These commands do not count as a sync: the last-sync record stays the one `sync` wrote. Exit codes: 0 ok, 1 a lookup or change failed, 2 a bad tool or version, or the config missing or invalid, 3 another kgear is running.
 
-### `dittybag sync` from cron
+### `kgear sync` from cron
 
-`dittybag sync` applies the config without asking: it installs what is missing, updates CLIs that track a minor line or latest, upgrades krew and its plugins, runs `helm repo update` and updates helm plugins. It **never** moves a pinned CLI and **never** removes anything.
+`kgear sync` applies the config without asking: it installs what is missing, updates CLIs that track a minor line or latest, upgrades krew and its plugins, runs `helm repo update` and updates helm plugins. It **never** moves a pinned CLI and **never** removes anything.
 
 It is built for cron: no prompts, no colour, one line per change on stdout, errors on stderr. Downloads run three at a time, but the lines come out in plan order, the same as before.
 
 ```console
-$ dittybag sync
+$ kgear sync
 upgraded talosctl 1.11.3 -> 1.11.5
 upgraded krew plugin stern 1.31.0 -> 1.32.0
 helm 4.3.2 available (major update, pick it in the TUI)
@@ -326,43 +324,43 @@ helm 4.3.2 available (major update, pick it in the TUI)
 Add a weekday crontab entry (11:10, Monday to Friday) for the binary you run it with, here or with `enter` on the Health tab's cron row:
 
 ```console
-$ dittybag cron install
-add:     10 11 * * 1-5 /home/you/.local/bin/dittybag sync # dittybag
+$ kgear cron install
+add:     10 11 * * 1-5 /home/you/.local/bin/kgear sync # kgear
 Update your crontab? [y/N] y
 crontab updated
 ```
 
-`dittybag cron remove` takes it out again. Both only touch the line marked `# dittybag`; `cron install --yes` skips the question.
+`kgear cron remove` takes it out again. Both only touch the line marked `# kgear`; `cron install --yes` skips the question.
 
 | Exit code | Meaning |
 |---|---|
 | `0` | Everything is in place |
 | `1` | One or more items failed (network, checksum, GitHub rate limit, ...) |
 | `2` | Config file missing or invalid |
-| `3` | Another dittybag is changing things right now (sync, an apply in the TUI and the quick commands share one lock) |
+| `3` | Another kgear is changing things right now (sync, an apply in the TUI and the quick commands share one lock) |
 
-GitHub release lists are cached with ETags. If you hit the anonymous rate limit, set `GITHUB_TOKEN` (or `GH_TOKEN`), or log in with `gh`: dittybag picks up `gh auth token` on its own.
+GitHub release lists are cached with ETags. If you hit the anonymous rate limit, set `GITHUB_TOKEN` (or `GH_TOKEN`), or log in with `gh`: kgear picks up `gh auth token` on its own.
 
-### `dittybag doctor`
+### `kgear doctor`
 
-A read-only health check. Every line is OK, WARN, FAIL or UNREACHABLE, with a one-line fix where there is one. A read that fails (an unreachable cluster, a `crontab -l` error) is reported as UNREACHABLE, never as OK. A machine without crontab, or a crontab without the dittybag line, is a WARN.
+A read-only health check. Every line is OK, WARN, FAIL or UNREACHABLE, with a one-line fix where there is one. A read that fails (an unreachable cluster, a `crontab -l` error) is reported as UNREACHABLE, never as OK. A machine without crontab, or a crontab without the kgear line, is a WARN.
 
 ```console
-$ dittybag doctor
+$ kgear doctor
 OK           config         config loaded
 OK           path-bin       /home/you/.local/bin is on PATH
 FAIL         path-krew      /home/you/.krew/bin is not on PATH
   fix: add to ~/.bashrc: export PATH="$HOME/.krew/bin:$PATH"
 WARN         shadowed       shadowed by /usr/bin/kubectl
-  fix: run dittybag takeover
+  fix: run kgear takeover
 OK           old-versioned  no stray versioned binaries
 WARN         completions    no completion for some tools in ~/.bashrc
   fix: add to ~/.bashrc: source <(talosctl completion bash)
-OK           cron           crontab runs /home/you/.local/bin/dittybag
+OK           cron           crontab runs /home/you/.local/bin/kgear
 OK           last-sync      last sync 2026-11-27 11:10
 OK           unmanaged      no unmanaged files in the way
 WARN         kube-skew      client v1.34.2, server v1.31.4
-  fix: pin kubectl to the server minor in the dittybag config: kubectl: {track: "1.31"}
+  fix: pin kubectl to the server minor in the kgear config: kubectl: {track: "1.31"}
 UNREACHABLE  talos-skew     context deadline exceeded
 ```
 
@@ -370,11 +368,11 @@ The same checks fill the TUI's [Health tab](#health-tab). The checks: bin dir an
 
 ### Moving off system copies
 
-A kubectl in `/usr/local/bin` or a distro package of k9s keeps shadowing the copy dittybag manages. `dittybag takeover` prints the commands that retire them, grouped so one copy-paste works. It only prints: dittybag never runs `sudo` or removes a file it does not own, so it stays safe on locked-down hosts and from cron.
+A kubectl in `/usr/local/bin` or a distro package of k9s keeps shadowing the copy kgear manages. `kgear takeover` prints the commands that retire them, grouped so one copy-paste works. It only prints: kgear never runs `sudo` or removes a file it does not own, so it stays safe on locked-down hosts and from cron.
 
 ```console
-$ dittybag takeover
-# dittybag manages these now; remove the old copies so they stop shadowing it.
+$ kgear takeover
+# kgear manages these now; remove the old copies so they stop shadowing it.
 
 # 1. Manual installs
 sudo rm /usr/local/bin/helm /usr/local/bin/kubectl /usr/local/bin/talosctl \
@@ -385,20 +383,20 @@ sudo rm /usr/local/bin/helm /usr/local/bin/kubectl /usr/local/bin/talosctl \
 # yq: /usr/bin/yq
 sudo dnf remove k9s yq
 
-# 3. Optional: older copies that no longer shadow dittybag (only needed if nothing else uses them)
+# 3. Optional: older copies that no longer shadow kgear (only needed if nothing else uses them)
 sudo rm /usr/local/bin/talosctl-1-12-1
 
-# Afterwards, `dittybag doctor` should show no shadowed binaries.
+# Afterwards, `kgear doctor` should show no shadowed binaries.
 ```
 
-Only tools whose managed link works are listed, so nothing is suggested for removal before its replacement is in place. Owners are found with `rpm -qf`, `dpkg -S` or the Homebrew prefix (`brew uninstall`, no sudo; `rpm-ostree uninstall` on rpm-ostree systems); each package line says which files it owns and warns when the package holds more than the tool. Files no package owns get `rm`, with `sudo` only when you cannot write to their directory. When the owner cannot be determined, the commands are printed commented out with the reason, for you to check. That includes snap and Nix paths, and on Linux without rpm or dpkg every file outside `/usr/local` and your home directory. Copies later on PATH than dittybag's bin dir no longer shadow anything and are listed as optional. When the bin dir would still lose on PATH afterwards, a last step adds the PATH line for your shell. In the TUI the same commands are one key away: `enter` on the Health tab's shadowed or old-versioned row, or `t` on the result screen after an apply, shows them and `c` copies them. When you quit the TUI while old copies still shadow managed tools, it prints a one-line reminder to run `dittybag takeover`. Exit codes: 0 printed or nothing to do, 1 a directory on PATH could not be read (the rest is still printed), 2 config missing or invalid.
+Only tools whose managed link works are listed, so nothing is suggested for removal before its replacement is in place. Owners are found with `rpm -qf`, `dpkg -S` or the Homebrew prefix (`brew uninstall`, no sudo; `rpm-ostree uninstall` on rpm-ostree systems); each package line says which files it owns and warns when the package holds more than the tool. Files no package owns get `rm`, with `sudo` only when you cannot write to their directory. When the owner cannot be determined, the commands are printed commented out with the reason, for you to check. That includes snap and Nix paths, and on Linux without rpm or dpkg every file outside `/usr/local` and your home directory. Copies later on PATH than kgear's bin dir no longer shadow anything and are listed as optional. When the bin dir would still lose on PATH afterwards, a last step adds the PATH line for your shell. In the TUI the same commands are one key away: `enter` on the Health tab's shadowed or old-versioned row, or `t` on the result screen after an apply, shows them and `c` copies them. When you quit the TUI while old copies still shadow managed tools, it prints a one-line reminder to run `kgear takeover`. Exit codes: 0 printed or nothing to do, 1 a directory on PATH could not be read (the rest is still printed), 2 config missing or invalid.
 
-### `dittybag cleanup`
+### `kgear cleanup`
 
 Removes installed CLI versions you no longer use. It keeps the active version, the pinned version and the newest version older than the active one (for a quick rollback).
 
 ```console
-$ dittybag cleanup --dry-run
+$ kgear cleanup --dry-run
 kubectl 1.30.4
 talosctl 1.9.5
 dry run: 2 versions would be removed
@@ -406,9 +404,9 @@ dry run: 2 versions would be removed
 
 Without `--dry-run` it lists the same versions and asks before removing them; `--yes` skips the question.
 
-### `dittybag self-update`
+### `kgear self-update`
 
-Downloads the latest release for your OS and architecture, verifies it against `checksums.txt` and replaces the running binary in place. `dittybag version` prints the version, commit and build date.
+Downloads the latest release for your OS and architecture, verifies it against `checksums.txt` and replaces the running binary in place. `kgear version` prints the version, commit and build date.
 
 ## Supported tools
 
@@ -443,7 +441,7 @@ Krew plugins come from the krew index and helm plugins from their own repositori
 
 ## Config file
 
-You never have to edit it (the TUI and the quick commands write it), but it is plain YAML, so you can keep it in your dotfiles and copy it to the next machine. It lives at `~/.config/dittybag/config.yaml`.
+You never have to edit it (the TUI and the quick commands write it), but it is plain YAML, so you can keep it in your dotfiles and copy it to the next machine. It lives at `~/.config/kgear/config.yaml`.
 
 ```yaml
 version: 1
@@ -465,24 +463,24 @@ helm:
 
 The config is a wish list, not a removal list: something installed but missing from the config shows up as "installed, not in config" and is never removed by `sync` or apply. A typo (`kubctl`, `{track: banana}`) makes `sync` exit with code 2, naming the key, before it touches anything.
 
-Editing it while the TUI is open is safe: the TUI never saves over a config that changed on disk since it loaded it (by `dittybag use`, another dittybag or an editor). Instead it says `config changed outside dittybag; press r to reload`, and `r` loads the new config, asking first when you have unsaved changes.
+Editing it while the TUI is open is safe: the TUI never saves over a config that changed on disk since it loaded it (by `kgear use`, another kgear or an editor). Instead it says `config changed outside kgear; press r to reload`, and `r` loads the new config, asking first when you have unsaved changes.
 
 | What | Default | Override |
 |---|---|---|
-| Config | `~/.config/dittybag/config.yaml` | `XDG_CONFIG_HOME` |
-| Installed versions | `~/.local/share/dittybag/tools/` | `XDG_DATA_HOME` |
+| Config | `~/.config/kgear/config.yaml` | `XDG_CONFIG_HOME` |
+| Installed versions | `~/.local/share/kgear/tools/` | `XDG_DATA_HOME` |
 | Active symlinks | `~/.local/bin/` | `binDir` in the config |
-| Cache (release lists, downloads in progress) | `~/.cache/dittybag/` | `XDG_CACHE_HOME` |
-| Lock and last sync result | `~/.local/state/dittybag/` | `XDG_STATE_HOME` |
+| Cache (release lists, downloads in progress) | `~/.cache/kgear/` | `XDG_CACHE_HOME` |
+| Lock and last sync result | `~/.local/state/kgear/` | `XDG_STATE_HOME` |
 | Krew | `~/.krew/` | `KREW_ROOT` |
 
-macOS uses the same layout. Downloads go to a temporary directory under `~/.cache/dittybag/tmp/`, never `/tmp`.
+macOS uses the same layout. Downloads go to a temporary directory under `~/.cache/kgear/tmp/`, never `/tmp`.
 
 ## How is this different from arkade, mise or aqua?
 
-All three are good tools; dittybag is narrower. It is for the person who runs `kubectl`, `helm` and `talosctl` every day and wants the workstation side managed from one screen, krew and helm included.
+All three are good tools; kgear is narrower. It is for the person who runs `kubectl`, `helm` and `talosctl` every day and wants the workstation side managed from one screen, krew and helm included.
 
-| | dittybag | [arkade](https://github.com/alexellis/arkade) | [mise](https://mise.jdx.dev) | [aqua](https://aquaproj.github.io) |
+| | kgear | [arkade](https://github.com/alexellis/arkade) | [mise](https://mise.jdx.dev) | [aqua](https://aquaproj.github.io) |
 |---|---|---|---|---|
 | Interactive TUI | Yes | CLI | CLI | CLI |
 | Krew plugins | Yes | Not a focus | Not a focus | Not a focus |

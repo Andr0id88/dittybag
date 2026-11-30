@@ -1,4 +1,4 @@
-// Package doctor diagnoses a dittybag workstation. It is read-only: it
+// Package doctor diagnoses a kgear workstation. It is read-only: it
 // reports problems with a one-line fix and never repairs anything. A read
 // that fails is UNREACHABLE, never OK.
 package doctor
@@ -20,12 +20,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/paths"
-	"github.com/Andr0id88/dittybag/internal/runner"
-	"github.com/Andr0id88/dittybag/internal/store"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/paths"
+	"github.com/Andr0id88/kgear/internal/runner"
+	"github.com/Andr0id88/kgear/internal/store"
 )
 
 // Status is the outcome of one check.
@@ -54,7 +54,7 @@ type Deps struct {
 	Catalog *catalog.Catalog
 	Config  *config.Config
 	R       runner.Runner
-	// Cron returns dittybag's crontab line, "" when there is none.
+	// Cron returns kgear's crontab line, "" when there is none.
 	Cron    func() (line string, err error)
 	Summary func() (*apply.Summary, error)
 	Now     func() time.Time
@@ -71,7 +71,7 @@ type Deps struct {
 type Scope int
 
 const (
-	// All runs every check, as `dittybag doctor` does.
+	// All runs every check, as `kgear doctor` does.
 	All Scope = iota
 	// Local runs the checks that only read this machine.
 	Local
@@ -137,7 +137,7 @@ func configCheck(d Deps) Check {
 	}
 	c := Check{Name: "config", Status: FAIL, Detail: err.Error()}
 	if errors.Is(err, fs.ErrNotExist) {
-		c.Fix = "run dittybag to choose your tools"
+		c.Fix = "run kgear to choose your tools"
 	} else {
 		c.Fix = "fix the config file named above"
 	}
@@ -263,7 +263,7 @@ func shadowed(_ context.Context, d Deps) []Check {
 	}
 	return []Check{{
 		Name: "shadowed", Status: WARN, Detail: "shadowed by " + strings.Join(found, ", "),
-		Fix: "run dittybag takeover",
+		Fix: "run kgear takeover",
 	}}
 }
 
@@ -304,7 +304,7 @@ func oldVersioned(_ context.Context, d Deps) []Check {
 		return []Check{{Name: "old-versioned", Status: OK, Detail: "no stray versioned binaries"}}
 	}
 	return []Check{{
-		Name: "old-versioned", Status: WARN, Detail: "not managed by dittybag: " + strings.Join(found, ", "),
+		Name: "old-versioned", Status: WARN, Detail: "not managed by kgear: " + strings.Join(found, ", "),
 		Fix: removeFix(d, found),
 	}}
 }
@@ -407,14 +407,14 @@ func cronCheck(_ context.Context, d Deps) []Check {
 	case err != nil:
 		return []Check{{Name: "cron", Status: UNREACHABLE, Detail: err.Error()}}
 	case line == "":
-		return []Check{{Name: "cron", Status: WARN, Detail: "no dittybag line in crontab", Fix: "run dittybag cron install"}}
+		return []Check{{Name: "cron", Status: WARN, Detail: "no kgear line in crontab", Fix: "run kgear cron install"}}
 	}
 	bin, ok := cronCommand(line)
 	if !ok {
-		return []Check{{Name: "cron", Status: FAIL, Detail: "malformed crontab line: " + line, Fix: "run dittybag cron install"}}
+		return []Check{{Name: "cron", Status: FAIL, Detail: "malformed crontab line: " + line, Fix: "run kgear cron install"}}
 	}
 	if _, err := os.Stat(bin); err != nil {
-		return []Check{{Name: "cron", Status: FAIL, Detail: "crontab runs " + bin + ", which does not exist", Fix: "run dittybag cron install"}}
+		return []Check{{Name: "cron", Status: FAIL, Detail: "crontab runs " + bin + ", which does not exist", Fix: "run kgear cron install"}}
 	}
 	return []Check{{Name: "cron", Status: OK, Detail: "crontab runs " + bin}}
 }
@@ -472,18 +472,18 @@ func lastSync(_ context.Context, d Deps) []Check {
 	case err != nil:
 		return []Check{{Name: "last-sync", Status: UNREACHABLE, Detail: err.Error()}}
 	case s == nil:
-		return []Check{{Name: "last-sync", Status: WARN, Detail: "dittybag sync has never run", Fix: "run dittybag sync"}}
+		return []Check{{Name: "last-sync", Status: WARN, Detail: "kgear sync has never run", Fix: "run kgear sync"}}
 	case s.Failures > 0:
 		return []Check{{
 			Name: "last-sync", Status: WARN,
 			Detail: fmt.Sprintf("last sync failed (%d): %s", s.Failures, strings.Join(s.Errors, "; ")),
-			Fix:    "run dittybag sync",
+			Fix:    "run kgear sync",
 		}}
 	}
 	if age := d.Now().Sub(s.At); age > staleAfter {
 		return []Check{{
 			Name: "last-sync", Status: WARN,
-			Detail: fmt.Sprintf("last sync was %d days ago", int(age.Hours()/24)), Fix: "run dittybag sync",
+			Detail: fmt.Sprintf("last sync was %d days ago", int(age.Hours()/24)), Fix: "run kgear sync",
 		}}
 	}
 	return []Check{{Name: "last-sync", Status: OK, Detail: "last sync " + s.At.Format("2006-01-02 15:04")}}
@@ -498,8 +498,8 @@ func unmanaged(_ context.Context, d Deps) []Check {
 		return []Check{{Name: "unmanaged", Status: OK, Detail: "no unmanaged files in the way"}}
 	}
 	return []Check{{
-		Name: "unmanaged", Status: WARN, Detail: "not managed by dittybag: " + strings.Join(found, ", "),
-		Fix: "run dittybag and move them aside so it can manage them",
+		Name: "unmanaged", Status: WARN, Detail: "not managed by kgear: " + strings.Join(found, ", "),
+		Fix: "run kgear and move them aside so it can manage them",
 	}}
 }
 
@@ -558,7 +558,7 @@ func kubeSkew(ctx context.Context, d Deps) []Check {
 	if cM != sM || absInt(cm-sm) > 1 {
 		return []Check{{
 			Name: "kube-skew", Status: WARN, Detail: detail,
-			Fix: fmt.Sprintf("pin kubectl to the server minor in the dittybag config: kubectl: {track: \"%d.%d\"}", sM, sm),
+			Fix: fmt.Sprintf("pin kubectl to the server minor in the kgear config: kubectl: {track: \"%d.%d\"}", sM, sm),
 		}}
 	}
 	return []Check{{Name: "kube-skew", Status: OK, Detail: detail}}
@@ -619,7 +619,7 @@ func talosSkew(ctx context.Context, d Deps) []Check {
 		if sM != cM || sm != cm {
 			return []Check{{
 				Name: "talos-skew", Status: WARN, Detail: detail,
-				Fix: fmt.Sprintf("pin talosctl to the server minor in the dittybag config: talosctl: {track: \"%d.%d\"}", sM, sm),
+				Fix: fmt.Sprintf("pin talosctl to the server minor in the kgear config: talosctl: {track: \"%d.%d\"}", sM, sm),
 			}}
 		}
 	}

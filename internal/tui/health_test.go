@@ -12,10 +12,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/doctor"
-	"github.com/Andr0id88/dittybag/internal/plan"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/doctor"
+	"github.com/Andr0id88/kgear/internal/plan"
 )
 
 // healthFakes stands in for doctor, the crontab and takeover.
@@ -29,7 +29,7 @@ type healthFakes struct {
 	planCtxs    []context.Context
 	planLive    []bool // whether each probe's context was live when it ran
 
-	cron       []string // the dittybag lines in the crontab
+	cron       []string // the kgear lines in the crontab
 	cronErr    error
 	cronReads  int
 	bin        string
@@ -43,14 +43,14 @@ type healthFakes struct {
 	planCalls int
 }
 
-const cronTestLine = "10 11 * * 1-5 /opt/dittybag sync # dittybag"
+const cronTestLine = "10 11 * * 1-5 /opt/kgear sync # kgear"
 
 func sampleChecks() []doctor.Check {
 	return []doctor.Check{
 		{Name: "config", Status: doctor.OK, Detail: "config loaded"},
 		{Name: "path-bin", Status: doctor.FAIL, Detail: "/home/you/.local/bin is not on PATH", Fix: `add to ~/.bashrc: export PATH="$HOME/.local/bin:$PATH"`},
-		{Name: "shadowed", Status: doctor.WARN, Detail: "shadowed by /usr/local/bin/kubectl", Fix: "run dittybag takeover"},
-		{Name: "cron", Status: doctor.WARN, Detail: "no dittybag line in crontab", Fix: "run dittybag cron install"},
+		{Name: "shadowed", Status: doctor.WARN, Detail: "shadowed by /usr/local/bin/kubectl", Fix: "run kgear takeover"},
+		{Name: "cron", Status: doctor.WARN, Detail: "no kgear line in crontab", Fix: "run kgear cron install"},
 		{Name: "last-sync", Status: doctor.OK, Detail: "last sync 2026-11-30 11:10"},
 		{Name: "kube-skew", Status: doctor.UNREACHABLE, Detail: "context deadline exceeded"},
 		{Name: "unmanaged", Status: doctor.OK, Detail: "no unmanaged files in the way"},
@@ -86,7 +86,7 @@ func (f *healthFakes) deps(d Deps) Deps {
 			return f.installErr
 		}
 		f.installed = append(f.installed, bin)
-		f.cron = []string{"10 11 * * 1-5 " + bin + " sync # dittybag"}
+		f.cron = []string{"10 11 * * 1-5 " + bin + " sync # kgear"}
 		return nil
 	}
 	d.CronRemove = func(context.Context) error {
@@ -509,7 +509,7 @@ func TestHealthDetailsPane(t *testing.T) {
 }
 
 func TestCronInstallFlow(t *testing.T) {
-	f := &healthFakes{checks: sampleChecks(), bin: "/opt/dittybag"}
+	f := &healthFakes{checks: sampleChecks(), bin: "/opt/kgear"}
 	m := healthModel(t, f)
 	if head := plain(strings.Split(view(m), "\n")[0]); !strings.Contains(head, "cron off") {
 		t.Fatalf("header %q", head)
@@ -526,7 +526,7 @@ func TestCronInstallFlow(t *testing.T) {
 	}
 	calls := f.doctorCalls
 	m = pressDrive(t, press(t, m, "enter"), "y")
-	if len(f.installed) != 1 || f.installed[0] != "/opt/dittybag" {
+	if len(f.installed) != 1 || f.installed[0] != "/opt/kgear" {
 		t.Fatalf("installed %v", f.installed)
 	}
 	if f.doctorCalls != calls+1 {
@@ -559,7 +559,7 @@ func TestCronRemoveFlow(t *testing.T) {
 }
 
 func TestCronRefusesTemporaryBuild(t *testing.T) {
-	msg := "/home/you/.cache/go-build/x/dittybag is a temporary build; a cron entry for it would break. Install dittybag first (install.sh) and run cron install from there"
+	msg := "/home/you/.cache/go-build/x/kgear is a temporary build; a cron entry for it would break. Install kgear first (install.sh) and run cron install from there"
 	f := &healthFakes{checks: sampleChecks(), binErr: errors.New(msg)}
 	m := healthModel(t, f)
 	m = press(t, moveTo(t, m, "cron"), "enter")
@@ -574,7 +574,7 @@ func TestCronRefusesTemporaryBuild(t *testing.T) {
 }
 
 func TestCronInstallErrorShown(t *testing.T) {
-	f := &healthFakes{checks: sampleChecks(), bin: "/opt/dittybag", installErr: errors.New("write crontab: permission denied")}
+	f := &healthFakes{checks: sampleChecks(), bin: "/opt/kgear", installErr: errors.New("write crontab: permission denied")}
 	m := healthModel(t, f)
 	m = pressDrive(t, press(t, moveTo(t, m, "cron"), "enter"), "y")
 	if v := plain(view(m)); !strings.Contains(v, "permission denied") {
@@ -582,7 +582,7 @@ func TestCronInstallErrorShown(t *testing.T) {
 	}
 }
 
-const sampleBlock = `# dittybag manages these now; remove the old copies so they stop shadowing it.
+const sampleBlock = `# kgear manages these now; remove the old copies so they stop shadowing it.
 
 # 1. Manual installs
 sudo rm /usr/local/bin/kubectl /usr/local/bin/helm
@@ -590,7 +590,7 @@ sudo rm /usr/local/bin/kubectl /usr/local/bin/helm
 # 2. Package-managed copies
 sudo dnf remove kubernetes-client
 
-# Afterwards, ` + "`dittybag doctor`" + ` should show no shadowed binaries.
+# Afterwards, ` + "`kgear doctor`" + ` should show no shadowed binaries.
 `
 
 // resultWithCopies applies a removal and lands on the result screen with
@@ -676,7 +676,7 @@ func TestTakeoverScreenFromHealth(t *testing.T) {
 	m := healthModel(t, f)
 	for _, row := range []string{"shadowed", "old-versioned"} {
 		if row == "old-versioned" {
-			f.checks = append(f.checks, doctor.Check{Name: "old-versioned", Status: doctor.WARN, Detail: "not managed by dittybag: /usr/local/bin/kubectl-1-30-0"})
+			f.checks = append(f.checks, doctor.Check{Name: "old-versioned", Status: doctor.WARN, Detail: "not managed by kgear: /usr/local/bin/kubectl-1-30-0"})
 			m = pressDrive(t, m, "r")
 		}
 		m = pressDrive(t, moveTo(t, m, row), "enter")
@@ -746,7 +746,7 @@ func healthScreenModel(t *testing.T) Model {
 	t.Helper()
 	long := strings.Repeat("/a/very/long/path ", 8)
 	checks := append(sampleChecks(), doctor.Check{Name: "old-versioned", Status: doctor.WARN, Detail: "not managed: " + long, Fix: "sudo rm " + long})
-	f := &healthFakes{checks: checks, bin: "/opt/" + strings.Repeat("deep/", 15) + "dittybag", plan: sampleBlock + "sudo rm " + long + "\n"}
+	f := &healthFakes{checks: checks, bin: "/opt/" + strings.Repeat("deep/", 15) + "kgear", plan: sampleBlock + "sudo rm " + long + "\n"}
 	return healthModel(t, f)
 }
 
@@ -856,7 +856,7 @@ func TestCronChangeRerunsOnlyLocalChecks(t *testing.T) {
 		cron []string
 	}{{"install", nil}, {"remove", []string{cronTestLine}}} {
 		t.Run(c.name, func(t *testing.T) {
-			f := &healthFakes{checks: sampleChecks(), bin: "/opt/dittybag", cron: c.cron}
+			f := &healthFakes{checks: sampleChecks(), bin: "/opt/kgear", cron: c.cron}
 			m := healthModel(t, f)
 			f.mu.Lock()
 			before := len(f.scopes)

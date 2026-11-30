@@ -11,14 +11,14 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/Andr0id88/dittybag/internal/takeover"
+	"github.com/Andr0id88/kgear/internal/takeover"
 )
 
 func newTakeoverCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "takeover",
 		Short: "Print the commands that retire system copies of managed tools",
-		Long: "Print the commands that remove copies of managed tools outside dittybag (manual installs, " +
+		Long: "Print the commands that remove copies of managed tools outside kgear (manual installs, " +
 			"distro and Homebrew packages) and, when needed, the PATH line. takeover only prints: it never " +
 			"runs sudo or removes anything. Exit codes: 0 ok, 1 a read failed, 2 config missing or invalid.",
 		Args: cobra.NoArgs,
@@ -27,7 +27,7 @@ func newTakeoverCmd() *cobra.Command {
 			defer stop()
 			d, err := loadDeps(ctx, os.Getenv)
 			if err != nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), "dittybag:", err)
+				fmt.Fprintln(cmd.ErrOrStderr(), "kgear:", err)
 				return exitError{exitFailed}
 			}
 			if code := runTakeover(ctx, d, os.Getenv, cmd.OutOrStdout(), cmd.ErrOrStderr()); code != 0 {
@@ -42,17 +42,17 @@ func newTakeoverCmd() *cobra.Command {
 // the output; a directory or store that cannot be read is an error.
 func runTakeover(ctx context.Context, d *Deps, getenv func(string) string, stdout, stderr io.Writer) int {
 	if d.CfgErr != nil {
-		fmt.Fprintf(stderr, "dittybag: %s\n", configMessage(d))
+		fmt.Fprintf(stderr, "kgear: %s\n", configMessage(d))
 		return exitConfig
 	}
 	p, err := buildTakeover(ctx, d, getenv)
 	if err != nil {
-		fmt.Fprintln(stderr, "dittybag:", err)
+		fmt.Fprintln(stderr, "kgear:", err)
 		return exitFailed
 	}
 	fmt.Fprint(stdout, takeover.Render(p))
 	for _, r := range p.Unreadable {
-		fmt.Fprintf(stderr, "dittybag: could not read %s: %v\n", r.Dir, r.Err)
+		fmt.Fprintf(stderr, "kgear: could not read %s: %v\n", r.Dir, r.Err)
 	}
 	if len(p.Unreadable) > 0 {
 		return exitFailed // the plan may be missing copies

@@ -10,8 +10,8 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// takeoverView is the screen showing `dittybag takeover`'s commands. It
-// only shows and copies them: dittybag never runs them.
+// takeoverView is the screen showing `kgear takeover`'s commands. It
+// only shows and copies them: kgear never runs them.
 type takeoverView struct {
 	back    mode // where esc returns
 	loading bool
@@ -45,7 +45,7 @@ var errNoBlock = errors.New("takeover produced no commands")
 func (m Model) openTakeover(back mode) (tea.Model, tea.Cmd) {
 	tp, ctx := m.d.TakeoverPlan, m.ctx
 	if tp == nil {
-		m.setStatus("run dittybag takeover after quitting to see the commands", toneDim)
+		m.setStatus("run kgear takeover after quitting to see the commands", toneDim)
 		return m, nil
 	}
 	m.tk.stop() // never two probes at once
@@ -106,7 +106,7 @@ func (m Model) updateTakeover(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 // takeoverLines is the whole takeover screen, before scrolling: a title,
-// the reminder that dittybag runs nothing, then the block. Long commands
+// the reminder that kgear runs nothing, then the block. Long commands
 // wrap on screen only; c copies them as printed.
 func (m Model) takeoverLines() []string {
 	s := m.sty
@@ -118,9 +118,9 @@ func (m Model) takeoverLines() []string {
 	case m.tk.err != nil:
 		out = append(out, "  "+s.err.Bold(true).Render("Could not work out the commands"))
 		out = append(out, noteLinesN(s.err, oneLine(m.tk.err.Error()), w, 6)...)
-		return append(out, "", "  "+s.dim.Render("dittybag takeover prints the same after quitting; esc goes back"))
+		return append(out, "", "  "+s.dim.Render("kgear takeover prints the same after quitting; esc goes back"))
 	}
-	out = append(out, noteLinesN(s.dim, "dittybag never runs these. c copies them all; paste them in a shell.", w, 3)...)
+	out = append(out, noteLinesN(s.dim, "kgear never runs these. c copies them all; paste them in a shell.", w, 3)...)
 	out = append(out, "")
 	cw := max(10, w-4)
 	for _, l := range strings.Split(strings.TrimRight(m.tk.text, "\n"), "\n") {

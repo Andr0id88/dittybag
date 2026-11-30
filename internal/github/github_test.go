@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Andr0id88/dittybag/internal/runner"
+	"github.com/Andr0id88/kgear/internal/runner"
 )
 
 type rel struct {

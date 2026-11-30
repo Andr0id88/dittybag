@@ -57,12 +57,12 @@ func TestUnknownKeysTolerated(t *testing.T) {
 	if err != nil || p.Theme != "mono" || p.Mouse == nil || !*p.Mouse {
 		t.Fatalf("got %+v %v", p, err)
 	}
-	p.Theme = "dittybag"
+	p.Theme = "kgear"
 	if err := Save(path, p); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(path)
-	if !strings.Contains(string(data), "future:") || !strings.Contains(string(data), "theme: dittybag") {
+	if !strings.Contains(string(data), "future:") || !strings.Contains(string(data), "theme: kgear") {
 		t.Fatalf("saved:\n%s", data)
 	}
 }

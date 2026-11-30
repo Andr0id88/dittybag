@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/paths"
-	"github.com/Andr0id88/dittybag/internal/runner"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/paths"
+	"github.com/Andr0id88/kgear/internal/runner"
 )
 
 func runTakeoverFor(t *testing.T, d *Deps, env map[string]string) (code int, stdout, stderr string) {
@@ -23,9 +23,9 @@ func runTakeoverFor(t *testing.T, d *Deps, env map[string]string) (code int, std
 }
 
 func TestTakeoverConfigErrors(t *testing.T) {
-	d := &Deps{Paths: paths.Paths{Config: "/c/dittybag"}, CfgErr: fmt.Errorf("open: %w", fs.ErrNotExist)}
+	d := &Deps{Paths: paths.Paths{Config: "/c/kgear"}, CfgErr: fmt.Errorf("open: %w", fs.ErrNotExist)}
 	code, out, errOut := runTakeoverFor(t, d, nil)
-	want := "dittybag: no config at /c/dittybag/config.yaml; run dittybag first to choose your tools\n"
+	want := "kgear: no config at /c/kgear/config.yaml; run kgear first to choose your tools\n"
 	if code != 2 || out != "" || errOut != want {
 		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 	}

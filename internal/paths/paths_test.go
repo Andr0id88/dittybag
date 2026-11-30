@@ -18,20 +18,20 @@ func TestResolveDefaults(t *testing.T) {
 	}
 	want := Paths{
 		Home:     "/h",
-		Config:   "/h/.config/dittybag",
-		Data:     "/h/.local/share/dittybag",
-		Cache:    "/h/.cache/dittybag",
-		State:    "/h/.local/state/dittybag",
+		Config:   "/h/.config/kgear",
+		Data:     "/h/.local/share/kgear",
+		Cache:    "/h/.cache/kgear",
+		State:    "/h/.local/state/kgear",
 		Bin:      "/h/.local/bin",
 		KrewRoot: "/h/.krew",
 	}
 	if p != want {
 		t.Fatalf("got %+v, want %+v", p, want)
 	}
-	if got := p.ConfigFile(); got != "/h/.config/dittybag/config.yaml" {
+	if got := p.ConfigFile(); got != "/h/.config/kgear/config.yaml" {
 		t.Errorf("ConfigFile = %q", got)
 	}
-	if got := p.ToolDir("kubectl", "1.34.2"); got != "/h/.local/share/dittybag/tools/kubectl/1.34.2" {
+	if got := p.ToolDir("kubectl", "1.34.2"); got != "/h/.local/share/kgear/tools/kubectl/1.34.2" {
 		t.Errorf("ToolDir = %q", got)
 	}
 }
@@ -48,7 +48,7 @@ func TestResolveXDGOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Config != "/c/dittybag" || p.Data != "/x/dittybag" || p.Cache != "/ca/dittybag" || p.State != "/s/dittybag" {
+	if p.Config != "/c/kgear" || p.Data != "/x/kgear" || p.Cache != "/ca/kgear" || p.State != "/s/kgear" {
 		t.Errorf("XDG overrides not applied: %+v", p)
 	}
 	if p.KrewRoot != "/k" {
@@ -110,10 +110,10 @@ func TestResolveIgnoresRelativeXDG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Config != "/h/.config/dittybag" || p.Data != "/h/.local/share/dittybag" || p.Cache != "/h/.cache/dittybag" {
+	if p.Config != "/h/.config/kgear" || p.Data != "/h/.local/share/kgear" || p.Cache != "/h/.cache/kgear" {
 		t.Errorf("relative XDG values were not ignored: %+v", p)
 	}
-	if p.State != "/s/dittybag" {
+	if p.State != "/s/kgear" {
 		t.Errorf("absolute XDG_STATE_HOME lost: %q", p.State)
 	}
 }
@@ -134,7 +134,7 @@ func TestUIFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := p.UIFile(); got != "/c/dittybag/ui.yaml" || got == p.ConfigFile() {
+	if got := p.UIFile(); got != "/c/kgear/ui.yaml" || got == p.ConfigFile() {
 		t.Fatalf("UIFile %q", got)
 	}
 }

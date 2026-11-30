@@ -225,7 +225,7 @@ func TestSaveDanglingSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Relative target in a directory that does not exist yet (stow before the first save).
-	if err := os.Symlink("../dotfiles/dittybag/config.yaml", link); err != nil {
+	if err := os.Symlink("../dotfiles/kgear/config.yaml", link); err != nil {
 		t.Fatal(err)
 	}
 	if err := Save(link, Default()); err != nil {
@@ -235,7 +235,7 @@ func TestSaveDanglingSymlink(t *testing.T) {
 	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
 		t.Fatalf("config path is no longer a symlink: %v", err)
 	}
-	if _, err := Load(filepath.Join(dir, "dotfiles", "dittybag", "config.yaml")); err != nil {
+	if _, err := Load(filepath.Join(dir, "dotfiles", "kgear", "config.yaml")); err != nil {
 		t.Fatalf("target not written: %v", err)
 	}
 }

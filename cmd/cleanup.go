@@ -17,11 +17,11 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/store"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/store"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 func newCleanupCmd() *cobra.Command {
@@ -31,14 +31,14 @@ func newCleanupCmd() *cobra.Command {
 		Short: "Remove old tool versions that are neither active, pinned nor the newest older one",
 		Long: "Remove installed versions that are not active, not pinned and not the newest version older " +
 			"than the active one (kept for rollback). Exit codes: 0 ok, 1 failure or no confirmation possible, " +
-			"2 config missing or invalid, 3 another dittybag is running.",
+			"2 config missing or invalid, 3 another kgear is running.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			d, err := loadDeps(ctx, os.Getenv)
 			if err != nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), "dittybag:", err)
+				fmt.Fprintln(cmd.ErrOrStderr(), "kgear:", err)
 				return exitError{1}
 			}
 			if code := runCleanup(ctx, d, dryRun, yes, stdinIsTTY(), cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()); code != 0 {
@@ -104,18 +104,18 @@ func runCleanup(ctx context.Context, d *Deps, dryRun, yes, tty bool, in io.Reade
 	if d.CfgErr != nil {
 		msg := d.CfgErr.Error()
 		if errors.Is(d.CfgErr, fs.ErrNotExist) {
-			msg = fmt.Sprintf("no config at %s; run dittybag first to choose your tools", d.Paths.ConfigFile())
+			msg = fmt.Sprintf("no config at %s; run kgear first to choose your tools", d.Paths.ConfigFile())
 		}
-		fmt.Fprintf(stderr, "dittybag: %s\n", msg)
+		fmt.Fprintf(stderr, "kgear: %s\n", msg)
 		return exitConfig
 	}
 	unlock, err := apply.Lock(d.Paths)
 	if errors.Is(err, apply.ErrLocked) {
-		fmt.Fprintln(stderr, "dittybag: another dittybag is running")
+		fmt.Fprintln(stderr, "kgear: another kgear is running")
 		return exitLocked
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "dittybag: lock: %v\n", err)
+		fmt.Fprintf(stderr, "kgear: lock: %v\n", err)
 		return exitFailed
 	}
 	defer unlock()
@@ -124,19 +124,19 @@ func runCleanup(ctx context.Context, d *Deps, dryRun, yes, tty bool, in io.Reade
 	var rs []removal
 	tools, err := cleanupTools(d)
 	if err != nil {
-		fmt.Fprintf(stderr, "dittybag: list installed tools: %v\n", err)
+		fmt.Fprintf(stderr, "kgear: list installed tools: %v\n", err)
 		return exitFailed
 	}
 	for _, t := range tools {
 		inst, err := d.Store.Installed(t.Name)
 		if err != nil {
-			fmt.Fprintf(stderr, "dittybag: %s: %v\n", t.Name, err)
+			fmt.Fprintf(stderr, "kgear: %s: %v\n", t.Name, err)
 			code = exitFailed
 			continue
 		}
 		act, err := d.Store.Active(t)
 		if err != nil {
-			fmt.Fprintf(stderr, "dittybag: %s: %v\n", t.Name, err)
+			fmt.Fprintf(stderr, "kgear: %s: %v\n", t.Name, err)
 			code = exitFailed
 			continue
 		}
@@ -162,7 +162,7 @@ func runCleanup(ctx context.Context, d *Deps, dryRun, yes, tty bool, in io.Reade
 	}
 	if !yes {
 		if !tty {
-			fmt.Fprintln(stderr, "dittybag: refusing to remove without confirmation on a non-interactive stdin; pass --yes")
+			fmt.Fprintln(stderr, "kgear: refusing to remove without confirmation on a non-interactive stdin; pass --yes")
 			return exitFailed
 		}
 		if !confirm(in, stdout, fmt.Sprintf("Remove %d versions? [y/N] ", len(rs))) {
@@ -176,7 +176,7 @@ func runCleanup(ctx context.Context, d *Deps, dryRun, yes, tty bool, in io.Reade
 			return exitFailed
 		}
 		if err := d.Store.Remove(r.tool, r.v); err != nil {
-			fmt.Fprintf(stderr, "dittybag: remove %s %s: %v\n", r.tool.Name, r.v, err)
+			fmt.Fprintf(stderr, "kgear: remove %s %s: %v\n", r.tool.Name, r.v, err)
 			code = exitFailed
 			continue
 		}

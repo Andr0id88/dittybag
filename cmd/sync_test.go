@@ -14,17 +14,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/github"
-	"github.com/Andr0id88/dittybag/internal/helm"
-	"github.com/Andr0id88/dittybag/internal/krew"
-	"github.com/Andr0id88/dittybag/internal/paths"
-	"github.com/Andr0id88/dittybag/internal/plan"
-	"github.com/Andr0id88/dittybag/internal/runner"
-	"github.com/Andr0id88/dittybag/internal/store"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/github"
+	"github.com/Andr0id88/kgear/internal/helm"
+	"github.com/Andr0id88/kgear/internal/krew"
+	"github.com/Andr0id88/kgear/internal/paths"
+	"github.com/Andr0id88/kgear/internal/plan"
+	"github.com/Andr0id88/kgear/internal/runner"
+	"github.com/Andr0id88/kgear/internal/store"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 type fakeSrc struct {
@@ -150,13 +150,13 @@ const k9sLatest = "version: 1\nclis:\n  k9s: {track: latest}\n"
 
 func TestRunSyncExitCodes(t *testing.T) {
 	t.Run("no config", func(t *testing.T) {
-		d := &Deps{Paths: paths.Paths{Config: "/c/dittybag", State: t.TempDir()}, CfgErr: fmt.Errorf("open: %w", fs.ErrNotExist)}
+		d := &Deps{Paths: paths.Paths{Config: "/c/kgear", State: t.TempDir()}, CfgErr: fmt.Errorf("open: %w", fs.ErrNotExist)}
 		// A previous good run must not survive as the "last sync".
 		if err := apply.WriteSummary(d.Paths, apply.Summary{Changes: 3}); err != nil {
 			t.Fatal(err)
 		}
 		code, out, errOut := run(t, d)
-		want := "dittybag: no config at /c/dittybag/config.yaml; run dittybag first to choose your tools\n"
+		want := "kgear: no config at /c/kgear/config.yaml; run kgear first to choose your tools\n"
 		if code != 2 || out != "" || errOut != want {
 			t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 		}
@@ -185,7 +185,7 @@ func TestRunSyncExitCodes(t *testing.T) {
 		}
 		defer unlock()
 		code, out, errOut := run(t, d)
-		if code != 3 || out != "" || errOut != "dittybag: another dittybag is running\n" {
+		if code != 3 || out != "" || errOut != "kgear: another kgear is running\n" {
 			t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 		}
 		if s, _ := apply.ReadSummary(d.Paths); s != nil {
@@ -493,22 +493,22 @@ func TestFirstRunObservesPathBinaries(t *testing.T) {
 
 func TestDescribeFailedPlainWords(t *testing.T) {
 	cases := map[plan.Action]string{
-		{Kind: plan.InstallCLI, Name: "kubectl", To: "1.34.2"}:                    "install kubectl 1.34.2",
-		{Kind: plan.SwitchCLI, Name: "kubectl", From: "1.34.1", To: "1.34.2"}:     "switch kubectl to 1.34.2",
-		{Kind: plan.RemoveCLI, Name: "k9s", To: "0.50.6"}:                         "remove k9s 0.50.6",
-		{Kind: plan.DeactivateCLI, Name: "k9s"}:                                   "deactivate k9s",
-		{Kind: plan.MoveAside, From: "/b/kubectl", To: "/b/kubectl.pre-dittybag"}: "move aside /b/kubectl",
-		{Kind: plan.BootstrapKrew}:                                                "install krew",
-		{Kind: plan.KrewUpdateIndex}:                                              "update krew index",
-		{Kind: plan.KrewInstall, Name: "ctx"}:                                     "install krew plugin ctx",
-		{Kind: plan.KrewUpgradeAll}:                                               "upgrade krew plugins",
-		{Kind: plan.KrewUninstall, Name: "ctx"}:                                   "uninstall krew plugin ctx",
-		{Kind: plan.HelmRepoAdd, Name: "x", Detail: "http://x"}:                   "add helm repo x",
-		{Kind: plan.HelmRepoRemove, Name: "x"}:                                    "remove helm repo x",
-		{Kind: plan.HelmRepoUpdate}:                                               "update helm repos",
-		{Kind: plan.HelmPluginInstall, Name: "diff", Detail: "http://d"}:          "install helm plugin diff",
-		{Kind: plan.HelmPluginUpdate, Name: "diff"}:                               "update helm plugin diff",
-		{Kind: plan.HelmPluginUninstall, Name: "diff"}:                            "uninstall helm plugin diff",
+		{Kind: plan.InstallCLI, Name: "kubectl", To: "1.34.2"}:                 "install kubectl 1.34.2",
+		{Kind: plan.SwitchCLI, Name: "kubectl", From: "1.34.1", To: "1.34.2"}:  "switch kubectl to 1.34.2",
+		{Kind: plan.RemoveCLI, Name: "k9s", To: "0.50.6"}:                      "remove k9s 0.50.6",
+		{Kind: plan.DeactivateCLI, Name: "k9s"}:                                "deactivate k9s",
+		{Kind: plan.MoveAside, From: "/b/kubectl", To: "/b/kubectl.pre-kgear"}: "move aside /b/kubectl",
+		{Kind: plan.BootstrapKrew}:                                             "install krew",
+		{Kind: plan.KrewUpdateIndex}:                                           "update krew index",
+		{Kind: plan.KrewInstall, Name: "ctx"}:                                  "install krew plugin ctx",
+		{Kind: plan.KrewUpgradeAll}:                                            "upgrade krew plugins",
+		{Kind: plan.KrewUninstall, Name: "ctx"}:                                "uninstall krew plugin ctx",
+		{Kind: plan.HelmRepoAdd, Name: "x", Detail: "http://x"}:                "add helm repo x",
+		{Kind: plan.HelmRepoRemove, Name: "x"}:                                 "remove helm repo x",
+		{Kind: plan.HelmRepoUpdate}:                                            "update helm repos",
+		{Kind: plan.HelmPluginInstall, Name: "diff", Detail: "http://d"}:       "install helm plugin diff",
+		{Kind: plan.HelmPluginUpdate, Name: "diff"}:                            "update helm plugin diff",
+		{Kind: plan.HelmPluginUninstall, Name: "diff"}:                         "uninstall helm plugin diff",
 	}
 	for a, want := range cases {
 		if got := describeFailed(a); got != want {

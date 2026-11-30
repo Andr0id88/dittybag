@@ -75,5 +75,5 @@ jobs:
         run: |
           set -eu
           mkdir "$RUNNER_TEMP/bin"
-          tar -xzf dist/dittybag_*_linux_amd64.tar.gz -C "$RUNNER_TEMP/bin" dittybag
-          docker run --rm -v "$RUNNER_TEMP/bin:/work:ro" rockylinux:9 /work/dittybag version
+          tar -xzf dist/kgear_*_linux_amd64.tar.gz -C "$RUNNER_TEMP/bin" kgear
+          docker run --rm -v "$RUNNER_TEMP/bin:/work:ro" rockylinux:9 /work/kgear version

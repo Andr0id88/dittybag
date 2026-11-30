@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/helm"
-	"github.com/Andr0id88/dittybag/internal/krew"
-	"github.com/Andr0id88/dittybag/internal/paths"
-	"github.com/Andr0id88/dittybag/internal/plan"
-	"github.com/Andr0id88/dittybag/internal/runner"
-	"github.com/Andr0id88/dittybag/internal/store"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/helm"
+	"github.com/Andr0id88/kgear/internal/krew"
+	"github.com/Andr0id88/kgear/internal/paths"
+	"github.com/Andr0id88/kgear/internal/plan"
+	"github.com/Andr0id88/kgear/internal/runner"
+	"github.com/Andr0id88/kgear/internal/store"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 type fakeSource struct{ failFor map[string]bool }
@@ -132,11 +132,11 @@ func TestExecuteDeactivateAndMoveAside(t *testing.T) {
 	if err := os.WriteFile(bin, []byte("x"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	res = Execute(ctx, env, plan.Plan{Actions: []plan.Action{{Kind: plan.MoveAside, Name: "yq", From: bin, To: bin + ".pre-dittybag"}}}, nil)
+	res = Execute(ctx, env, plan.Plan{Actions: []plan.Action{{Kind: plan.MoveAside, Name: "yq", From: bin, To: bin + ".pre-kgear"}}}, nil)
 	if len(res.Failed) != 0 || len(res.Done) != 1 {
 		t.Fatalf("%+v", res)
 	}
-	if _, err := os.Lstat(bin + ".pre-dittybag"); err != nil {
+	if _, err := os.Lstat(bin + ".pre-kgear"); err != nil {
 		t.Error(err)
 	}
 }

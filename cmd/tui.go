@@ -19,52 +19,52 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/cobra"
 
-	"github.com/Andr0id88/dittybag/internal/adopt"
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/cron"
-	"github.com/Andr0id88/dittybag/internal/doctor"
-	"github.com/Andr0id88/dittybag/internal/helm"
-	"github.com/Andr0id88/dittybag/internal/krew"
-	"github.com/Andr0id88/dittybag/internal/plan"
-	"github.com/Andr0id88/dittybag/internal/probe"
-	"github.com/Andr0id88/dittybag/internal/runner"
-	"github.com/Andr0id88/dittybag/internal/takeover"
-	"github.com/Andr0id88/dittybag/internal/tui"
-	"github.com/Andr0id88/dittybag/internal/uiprefs"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/adopt"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/cron"
+	"github.com/Andr0id88/kgear/internal/doctor"
+	"github.com/Andr0id88/kgear/internal/helm"
+	"github.com/Andr0id88/kgear/internal/krew"
+	"github.com/Andr0id88/kgear/internal/plan"
+	"github.com/Andr0id88/kgear/internal/probe"
+	"github.com/Andr0id88/kgear/internal/runner"
+	"github.com/Andr0id88/kgear/internal/takeover"
+	"github.com/Andr0id88/kgear/internal/tui"
+	"github.com/Andr0id88/kgear/internal/uiprefs"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 // isTerminal reports whether stdout is a terminal; tests replace it.
 var isTerminal = stdoutIsTTY
 
-// runTUI is `dittybag` without a subcommand.
+// runTUI is `kgear` without a subcommand.
 func runTUI(cmd *cobra.Command, v BuildInfo) error {
 	stderr := cmd.ErrOrStderr()
 	if !isTerminal() {
-		fmt.Fprintln(stderr, "dittybag: the interactive screen needs a terminal.")
-		fmt.Fprintln(stderr, "Run `dittybag sync` to update the configured tools without one, or `dittybag --help` for all commands.")
+		fmt.Fprintln(stderr, "kgear: the interactive screen needs a terminal.")
+		fmt.Fprintln(stderr, "Run `kgear sync` to update the configured tools without one, or `kgear --help` for all commands.")
 		return exitError{exitConfig}
 	}
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	d, err := loadDeps(ctx, os.Getenv)
 	if err != nil {
-		fmt.Fprintln(stderr, "dittybag:", err)
+		fmt.Fprintln(stderr, "kgear:", err)
 		return exitError{exitFailed}
 	}
 	themeFlag, _ := cmd.Flags().GetString("theme")
 	noMouse, _ := cmd.Flags().GetBool("no-mouse")
 	ui, err := uiSettings(d.Paths.UIFile(), themeFlag, noMouse, os.Getenv)
 	if err != nil {
-		fmt.Fprintln(stderr, "dittybag:", err)
+		fmt.Fprintln(stderr, "kgear:", err)
 		return exitError{exitConfig}
 	}
 	var adopted []string
 	firstRun := false
 	if d.CfgErr != nil {
 		if !errors.Is(d.CfgErr, fs.ErrNotExist) {
-			fmt.Fprintln(stderr, "dittybag:", d.CfgErr)
+			fmt.Fprintln(stderr, "kgear:", d.CfgErr)
 			return exitError{exitConfig}
 		}
 		fmt.Fprintln(stderr, "First run: looking for tools already on this machine...")
@@ -74,7 +74,7 @@ func runTUI(cmd *cobra.Command, v BuildInfo) error {
 			d, err = deps(ctx, d.Paths, cfg, os.Getenv)
 		}
 		if err != nil {
-			fmt.Fprintln(stderr, "dittybag:", err)
+			fmt.Fprintln(stderr, "kgear:", err)
 			return exitError{exitFailed}
 		}
 		firstRun = true
@@ -87,7 +87,7 @@ func runTUI(cmd *cobra.Command, v BuildInfo) error {
 	td.Open = browserOpener(d.runner(), runtime.GOOS, os.Getenv, d.lookPath())
 	final, err := tea.NewProgram(tui.New(td), tea.WithContext(ctx)).Run()
 	if err != nil && !errors.Is(err, tea.ErrProgramKilled) {
-		fmt.Fprintln(stderr, "dittybag:", err)
+		fmt.Fprintln(stderr, "kgear:", err)
 		return exitError{exitFailed}
 	}
 	// The alt screen is closed now: a line printed here stays visible.
@@ -102,18 +102,18 @@ func runTUI(cmd *cobra.Command, v BuildInfo) error {
 // owner is probed. A read error prints nothing; takeover reports it.
 func printExitHint(w io.Writer, d *Deps, cfg *config.Config, getenv func(string) string) {
 	if n, _ := takeoverHint(d.withConfig(cfg), getenv); n > 0 {
-		fmt.Fprintln(w, "Old copies still shadow managed tools: run dittybag takeover")
+		fmt.Fprintln(w, "Old copies still shadow managed tools: run kgear takeover")
 	}
 }
 
 // mouseOn reports whether the TUI reports the mouse: --no-mouse or
-// DITTYBAG_NO_MOUSE (any value but 0 turns it off, 0 on) decide, else the
+// KGEAR_NO_MOUSE (any value but 0 turns it off, 0 on) decide, else the
 // saved preference, else on. Off leaves text selection to the terminal.
 func mouseOn(noMouse bool, getenv func(string) string, pref *bool) bool {
 	if noMouse {
 		return false
 	}
-	if v := getenv("DITTYBAG_NO_MOUSE"); v != "" {
+	if v := getenv("KGEAR_NO_MOUSE"); v != "" {
 		return v == "0"
 	}
 	if pref != nil {
@@ -133,7 +133,7 @@ type uiPrefs struct {
 
 // uiSettings resolves the theme and the mouse. ui.yaml is never fatal: a
 // broken file or an unknown theme in it is a notice and the defaults
-// apply. An unknown --theme or DITTYBAG_THEME is an error.
+// apply. An unknown --theme or KGEAR_THEME is an error.
 func uiSettings(path, themeFlag string, noMouse bool, getenv func(string) string) (uiPrefs, error) {
 	var out uiPrefs
 	p, err := uiprefs.Load(path)
@@ -141,7 +141,7 @@ func uiSettings(path, themeFlag string, noMouse bool, getenv func(string) string
 		out.notice = "ui.yaml ignored: " + oneLine(err.Error())
 		p = uiprefs.Prefs{}
 	}
-	theme, notice, err := tui.ResolveTheme(themeFlag, getenv("DITTYBAG_THEME"), p.Theme, getenv("NO_COLOR"))
+	theme, notice, err := tui.ResolveTheme(themeFlag, getenv("KGEAR_THEME"), p.Theme, getenv("NO_COLOR"))
 	if err != nil {
 		return uiPrefs{}, err
 	}
@@ -205,7 +205,7 @@ func browserOpener(r runner.Runner, goos string, getenv func(string) string, loo
 }
 
 // tuiVersion is the version the TUI header shows, from the same build info
-// as `dittybag version`.
+// as `kgear version`.
 func tuiVersion(v BuildInfo) string {
 	if v = withBuildInfo(v); v.Version != "" {
 		return v.Version
@@ -236,7 +236,7 @@ func (d *Deps) lookPath() func(string) (string, error) {
 }
 
 // sysLookPath returns the configured SysLookPath, or a walk of $PATH that
-// skips paths resolving into dittybag's tools dir, so a system copy behind the bin dir is found.
+// skips paths resolving into kgear's tools dir, so a system copy behind the bin dir is found.
 func (d *Deps) sysLookPath() func(string) (string, error) {
 	if d.SysLookPath != nil {
 		return d.SysLookPath
@@ -390,7 +390,7 @@ func tuiDepsEnv(ctx context.Context, d *Deps, firstRun bool, adopted []string, g
 			return apply.Execute(ctx, cur().applyEnv(), p, on), nil
 		},
 		// SaveConfig writes under the sync lock, and only over the config
-		// this session expects: a change saved meanwhile by `dittybag use`
+		// this session expects: a change saved meanwhile by `kgear use`
 		// or a hand edit is never overwritten (r reloads it).
 		SaveConfig: func(cfg *config.Config) error {
 			unlock, err := apply.Lock(d.Paths)
@@ -429,7 +429,7 @@ func tuiDepsEnv(ctx context.Context, d *Deps, firstRun bool, adopted []string, g
 		},
 		LastSync: func() (*apply.Summary, error) { return apply.ReadSummary(d.Paths) },
 		Takeover: func(context.Context) (int, bool) { return takeoverHint(cur(), getenv) },
-		// TakeoverPlan probes owners like `dittybag takeover`; the TUI only
+		// TakeoverPlan probes owners like `kgear takeover`; the TUI only
 		// shows and copies the block.
 		TakeoverPlan: func(ctx context.Context) (string, error) {
 			p, err := buildTakeover(ctx, cur(), getenv)
@@ -456,8 +456,8 @@ func tuiDepsEnv(ctx context.Context, d *Deps, firstRun bool, adopted []string, g
 			}
 			return bin, cronRefusal(bin)
 		},
-		// CronInstall and CronRemove are `dittybag cron install --yes` and
-		// `cron remove`: only the dittybag line changes.
+		// CronInstall and CronRemove are `kgear cron install --yes` and
+		// `cron remove`: only the kgear line changes.
 		CronInstall: func(ctx context.Context, bin string) error {
 			if err := cronRefusal(bin); err != nil {
 				return err
@@ -481,7 +481,7 @@ func tuiDepsEnv(ctx context.Context, d *Deps, firstRun bool, adopted []string, g
 			_, err = cron.Remove(ctx, r)
 			return err
 		},
-		// Doctor runs the checks of `dittybag doctor` in scope with the last
+		// Doctor runs the checks of `kgear doctor` in scope with the last
 		// saved config: the TUI asks the cluster only on the Health tab, and
 		// the cluster checks keep their own timeouts.
 		Doctor: func(ctx context.Context, scope doctor.Scope) ([]doctor.Check, error) {

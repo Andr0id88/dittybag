@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/catalog"
 )
 
 const (

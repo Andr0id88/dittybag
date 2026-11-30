@@ -1,4 +1,4 @@
-// Package probe finds tools installed outside dittybag and reads their
+// Package probe finds tools installed outside kgear and reads their
 // versions. First-run adoption and Observe share it.
 package probe
 
@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Andr0id88/dittybag/internal/runner"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/runner"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 // Timeout bounds each version command so a hung tool cannot hang startup.

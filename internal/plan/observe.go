@@ -5,14 +5,14 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/helm"
-	"github.com/Andr0id88/dittybag/internal/krew"
-	"github.com/Andr0id88/dittybag/internal/probe"
-	"github.com/Andr0id88/dittybag/internal/runner"
-	"github.com/Andr0id88/dittybag/internal/source"
-	"github.com/Andr0id88/dittybag/internal/store"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/helm"
+	"github.com/Andr0id88/kgear/internal/krew"
+	"github.com/Andr0id88/kgear/internal/probe"
+	"github.com/Andr0id88/kgear/internal/runner"
+	"github.com/Andr0id88/kgear/internal/source"
+	"github.com/Andr0id88/kgear/internal/store"
 )
 
 // maxFetches bounds the concurrent release lookups in Observe.
@@ -21,7 +21,7 @@ const maxFetches = 4
 // maxProbes bounds the concurrent version commands for system copies.
 const maxProbes = 8
 
-// SystemProbe finds the copies of catalog tools on PATH that dittybag does
+// SystemProbe finds the copies of catalog tools on PATH that kgear does
 // not own. LookPath should skip owned links itself so that a system copy
 // later on PATH is still found; Observe skips managed paths regardless. R must
 // be the guarded runner in production.
@@ -152,7 +152,7 @@ func ObserveWith(ctx context.Context, opts ObserveOptions, cfg *config.Config, c
 }
 
 // systemCopy is t's first binary as found by sys.LookPath, unless it is
-// dittybag's (store.Managed), with its version when the version command reports one.
+// kgear's (store.Managed), with its version when the version command reports one.
 func systemCopy(ctx context.Context, s store.Store, sys *SystemProbe, t catalog.Tool) *SystemCopy {
 	p, err := sys.LookPath(t.Binaries[0])
 	if err != nil || s.Managed(p) {

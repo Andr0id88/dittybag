@@ -11,10 +11,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/plan"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/plan"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 // pressCmd presses k and returns the model and the command it started.
@@ -581,7 +581,7 @@ func TestSaveMentionsCron(t *testing.T) {
 		m := newTestModel(t, f.deps(d), st)
 		var lines []string
 		if on {
-			lines = []string{"10 11 * * 1-5 /opt/dittybag sync # dittybag"}
+			lines = []string{"10 11 * * 1-5 /opt/kgear sync # kgear"}
 		}
 		m = update(t, m, cronMsg{lines: lines})
 		m = pressDrive(t, press(t, moveTo(t, m, "argocd"), "space"), "w")

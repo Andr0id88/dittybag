@@ -10,7 +10,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/Andr0id88/dittybag/internal/plan"
+	"github.com/Andr0id88/kgear/internal/plan"
 )
 
 // lastSyncText is the footer's "last sync" part.
@@ -238,7 +238,7 @@ func (m Model) View() tea.View {
 	if m.d.Mouse {
 		v.MouseMode = tea.MouseModeCellMotion // no events on plain movement
 	}
-	v.WindowTitle = "dittybag"
+	v.WindowTitle = "kgear"
 	return v
 }
 
@@ -382,7 +382,7 @@ func (m Model) headerLine() string {
 		return m.sep(out) + " "
 	}
 	for _, withVer := range []bool{true, false} {
-		left := " " + s.brand.Render("dittybag")
+		left := " " + s.brand.Render("kgear")
 		if withVer && m.d.Version != "" {
 			left += " " + s.dim.Render(m.d.Version)
 		}
@@ -404,7 +404,7 @@ func (m Model) headerLine() string {
 			return left
 		}
 	}
-	return " " + s.brand.Render("dittybag")
+	return " " + s.brand.Render("kgear")
 }
 
 // tabLabelN is a tab's name and, when withCount, its badge, styled for
@@ -728,7 +728,7 @@ func (m Model) listLines(l layout) []string {
 // emptyHints are each tab's empty state: what the tab is for, and the key
 // that adds something (with the words after it).
 var emptyHints = [numTabs]struct{ what, key, after string }{
-	tabCLIs:    {"The CLIs dittybag can install show up here.", "r", "to check this machine again"},
+	tabCLIs:    {"The CLIs kgear can install show up here.", "r", "to check this machine again"},
 	tabKrew:    {"Krew plugins add commands to kubectl.", "r", "to check again once the krew index is in"},
 	tabRepos:   {"Helm chart repos you add are kept on every apply.", "a", "to add one"},
 	tabPlugins: {"Helm plugins you add are kept on every apply.", "a", "to add one"},

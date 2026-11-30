@@ -1,7 +1,7 @@
 // Package config holds version policy and configuration handling.
 package config
 
-import "github.com/Andr0id88/dittybag/internal/version"
+import "github.com/Andr0id88/kgear/internal/version"
 
 // PolicyKind selects how a CLI's target version is chosen.
 type PolicyKind int

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/config"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/config"
 )
 
 func runInstallT(t *testing.T, d *Deps, wire func(*config.Config) (*Deps, error), specs ...string) (int, string, string) {
@@ -95,7 +95,7 @@ func TestInstallRejectsBadArguments(t *testing.T) {
 			d := testDeps(t, k9sLatest, src)
 			before, _ := os.ReadFile(d.Paths.ConfigFile())
 			code, out, errOut := runInstallT(t, d, noWire, "yq", spec)
-			if code != 2 || out != "" || !strings.HasPrefix(errOut, "dittybag: ") {
+			if code != 2 || out != "" || !strings.HasPrefix(errOut, "kgear: ") {
 				t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 			}
 			if after, _ := os.ReadFile(d.Paths.ConfigFile()); !bytes.Equal(before, after) {
@@ -133,7 +133,7 @@ func TestInstallLockHeld(t *testing.T) {
 	}
 	defer unlock()
 	code, out, errOut := runInstallT(t, d, noWire, "yq")
-	if code != 3 || out != "" || errOut != "dittybag: another dittybag is running\n" {
+	if code != 3 || out != "" || errOut != "kgear: another kgear is running\n" {
 		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 	}
 	if policyOf(t, d, "yq") != "" {
@@ -249,7 +249,7 @@ func TestRemoveErrors(t *testing.T) {
 		// The preview comes first: the lock is taken only after the answer.
 		code, out, errOut := runRemoveT(t, d, true, false, "", "k9s")
 		if code != 3 || !strings.HasPrefix(out, "k9s: config entry\n") || strings.Contains(out, "removed") ||
-			errOut != "dittybag: another dittybag is running\n" {
+			errOut != "kgear: another kgear is running\n" {
 			t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 		}
 		if policyOf(t, d, "k9s") == "" || activeOf(t, d, "k9s") != "0.50.7" {

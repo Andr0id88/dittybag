@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Andr0id88/dittybag/internal/runner"
+	"github.com/Andr0id88/kgear/internal/runner"
 )
 
 // Helm runs a helm binary.

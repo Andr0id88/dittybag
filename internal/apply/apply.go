@@ -15,14 +15,14 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/helm"
-	"github.com/Andr0id88/dittybag/internal/krew"
-	"github.com/Andr0id88/dittybag/internal/paths"
-	"github.com/Andr0id88/dittybag/internal/plan"
-	"github.com/Andr0id88/dittybag/internal/source"
-	"github.com/Andr0id88/dittybag/internal/store"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/helm"
+	"github.com/Andr0id88/kgear/internal/krew"
+	"github.com/Andr0id88/kgear/internal/paths"
+	"github.com/Andr0id88/kgear/internal/plan"
+	"github.com/Andr0id88/kgear/internal/source"
+	"github.com/Andr0id88/kgear/internal/store"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 // Env is everything Execute needs. Krew and Helm are nil when unusable;
@@ -388,8 +388,8 @@ func runHelm(ctx context.Context, h *helm.Helm, a plan.Action) ([]plan.Action, e
 	return one, h.UninstallPlugin(ctx, a.Name)
 }
 
-// ErrLocked means another dittybag holds the lock.
-var ErrLocked = errors.New("another dittybag is running")
+// ErrLocked means another kgear holds the lock.
+var ErrLocked = errors.New("another kgear is running")
 
 // Lock takes a non-blocking exclusive flock on <State>/lock. The lock is
 // released by unlock or when the process exits.

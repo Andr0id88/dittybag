@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Andr0id88/dittybag/internal/config"
+	"github.com/Andr0id88/kgear/internal/config"
 )
 
 // rewriteConfig is another writer (the TUI, a second command, a hand edit)
@@ -192,12 +192,12 @@ func TestRemoveAsksBeforeLocking(t *testing.T) {
 	}
 }
 
-// Files in the bin dir that dittybag does not own stay, even when they look
+// Files in the bin dir that kgear does not own stay, even when they look
 // like a managed version's link.
 func TestRemoveLeavesUnmanagedFiles(t *testing.T) {
 	d := removeDeps(t)
 	var keep []string
-	for _, n := range []string{"k9s-0-49-0", "k9s.pre-dittybag", "k9s-notes"} {
+	for _, n := range []string{"k9s-0-49-0", "k9s.pre-kgear", "k9s-notes"} {
 		p := filepath.Join(d.Paths.Bin, n)
 		if err := os.WriteFile(p, []byte("mine"), 0o755); err != nil {
 			t.Fatal(err)
@@ -273,8 +273,8 @@ func TestInstallReportsWhatDidNotRun(t *testing.T) {
 		cancel()
 		var o, e bytes.Buffer
 		code := runInstall(ctx, d, []string{"yq", "k9s"}, false, noWire, &o, &e)
-		if code != 1 || !strings.Contains(e.String(), "dittybag: not run: yq, k9s\n") ||
-			!strings.Contains(e.String(), "dittybag: the config keeps yq, k9s; the next sync installs them\n") {
+		if code != 1 || !strings.Contains(e.String(), "kgear: not run: yq, k9s\n") ||
+			!strings.Contains(e.String(), "kgear: the config keeps yq, k9s; the next sync installs them\n") {
 			t.Fatalf("code=%d out=%q err=%q", code, o.String(), e.String())
 		}
 		if policyOf(t, d, "yq") != "latest" {
@@ -286,7 +286,7 @@ func TestInstallReportsWhatDidNotRun(t *testing.T) {
 		d := testDeps(t, "version: 1\n", src)
 		code, out, errOut := runInstallT(t, d, noWire, "k9s", "yq")
 		if code != 1 || out != "installed k9s 0.50.7\n" || strings.Contains(errOut, "not run") ||
-			!strings.HasSuffix(errOut, "dittybag: the config keeps yq; the next sync installs it\n") {
+			!strings.HasSuffix(errOut, "kgear: the config keeps yq; the next sync installs it\n") {
 			t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 		}
 	})
@@ -297,7 +297,7 @@ func TestInstallReportsWhatDidNotRun(t *testing.T) {
 		cancel()
 		var o, e bytes.Buffer
 		code := runUse(ctx, d, "k9s", "latest", false, &o, &e)
-		if code != 1 || !strings.Contains(e.String(), "dittybag: not run: k9s\n") ||
+		if code != 1 || !strings.Contains(e.String(), "kgear: not run: k9s\n") ||
 			!strings.Contains(e.String(), "the config keeps k9s; the next sync installs it") {
 			t.Fatalf("code=%d out=%q err=%q", code, o.String(), e.String())
 		}

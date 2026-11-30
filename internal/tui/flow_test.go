@@ -13,10 +13,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/plan"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/plan"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 // drive runs cmd and feeds every message it produces back into the model
@@ -230,7 +230,7 @@ func TestConfirmListsRemovalsAndTakeOvers(t *testing.T) {
 	for _, want := range []string{
 		"Install", "kubectl 1.34.2",
 		"Switch",
-		"Take over", "/home/u/.local/bin/kubectl -> /home/u/.local/bin/kubectl.pre-dittybag",
+		"Take over", "/home/u/.local/bin/kubectl -> /home/u/.local/bin/kubectl.pre-kgear",
 		"Remove", "k9s 0.50.6",
 		"1 item can't be applied", "stern: GitHub rate limit",
 		"Apply 5 changes (2 removals)? [y/N]",
@@ -413,7 +413,7 @@ func TestProgressStreams(t *testing.T) {
 func TestFailuresShownOnResultScreen(t *testing.T) {
 	d, st := removalState(t)
 	f := &fakes{result: apply.Result{
-		Done:   []plan.Action{{Kind: plan.MoveAside, Name: "kubectl", From: "/home/u/.local/bin/kubectl", To: "/home/u/.local/bin/kubectl.pre-dittybag"}},
+		Done:   []plan.Action{{Kind: plan.MoveAside, Name: "kubectl", From: "/home/u/.local/bin/kubectl", To: "/home/u/.local/bin/kubectl.pre-kgear"}},
 		Failed: []apply.Failure{{Action: plan.Action{Kind: plan.InstallCLI, Name: "kubectl", To: "1.34.2"}, Err: errors.New("checksum mismatch")}},
 	}}
 	d = f.deps(d)

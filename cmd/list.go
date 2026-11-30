@@ -15,13 +15,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/paths"
-	"github.com/Andr0id88/dittybag/internal/plan"
-	"github.com/Andr0id88/dittybag/internal/source"
-	"github.com/Andr0id88/dittybag/internal/store"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/paths"
+	"github.com/Andr0id88/kgear/internal/plan"
+	"github.com/Andr0id88/kgear/internal/source"
+	"github.com/Andr0id88/kgear/internal/store"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 func newListCmd(getenv func(string) string) *cobra.Command {
@@ -31,7 +31,7 @@ func newListCmd(getenv func(string) string) *cobra.Command {
 		Short: "Show the configured tools with their policy and versions",
 		Long: "Show each configured tool: its policy, the active and installed versions and the newest release " +
 			"its policy allows (for a pinned tool the newest stable release of its major, in parentheses, when newer). " +
-			"--all adds every catalog tool and marks copies outside dittybag (system). --offline skips the " +
+			"--all adds every catalog tool and marks copies outside kgear (system). --offline skips the " +
 			"release lookup and the LATEST column. Exit codes: 0 ok, 1 a lookup failed, 2 config missing or invalid.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -39,7 +39,7 @@ func newListCmd(getenv func(string) string) *cobra.Command {
 			defer stop()
 			d, err := loadDeps(ctx, getenv)
 			if err != nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), "dittybag:", err)
+				fmt.Fprintln(cmd.ErrOrStderr(), "kgear:", err)
 				return exitError{exitFailed}
 			}
 			return codeErr(runList(ctx, d, all, offline, cmd.OutOrStdout(), cmd.ErrOrStderr()))
@@ -63,7 +63,7 @@ func newOutdatedCmd(getenv func(string) string) *cobra.Command {
 			defer stop()
 			d, err := loadDeps(ctx, getenv)
 			if err != nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), "dittybag:", err)
+				fmt.Fprintln(cmd.ErrOrStderr(), "kgear:", err)
 				return exitError{exitFailed}
 			}
 			return codeErr(runOutdated(ctx, d, cmd.OutOrStdout(), cmd.ErrOrStderr()))
@@ -96,7 +96,7 @@ func lookupConfig(cfg *config.Config) *config.Config {
 
 func runList(ctx context.Context, d *Deps, all, offline bool, stdout, stderr io.Writer) int {
 	if d.CfgErr != nil {
-		fmt.Fprintf(stderr, "dittybag: %s\n", configMessage(d))
+		fmt.Fprintf(stderr, "kgear: %s\n", configMessage(d))
 		return exitConfig
 	}
 	src := d.Source
@@ -132,7 +132,7 @@ func runList(ctx context.Context, d *Deps, all, offline bool, stdout, stderr io.
 		}
 		row := []string{n, polText, activeText(cs), versionsText(cs.Installed)}
 		if cs.Err != nil {
-			fmt.Fprintf(stderr, "dittybag: %s: %v\n", n, cs.Err)
+			fmt.Fprintf(stderr, "kgear: %s: %v\n", n, cs.Err)
 			code = exitFailed
 		}
 		if !offline {
@@ -188,7 +188,7 @@ func versionsText(vs []version.V) string {
 
 func runOutdated(ctx context.Context, d *Deps, stdout, stderr io.Writer) int {
 	if d.CfgErr != nil {
-		fmt.Fprintf(stderr, "dittybag: %s\n", configMessage(d))
+		fmt.Fprintf(stderr, "kgear: %s\n", configMessage(d))
 		return exitConfig
 	}
 	names := slices.Sorted(maps.Keys(d.Cfg.CLIs))
@@ -201,13 +201,13 @@ func runOutdated(ctx context.Context, d *Deps, stdout, stderr io.Writer) int {
 		}
 		cs := st.CLIs[n]
 		if cs.Err != nil {
-			fmt.Fprintf(stderr, "dittybag: %s: %v\n", n, cs.Err)
+			fmt.Fprintf(stderr, "kgear: %s: %v\n", n, cs.Err)
 			code = exitFailed
 			continue
 		}
 		target, newer, ok := pol.Resolve(cs.Available, cs.Current())
 		if !ok {
-			fmt.Fprintf(stderr, "dittybag: %s has no release matching %s\n", n, policyText(pol))
+			fmt.Fprintf(stderr, "kgear: %s has no release matching %s\n", n, policyText(pol))
 			continue
 		}
 		var line string

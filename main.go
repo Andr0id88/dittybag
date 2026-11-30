@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/Andr0id88/dittybag/cmd"
+	"github.com/Andr0id88/kgear/cmd"
 )
 
 // Set by ldflags at release time.

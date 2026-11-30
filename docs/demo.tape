@@ -6,9 +6,9 @@
 # adopted. GitHub is asked without a token (60 lookups an hour; one take
 # uses about 15). From the repo root:
 #
-#   DEMO=$(mktemp -d "$HOME/.dittybag-demo.XXXX")
+#   DEMO=$(mktemp -d "$HOME/.kgear-demo.XXXX")
 #   mkdir "$DEMO/bin" "$DEMO/home"
-#   CGO_ENABLED=0 go build -ldflags "-X main.version=v0.2.0" -o "$DEMO/bin/dittybag" .
+#   CGO_ENABLED=0 go build -ldflags "-X main.version=v0.2.0" -o "$DEMO/bin/kgear" .
 #   for c in mkdir clear; do ln -s "$(command -v $c)" "$DEMO/bin/$c"; done
 #   DEMO_BIN="$DEMO/bin" DEMO_HOME="$DEMO/home" vhs docs/demo.tape
 #   rm -rf "$DEMO"
@@ -27,12 +27,12 @@ Set TypingSpeed 70ms
 Env PS1 "$ "
 
 Hide
-Type 'export HOME="$DEMO_HOME" PATH="$DEMO_HOME/.local/bin:$DEMO_BIN"; unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME KREW_ROOT KUBECONFIG TALOSCONFIG GITHUB_TOKEN GH_TOKEN DITTYBAG_NO_MOUSE DEMO_HOME DEMO_BIN; cd && clear'
+Type 'export HOME="$DEMO_HOME" PATH="$DEMO_HOME/.local/bin:$DEMO_BIN"; unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME KREW_ROOT KUBECONFIG TALOSCONFIG GITHUB_TOKEN GH_TOKEN KGEAR_NO_MOUSE DEMO_HOME DEMO_BIN; cd && clear'
 Enter
 Show
 
 # First run on an empty machine: a starter set is ticked.
-Type "dittybag"
+Type "kgear"
 Sleep 300ms
 Enter
 Sleep 1.5s

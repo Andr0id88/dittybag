@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/runner"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/runner"
 )
 
 // cleanupDeps has k9s active at 0.50.7 with 0.50.6, 0.50.5 and 0.50.4
@@ -105,7 +105,7 @@ func TestCleanupLockHeldExits3(t *testing.T) {
 	}
 	defer unlock()
 	code, _, errOut := runClean(d, false, true, false, "")
-	if code != 3 || errOut != "dittybag: another dittybag is running\n" {
+	if code != 3 || errOut != "kgear: another kgear is running\n" {
 		t.Fatalf("code=%d err=%q", code, errOut)
 	}
 	if n := installedCount(t, d); n != 4 {
@@ -134,27 +134,27 @@ func runCronInst(r runner.StdinRunner, bin string, yes, tty bool, stdin string) 
 }
 
 func TestCronInstallCommand(t *testing.T) {
-	bin := "/opt/dittybag/dittybag"
+	bin := "/opt/kgear/kgear"
 	f := cronFake(tabFixture)
 	code, _, errOut := runCronInst(f, bin, false, false, "y\n")
 	if code != 1 || !strings.Contains(errOut, "--yes") || len(f.Stdin) != 0 {
 		t.Fatalf("non-tty: code=%d err=%q", code, errOut)
 	}
 	code, out, _ := runCronInst(f, bin, false, true, "n\n")
-	if code != 0 || len(f.Stdin) != 0 || !strings.Contains(out, "add:     10 11 * * 1-5 /opt/dittybag/dittybag sync # dittybag") {
+	if code != 0 || len(f.Stdin) != 0 || !strings.Contains(out, "add:     10 11 * * 1-5 /opt/kgear/kgear sync # kgear") {
 		t.Fatalf("decline: code=%d out=%q", code, out)
 	}
 	code, _, _ = runCronInst(f, bin, true, false, "")
-	if code != 0 || string(f.Stdin["crontab -"]) != tabFixture+"10 11 * * 1-5 /opt/dittybag/dittybag sync # dittybag\n" {
+	if code != 0 || string(f.Stdin["crontab -"]) != tabFixture+"10 11 * * 1-5 /opt/kgear/kgear sync # kgear\n" {
 		t.Fatalf("yes: code=%d wrote %q", code, f.Stdin["crontab -"])
 	}
 }
 
 func TestCronInstallRefusesEphemeralBin(t *testing.T) {
 	for _, bin := range []string{
-		"/home/u/.cache/go-build/ab/cd/dittybag",
-		"/tmp/go-build123/b001/exe/dittybag",
-		os.TempDir() + "/x/dittybag",
+		"/home/u/.cache/go-build/ab/cd/kgear",
+		"/tmp/go-build123/b001/exe/kgear",
+		os.TempDir() + "/x/kgear",
 	} {
 		f := cronFake(tabFixture)
 		code, _, errOut := runCronInst(f, bin, true, false, "")
@@ -183,11 +183,11 @@ func TestEphemeralBinSymlinkedTMPDIR(t *testing.T) {
 	tmp := filepath.Join(base, "var", "T") + "/"
 	t.Setenv("TMPDIR", tmp)
 	for bin, want := range map[string]bool{
-		os.TempDir() + "/x/dittybag":                      true, // .../T//x/dittybag, as in the macOS CI log
-		filepath.Join(tmp, "x", "dittybag"):               true,
-		filepath.Join(phys, "x", "dittybag"):              true, // what os.Executable+EvalSymlinks yields
-		filepath.Join(base, "var", "Tx", "dittybag"):      false,
-		filepath.Join(base, "private", "var", "dittybag"): false,
+		os.TempDir() + "/x/kgear":                      true, // .../T//x/kgear, as in the macOS CI log
+		filepath.Join(tmp, "x", "kgear"):               true,
+		filepath.Join(phys, "x", "kgear"):              true, // what os.Executable+EvalSymlinks yields
+		filepath.Join(base, "var", "Tx", "kgear"):      false,
+		filepath.Join(base, "private", "var", "kgear"): false,
 	} {
 		if got := ephemeralBin(bin); got != want {
 			t.Errorf("ephemeralBin(%q) = %v, want %v", bin, got, want)
@@ -196,7 +196,7 @@ func TestEphemeralBinSymlinkedTMPDIR(t *testing.T) {
 }
 
 func TestCronRemoveCommand(t *testing.T) {
-	f := cronFake(tabFixture + "10 11 * * 1-5 /b sync # dittybag\n")
+	f := cronFake(tabFixture + "10 11 * * 1-5 /b sync # kgear\n")
 	var o, e bytes.Buffer
 	if code := runCronRemove(context.Background(), f, &o, &e); code != 0 || string(f.Stdin["crontab -"]) != tabFixture {
 		t.Fatalf("code=%d wrote %q", code, f.Stdin["crontab -"])
@@ -241,7 +241,7 @@ func TestCleanupInterrupted(t *testing.T) {
 }
 
 // /dev/null is a character device but no terminal: confirmation prompts
-// must not treat `dittybag remove x </dev/null` as interactive.
+// must not treat `kgear remove x </dev/null` as interactive.
 func TestDevNullIsNotATerminal(t *testing.T) {
 	f, err := os.Open(os.DevNull)
 	if err != nil {

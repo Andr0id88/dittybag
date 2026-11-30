@@ -1,5 +1,5 @@
 // Package plan decides what to change on the machine. Build is the single
-// brain shared by the TUI's apply and `dittybag sync`; it is pure. Observe
+// brain shared by the TUI's apply and `kgear sync`; it is pure. Observe
 // gathers the State it works from.
 package plan
 
@@ -8,8 +8,8 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 // CLIState is what is known about one CLI tool.
@@ -21,7 +21,7 @@ type CLIState struct {
 	// VersionedConflicts are unowned versioned names (talosctl-1-11-3) in the
 	// bin dir, keyed by dashed version; they block installing that version.
 	VersionedConflicts map[string][]string
-	// System is the copy found on PATH outside dittybag's links, if any.
+	// System is the copy found on PATH outside kgear's links, if any.
 	System *SystemCopy
 	Err    error
 	// AvailableErr is why a pinned tool's releases could not be looked up
@@ -30,7 +30,7 @@ type CLIState struct {
 	AvailableErr error
 }
 
-// SystemCopy is a tool binary on PATH that dittybag does not own.
+// SystemCopy is a tool binary on PATH that kgear does not own.
 type SystemCopy struct {
 	Path    string
 	Version *version.V // nil when the version command gave no version
@@ -91,7 +91,7 @@ type Action struct {
 	Name, From, To, Detail string
 }
 
-// String is the line `dittybag sync` prints for the action.
+// String is the line `kgear sync` prints for the action.
 func (a Action) String() string {
 	switch a.Kind {
 	case InstallCLI:
@@ -257,11 +257,11 @@ func buildCLIs(p *Plan, cfg *config.Config, st State, mode Mode, rm Removals) {
 		}
 		if len(blocking) > 0 {
 			if mode == Sync {
-				p.Errors = append(p.Errors, fmt.Errorf("%s: %s is not managed by dittybag; open dittybag to take it over", name, blocking[0]))
+				p.Errors = append(p.Errors, fmt.Errorf("%s: %s is not managed by kgear; open kgear to take it over", name, blocking[0]))
 				continue
 			}
 			for _, c := range blocking {
-				p.Actions = append(p.Actions, Action{Kind: MoveAside, Name: name, From: c, To: c + ".pre-dittybag"})
+				p.Actions = append(p.Actions, Action{Kind: MoveAside, Name: name, From: c, To: c + ".pre-kgear"})
 			}
 		}
 		if !slices.Contains(cs.Installed, target) {

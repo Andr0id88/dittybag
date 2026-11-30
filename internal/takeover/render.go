@@ -18,7 +18,7 @@ const (
 	headManual   = "Manual installs"
 	headPackages = "Package-managed copies"
 	headUnknown  = "Could not tell who installed these; check before removing:"
-	headOptional = "Optional: older copies that no longer shadow dittybag (only needed if nothing else uses them)"
+	headOptional = "Optional: older copies that no longer shadow kgear (only needed if nothing else uses them)"
 )
 
 // Render prints the plan as a block the user can copy into a shell: comment
@@ -64,13 +64,13 @@ func Render(p Plan) string {
 	var b strings.Builder
 	switch {
 	case p.Removable() > 0:
-		b.WriteString("# dittybag manages these now; remove the old copies so they stop shadowing it.\n")
+		b.WriteString("# kgear manages these now; remove the old copies so they stop shadowing it.\n")
 	case p.Shadowing() > 0:
-		b.WriteString("# dittybag manages these now, but could not tell who installed the old copies:\n")
+		b.WriteString("# kgear manages these now, but could not tell who installed the old copies:\n")
 	case len(p.Copies) > 0:
-		b.WriteString("# dittybag manages these now; older copies are left over.\n")
+		b.WriteString("# kgear manages these now; older copies are left over.\n")
 	case p.PathStep != nil:
-		b.WriteString("# dittybag manages these now; put its bin dir on PATH so they are found.\n")
+		b.WriteString("# kgear manages these now; put its bin dir on PATH so they are found.\n")
 	}
 	for _, r := range p.Unreadable {
 		fmt.Fprintf(&b, "# could not read %s: %s; copies there are not listed\n", safe(r.Dir), safe(r.Err.Error()))
@@ -82,7 +82,7 @@ func Render(p Plan) string {
 		}
 	}
 	if p.Removable() > 0 {
-		b.WriteString("\n# Afterwards, `dittybag doctor` should show no shadowed binaries.\n")
+		b.WriteString("\n# Afterwards, `kgear doctor` should show no shadowed binaries.\n")
 	}
 	return b.String()
 }

@@ -154,7 +154,7 @@ func TestExecCapturesAndWrapsError(t *testing.T) {
 }
 
 func TestExecMissingBinaryWrapsNotFound(t *testing.T) {
-	_, _, err := Exec{}.Run(context.Background(), nil, "dittybag-no-such-binary-xyz")
+	_, _, err := Exec{}.Run(context.Background(), nil, "kgear-no-such-binary-xyz")
 	if !errors.Is(err, exec.ErrNotFound) {
 		t.Fatalf("got %v", err)
 	}

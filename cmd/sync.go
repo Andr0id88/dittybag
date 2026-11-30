@@ -16,9 +16,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/plan"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/plan"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 func newSyncCmd() *cobra.Command {
@@ -26,14 +26,14 @@ func newSyncCmd() *cobra.Command {
 		Use:   "sync",
 		Short: "Bring every configured tool up to date (headless, for cron)",
 		Long: "Bring every configured tool up to date. Prints one line per change on stdout, " +
-			"errors on stderr. Exit codes: 0 ok, 1 one or more items failed, 2 config missing or invalid, 3 another dittybag is running.",
+			"errors on stderr. Exit codes: 0 ok, 1 one or more items failed, 2 config missing or invalid, 3 another kgear is running.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			d, err := loadDeps(ctx, os.Getenv)
 			if err != nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), "dittybag:", err)
+				fmt.Fprintln(cmd.ErrOrStderr(), "kgear:", err)
 				return exitError{1}
 			}
 			if code := runSync(ctx, d, cmd.OutOrStdout(), cmd.ErrOrStderr()); code != 0 {
@@ -57,24 +57,24 @@ const (
 func runSync(ctx context.Context, d *Deps, stdout, stderr io.Writer) int {
 	if d.CfgErr != nil {
 		msg := configMessage(d)
-		fmt.Fprintf(stderr, "dittybag: %s\n", msg)
+		fmt.Fprintf(stderr, "kgear: %s\n", msg)
 		// Record the failure so the summary never claims an older success.
 		sum := apply.Summary{At: time.Now().UTC(), Failures: 1, Errors: []string{msg}}
 		if prev, _ := apply.ReadSummary(d.Paths); prev != nil {
 			sum.Notices = prev.Notices
 		}
 		if err := apply.WriteSummary(d.Paths, sum); err != nil {
-			fmt.Fprintf(stderr, "dittybag: write summary: %v\n", err)
+			fmt.Fprintf(stderr, "kgear: write summary: %v\n", err)
 		}
 		return exitConfig
 	}
 	unlock, err := apply.Lock(d.Paths)
 	if errors.Is(err, apply.ErrLocked) {
-		fmt.Fprintln(stderr, "dittybag: another dittybag is running")
+		fmt.Fprintln(stderr, "kgear: another kgear is running")
 		return exitLocked
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "dittybag: lock: %v\n", err)
+		fmt.Fprintf(stderr, "kgear: lock: %v\n", err)
 		return exitFailed
 	}
 	defer unlock()
@@ -92,7 +92,7 @@ func runSync(ctx context.Context, d *Deps, stdout, stderr io.Writer) int {
 	var errs []string
 	fail := func(msg string) {
 		errs = append(errs, msg)
-		fmt.Fprintln(stderr, "dittybag:", msg)
+		fmt.Fprintln(stderr, "kgear:", msg)
 	}
 	for _, e := range p.Errors {
 		fail(e.Error())
@@ -115,7 +115,7 @@ func runSync(ctx context.Context, d *Deps, stdout, stderr io.Writer) int {
 	}
 	sum := apply.Summary{At: time.Now().UTC(), Changes: changes, Failures: len(errs), Errors: errs, Notices: p.Notices}
 	if err := apply.WriteSummary(d.Paths, sum); err != nil {
-		fmt.Fprintf(stderr, "dittybag: write summary: %v\n", err)
+		fmt.Fprintf(stderr, "kgear: write summary: %v\n", err)
 		code = exitFailed
 	}
 	return code
@@ -141,7 +141,7 @@ func executePrinted(ctx context.Context, env apply.Env, p plan.Plan, stdout io.W
 // configMessage explains d.CfgErr in one line.
 func configMessage(d *Deps) string {
 	if errors.Is(d.CfgErr, fs.ErrNotExist) {
-		return fmt.Sprintf("no config at %s; run dittybag first to choose your tools", d.Paths.ConfigFile())
+		return fmt.Sprintf("no config at %s; run kgear first to choose your tools", d.Paths.ConfigFile())
 	}
 	return d.CfgErr.Error()
 }

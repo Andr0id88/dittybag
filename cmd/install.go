@@ -15,8 +15,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/plan"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/plan"
 )
 
 func newInstallCmd(getenv func(string) string) *cobra.Command {
@@ -28,7 +28,7 @@ func newInstallCmd(getenv func(string) string) *cobra.Command {
 			"release and a configured tool keeps its policy; @MAJOR.MINOR.PATCH pins, @MAJOR.MINOR follows that " +
 			"minor, @latest tracks the newest. Without a config one is created holding only these tools. " +
 			"Nothing else in the config is changed or applied. " + quickExitCodes,
-		Example: "  dittybag install k9s stern\n  dittybag install talosctl@1.11 kubectl@1.34.2",
+		Example: "  kgear install k9s stern\n  kgear install talosctl@1.11 kubectl@1.34.2",
 		Args:    cobra.MinimumNArgs(1),
 		ValidArgsFunction: func(_ *cobra.Command, _ []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 			if name, ver, ok := strings.Cut(toComplete, "@"); ok {
@@ -45,14 +45,14 @@ func newInstallCmd(getenv func(string) string) *cobra.Command {
 			defer stop()
 			d, err := loadDeps(ctx, getenv)
 			if err != nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), "dittybag:", err)
+				fmt.Fprintln(cmd.ErrOrStderr(), "kgear:", err)
 				return exitError{exitFailed}
 			}
 			wire := func(cfg *config.Config) (*Deps, error) { return deps(ctx, d.Paths, cfg, getenv) }
 			return codeErr(runInstall(ctx, d, args, takeOver, wire, cmd.OutOrStdout(), cmd.ErrOrStderr()))
 		},
 	}
-	c.Flags().BoolVar(&takeOver, "take-over", false, "move an unmanaged file in the way aside (to <file>.pre-dittybag)")
+	c.Flags().BoolVar(&takeOver, "take-over", false, "move an unmanaged file in the way aside (to <file>.pre-kgear)")
 	return c
 }
 
@@ -63,12 +63,12 @@ func runInstall(ctx context.Context, d *Deps, specs []string, takeOver bool, wir
 	stdout, stderr io.Writer) int {
 	if d.CfgErr != nil {
 		if !errors.Is(d.CfgErr, fs.ErrNotExist) {
-			fmt.Fprintf(stderr, "dittybag: %s\n", configMessage(d))
+			fmt.Fprintf(stderr, "kgear: %s\n", configMessage(d))
 			return exitConfig
 		}
 		nd, err := wire(&config.Config{Version: 1, CLIs: map[string]config.Policy{}})
 		if err != nil {
-			fmt.Fprintln(stderr, "dittybag:", err)
+			fmt.Fprintln(stderr, "kgear:", err)
 			return exitFailed
 		}
 		d = nd
@@ -78,13 +78,13 @@ func runInstall(ctx context.Context, d *Deps, specs []string, takeOver bool, wir
 	for _, spec := range specs {
 		name, arg, hasVer := strings.Cut(spec, "@")
 		if _, msg := lookupTool(d, name); msg != "" {
-			fmt.Fprintln(stderr, "dittybag:", msg)
+			fmt.Fprintln(stderr, "kgear:", msg)
 			return exitConfig
 		}
 		if hasVer {
 			pol, err := parsePolicy(arg)
 			if err != nil {
-				fmt.Fprintf(stderr, "dittybag: %s: %v\n", name, err)
+				fmt.Fprintf(stderr, "kgear: %s: %v\n", name, err)
 				return exitConfig
 			}
 			pols[name] = &pol
@@ -114,7 +114,7 @@ func newRemoveCmd(getenv func(string) string) *cobra.Command {
 		Use:   "remove <tool>...",
 		Short: "Remove tools from the config, with every installed version and link",
 		Long: "Remove each tool from the config and delete its installed versions and its links in the bin " +
-			"dir. Prints what will go and asks first; without a terminal it needs --yes. Files dittybag does " +
+			"dir. Prints what will go and asks first; without a terminal it needs --yes. Files kgear does " +
 			"not own are never touched. " + quickExitCodes,
 		Args: cobra.MinimumNArgs(1),
 		ValidArgsFunction: func(_ *cobra.Command, _ []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
@@ -125,7 +125,7 @@ func newRemoveCmd(getenv func(string) string) *cobra.Command {
 			defer stop()
 			d, err := loadDeps(ctx, getenv)
 			if err != nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), "dittybag:", err)
+				fmt.Fprintln(cmd.ErrOrStderr(), "kgear:", err)
 				return exitError{exitFailed}
 			}
 			return codeErr(runRemove(ctx, d, args, yes, stdinIsTTY(), cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()))
@@ -141,14 +141,14 @@ func newRemoveCmd(getenv func(string) string) *cobra.Command {
 // only when what would go is still what was shown.
 func runRemove(ctx context.Context, d *Deps, names []string, yes, tty bool, in io.Reader, stdout, stderr io.Writer) int {
 	if d.CfgErr != nil {
-		fmt.Fprintf(stderr, "dittybag: %s\n", configMessage(d))
+		fmt.Fprintf(stderr, "kgear: %s\n", configMessage(d))
 		return exitConfig
 	}
 	var tools []string
 	for _, n := range names {
 		if _, ok := d.Catalog.Get(n); !ok {
 			_, msg := lookupTool(d, n)
-			fmt.Fprintln(stderr, "dittybag:", msg)
+			fmt.Fprintln(stderr, "kgear:", msg)
 			return exitConfig
 		}
 		if !slices.Contains(tools, n) {
@@ -163,11 +163,11 @@ func runRemove(ctx context.Context, d *Deps, names []string, yes, tty bool, in i
 		fmt.Fprintln(stdout, l)
 	}
 	for _, w := range removeWarnings(d, shown.cfg, tools) {
-		fmt.Fprintln(stderr, "dittybag:", w)
+		fmt.Fprintln(stderr, "kgear:", w)
 	}
 	if !yes {
 		if !tty {
-			fmt.Fprintln(stderr, "dittybag: refusing to remove without confirmation on a non-interactive stdin; pass --yes")
+			fmt.Fprintln(stderr, "kgear: refusing to remove without confirmation on a non-interactive stdin; pass --yes")
 			return exitFailed
 		}
 		prompt := fmt.Sprintf("Remove %s? [y/N] ", tools[0])
@@ -194,7 +194,7 @@ func runRemove(ctx context.Context, d *Deps, names []string, yes, tty bool, in i
 		return code
 	}
 	if !slices.Equal(now.lines, shown.lines) || !slices.Equal(now.plan.Actions, shown.plan.Actions) {
-		fmt.Fprintln(stderr, "dittybag: what would be removed changed since it was shown; nothing removed. Now it is:")
+		fmt.Fprintln(stderr, "kgear: what would be removed changed since it was shown; nothing removed. Now it is:")
 		for _, l := range now.lines {
 			fmt.Fprintln(stdout, l)
 		}
@@ -202,7 +202,7 @@ func runRemove(ctx context.Context, d *Deps, names []string, yes, tty bool, in i
 	}
 	if len(now.configured) > 0 {
 		if err := config.Save(d.Paths.ConfigFile(), now.cfg); err != nil {
-			fmt.Fprintf(stderr, "dittybag: save config: %v\n", err)
+			fmt.Fprintf(stderr, "kgear: save config: %v\n", err)
 			return exitFailed
 		}
 		for _, n := range now.configured {
@@ -211,7 +211,7 @@ func runRemove(ctx context.Context, d *Deps, names []string, yes, tty bool, in i
 	}
 	res, _ := executePrinted(ctx, d.applyEnv(), now.plan, stdout)
 	for _, f := range res.Failed {
-		fmt.Fprintf(stderr, "dittybag: %s: %v\n", describeFailed(f.Action), f.Err)
+		fmt.Fprintf(stderr, "kgear: %s: %v\n", describeFailed(f.Action), f.Err)
 	}
 	if len(res.Failed) > 0 {
 		return exitFailed
@@ -236,12 +236,12 @@ func previewRemove(ctx context.Context, d *Deps, cfg *config.Config, tools []str
 	for _, n := range tools {
 		cs := st.CLIs[n]
 		if cs.Err != nil {
-			fmt.Fprintf(stderr, "dittybag: %s: %v\n", n, cs.Err)
+			fmt.Fprintf(stderr, "kgear: %s: %v\n", n, cs.Err)
 			return r, exitFailed
 		}
 		_, inCfg := r.cfg.CLIs[n]
 		if !inCfg && len(cs.Installed) == 0 {
-			fmt.Fprintf(stderr, "dittybag: %s is not configured or installed\n", n)
+			fmt.Fprintf(stderr, "kgear: %s is not configured or installed\n", n)
 			return r, exitFailed
 		}
 		if inCfg {
@@ -262,7 +262,7 @@ func previewRemove(ctx context.Context, d *Deps, cfg *config.Config, tools []str
 	}
 	r.plan = limitPlan(plan.Build(sub, st, plan.Apply, plan.Removals{CLIs: tools}), tools)
 	for _, e := range r.plan.Errors {
-		fmt.Fprintln(stderr, "dittybag:", e)
+		fmt.Fprintln(stderr, "kgear:", e)
 	}
 	if len(r.plan.Errors) > 0 {
 		return r, exitFailed
@@ -288,7 +288,7 @@ func removeWarnings(d *Deps, cfg *config.Config, tools []string) []string {
 	return out
 }
 
-// ownedLinks lists the links in the bin dir that dittybag owns for tool:
+// ownedLinks lists the links in the bin dir that kgear owns for tool:
 // the active links first, then the versioned ones, newest version first.
 func ownedLinks(d *Deps, name string, cs plan.CLIState) []string {
 	t, _ := d.Catalog.Get(name)

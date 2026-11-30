@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/cron"
-	"github.com/Andr0id88/dittybag/internal/paths"
-	"github.com/Andr0id88/dittybag/internal/runner"
-	"github.com/Andr0id88/dittybag/internal/store"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/cron"
+	"github.com/Andr0id88/kgear/internal/paths"
+	"github.com/Andr0id88/kgear/internal/runner"
+	"github.com/Andr0id88/kgear/internal/store"
 )
 
 var now = time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
@@ -166,7 +166,7 @@ func TestShadowedBinaryWarns(t *testing.T) {
 	if !strings.Contains(c.Detail, filepath.Join(other, "kubectl")) {
 		t.Fatalf("detail %q", c.Detail)
 	}
-	if c.Fix != "run dittybag takeover" {
+	if c.Fix != "run kgear takeover" {
 		t.Fatalf("fix %q", c.Fix)
 	}
 	e.vars["PATH"] = e.d.P.Bin + ":" + other
@@ -243,28 +243,28 @@ func TestCronMissingWarns(t *testing.T) {
 	e := newEnv(t)
 	c := e.check("cron")
 	want(t, c, WARN)
-	if c.Fix != "run dittybag cron install" {
+	if c.Fix != "run kgear cron install" {
 		t.Fatalf("fix %q", c.Fix)
 	}
 }
 
 func TestCronBinaryMissingFails(t *testing.T) {
 	e := newEnv(t)
-	e.d.Cron = func() (string, error) { return "17 */6 * * * /nonexistent/dittybag sync # dittybag", nil }
+	e.d.Cron = func() (string, error) { return "17 */6 * * * /nonexistent/kgear sync # kgear", nil }
 	want(t, e.check("cron"), FAIL)
 }
 
 func TestCronOK(t *testing.T) {
 	e := newEnv(t)
-	bin := filepath.Join(e.home, "dittybag")
+	bin := filepath.Join(e.home, "kgear")
 	e.write(bin, "x", 0o755)
-	e.d.Cron = func() (string, error) { return "17 */6 * * * " + bin + " sync # dittybag", nil }
+	e.d.Cron = func() (string, error) { return "17 */6 * * * " + bin + " sync # kgear", nil }
 	want(t, e.check("cron"), OK)
 }
 
 func TestCronQuotedPathWithSpace(t *testing.T) {
 	e := newEnv(t)
-	bin := filepath.Join(e.home, "my tools", "dittybag")
+	bin := filepath.Join(e.home, "my tools", "kgear")
 	e.write(bin, "x", 0o755)
 	e.d.Cron = func() (string, error) { return cron.Line(bin), nil }
 	c := e.check("cron")
@@ -272,17 +272,17 @@ func TestCronQuotedPathWithSpace(t *testing.T) {
 	if c.Detail != "crontab runs "+bin {
 		t.Fatalf("detail %q", c.Detail)
 	}
-	e.d.Cron = func() (string, error) { return `17 */6 * * * "` + bin + `" sync # dittybag`, nil }
+	e.d.Cron = func() (string, error) { return `17 */6 * * * "` + bin + `" sync # kgear`, nil }
 	want(t, e.check("cron"), OK)
-	odd := filepath.Join(e.home, "it's 50%", "dittybag")
+	odd := filepath.Join(e.home, "it's 50%", "kgear")
 	e.write(odd, "x", 0o755)
 	e.d.Cron = func() (string, error) { return cron.Line(odd), nil }
 	if c := e.check("cron"); c.Status != OK || c.Detail != "crontab runs "+odd {
 		t.Fatalf("%+v", c)
 	}
-	e.d.Cron = func() (string, error) { return `17 */6 * * * '` + bin + `x' sync # dittybag`, nil }
+	e.d.Cron = func() (string, error) { return `17 */6 * * * '` + bin + `x' sync # kgear`, nil }
 	want(t, e.check("cron"), FAIL)
-	e.d.Cron = func() (string, error) { return `17 */6 * * * '` + bin + ` sync # dittybag`, nil }
+	e.d.Cron = func() (string, error) { return `17 */6 * * * '` + bin + ` sync # kgear`, nil }
 	want(t, e.check("cron"), FAIL)
 }
 
@@ -455,7 +455,7 @@ func TestConfigMissingStillRunsOthers(t *testing.T) {
 	e.d.ConfigErr = fmt.Errorf("load: %w", fs.ErrNotExist)
 	c := e.check("config")
 	want(t, c, FAIL)
-	if c.Fix != "run dittybag to choose your tools" {
+	if c.Fix != "run kgear to choose your tools" {
 		t.Fatalf("fix %q", c.Fix)
 	}
 	want(t, e.check("path-bin"), OK)
@@ -480,7 +480,7 @@ func TestConfigInvalidFails(t *testing.T) {
 }
 
 // Local leaves out the cluster checks, so nothing asks a cluster; Cluster
-// runs only them. The default (All) is what `dittybag doctor` runs.
+// runs only them. The default (All) is what `kgear doctor` runs.
 func TestScopeSplitsClusterChecks(t *testing.T) {
 	e := kubeEnv(t)
 	e.fake.Results[kubeKey] = runner.Result{Stdout: strings.Replace(kubeJSON, "%d", "33", 1)}

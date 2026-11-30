@@ -17,12 +17,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/github"
-	"github.com/Andr0id88/dittybag/internal/paths"
-	"github.com/Andr0id88/dittybag/internal/runner"
-	"github.com/Andr0id88/dittybag/internal/store"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/github"
+	"github.com/Andr0id88/kgear/internal/paths"
+	"github.com/Andr0id88/kgear/internal/runner"
+	"github.com/Andr0id88/kgear/internal/store"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 func runListT(t *testing.T, d *Deps, all, offline bool) (int, string, string) {
@@ -96,7 +96,7 @@ func TestListLookupFailure(t *testing.T) {
 	d, src := listDeps(t)
 	src.versErr = errors.New("github: boom")
 	code, out, errOut := runListT(t, d, false, false)
-	if code != 1 || !strings.Contains(errOut, "dittybag: k9s: github: boom") {
+	if code != 1 || !strings.Contains(errOut, "kgear: k9s: github: boom") {
 		t.Fatalf("code=%d err=%q", code, errOut)
 	}
 	if r := rows(out); len(r) != 5 || r[1][4] != "-" || r[3][2] != "1.11.3" {
@@ -139,9 +139,9 @@ func TestListAllShowsCatalogAndSystemCopies(t *testing.T) {
 }
 
 func TestListConfigError(t *testing.T) {
-	d := &Deps{Paths: paths.Paths{Config: "/c/dittybag"}, CfgErr: fmt.Errorf("open: %w", fs.ErrNotExist)}
+	d := &Deps{Paths: paths.Paths{Config: "/c/kgear"}, CfgErr: fmt.Errorf("open: %w", fs.ErrNotExist)}
 	code, out, errOut := runListT(t, d, false, false)
-	if code != 2 || out != "" || !strings.Contains(errOut, "no config at /c/dittybag/config.yaml") {
+	if code != 2 || out != "" || !strings.Contains(errOut, "no config at /c/kgear/config.yaml") {
 		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 	}
 }
@@ -184,7 +184,7 @@ func TestOutdatedLookupFailure(t *testing.T) {
 	src := &fakeSrc{versErr: errors.New("github: boom")}
 	d := testDeps(t, k9sLatest, src)
 	code, out, errOut := runOutdatedT(t, d)
-	if code != 1 || out != "" || !strings.Contains(errOut, "dittybag: k9s: github: boom") {
+	if code != 1 || out != "" || !strings.Contains(errOut, "kgear: k9s: github: boom") {
 		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 	}
 	d = &Deps{Paths: paths.Paths{Config: "/c"}, CfgErr: fmt.Errorf("open: %w", fs.ErrNotExist)}
@@ -296,7 +296,7 @@ func TestListStoreReadFailureIsAnError(t *testing.T) {
 	}
 	for _, offline := range []bool{true, false} {
 		code, _, errOut := runListT(t, d, false, offline)
-		if code != 1 || !strings.Contains(errOut, "dittybag: yq: ") {
+		if code != 1 || !strings.Contains(errOut, "kgear: yq: ") {
 			t.Errorf("offline=%v: code=%d err=%q", offline, code, errOut)
 		}
 	}

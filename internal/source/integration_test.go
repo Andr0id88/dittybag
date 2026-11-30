@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/github"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/github"
 )
 
 // TestFetchAllCatalogTools downloads the newest stable release of every
@@ -26,7 +26,7 @@ func TestFetchAllCatalogTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := filepath.Join(home, ".cache", "dittybag-it")
+	root := filepath.Join(home, ".cache", "kgear-it")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,7 @@ package config
 import (
 	"testing"
 
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 func must(t *testing.T, s string) version.V {

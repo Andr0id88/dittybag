@@ -11,10 +11,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/plan"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/plan"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 // withTheme switches m to the named theme, as T would.
@@ -30,13 +30,14 @@ func TestResolveTheme(t *testing.T) {
 		want                      string
 		notice                    bool
 	}{
-		{"", "", "", "", ThemeDittybag, false},
+		{"", "", "", "", ThemeKgear, false},
 		{"", "", ThemeMono, "", ThemeMono, false},
 		{"", ThemeTerminal, ThemeMono, "", ThemeTerminal, false},
-		{ThemeMono, ThemeTerminal, ThemeDittybag, "", ThemeMono, false},
-		{ThemeDittybag, ThemeTerminal, ThemeTerminal, "1", ThemeMono, false},
+		{ThemeMono, ThemeTerminal, ThemeKgear, "", ThemeMono, false},
+		{ThemeKgear, ThemeTerminal, ThemeTerminal, "1", ThemeMono, false},
 		{"", "", "", "anything", ThemeMono, false},
-		{"", "", "neon", "", ThemeDittybag, true},
+		{"", "", "neon", "", ThemeKgear, true},
+		{"", "", "ditty" + "bag", "", ThemeKgear, true}, // the default before the rename
 	} {
 		got, notice, err := ResolveTheme(c.flag, c.env, c.saved, c.noColor)
 		if err != nil || got != c.want || (notice != "") != c.notice {
@@ -50,7 +51,7 @@ func TestResolveTheme(t *testing.T) {
 	}
 }
 
-// T cycles dittybag, terminal, mono at once and saves in the background;
+// T cycles kgear, terminal, mono at once and saves in the background;
 // a failed save is reported and the theme stays switched.
 func TestThemeKey(t *testing.T) {
 	d, st := kubectlInstalled(t)
@@ -58,13 +59,13 @@ func TestThemeKey(t *testing.T) {
 	var fail error
 	d.SaveTheme = func(name string) error { saved = append(saved, name); return fail }
 	m := newTestModel(t, d, st)
-	for _, want := range []string{ThemeTerminal, ThemeMono, ThemeDittybag} {
+	for _, want := range []string{ThemeTerminal, ThemeMono, ThemeKgear} {
 		m = pressDrive(t, m, "T")
 		if m.theme != want || m.sty.th.name != want || m.status != "theme: "+want {
 			t.Fatalf("T: theme %s styles %s status %q, want %s", m.theme, m.sty.th.name, m.status, want)
 		}
 	}
-	if strings.Join(saved, ",") != "terminal,mono,dittybag" {
+	if strings.Join(saved, ",") != "terminal,mono,kgear" {
 		t.Fatalf("saved %v", saved)
 	}
 	fail = errors.New("disk full")
@@ -72,7 +73,7 @@ func TestThemeKey(t *testing.T) {
 		t.Fatalf("failed save: theme %s status %q", m.theme, m.status)
 	}
 	// NO_COLOR: mono, and T says why nothing changes.
-	d.NoColor, d.Theme = true, ThemeDittybag
+	d.NoColor, d.Theme = true, ThemeKgear
 	saved = nil
 	m = newTestModel(t, d, st)
 	if m.theme != ThemeMono {
@@ -558,7 +559,7 @@ func TestThemeSavesSerialised(t *testing.T) {
 			cmds = append(cmds, cmd)
 		}
 	}
-	if len(cmds) != 1 || m.theme != ThemeDittybag {
+	if len(cmds) != 1 || m.theme != ThemeKgear {
 		t.Fatalf("%d saves started at once; theme %s", len(cmds), m.theme)
 	}
 	// The first save ends; the one queued meanwhile writes the latest.
@@ -571,7 +572,7 @@ func TestThemeSavesSerialised(t *testing.T) {
 			cmds = append(cmds, next)
 		}
 	}
-	if len(saved) != 2 || saved[0] != ThemeTerminal || saved[1] != ThemeDittybag {
-		t.Fatalf("saved %v, want terminal then dittybag", saved)
+	if len(saved) != 2 || saved[0] != ThemeTerminal || saved[1] != ThemeKgear {
+		t.Fatalf("saved %v, want terminal then kgear", saved)
 	}
 }

@@ -7,9 +7,9 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/plan"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/plan"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 // The tabs, in order.
@@ -268,7 +268,7 @@ func (m Model) rows(tab int) []row {
 }
 
 // CLI sections. A CLI is managed when it was ticked at the start of the
-// session or dittybag has versions of it, so ticking or unticking never
+// session or kgear has versions of it, so ticking or unticking never
 // moves a row under the cursor.
 const (
 	secManaged = iota

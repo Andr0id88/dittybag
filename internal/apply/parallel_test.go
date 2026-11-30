@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/plan"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/plan"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 // slowSource fakes downloads that take time, fail or hang until cancelled,
@@ -322,7 +322,7 @@ func TestMoveAsideRunsBeforeLinksWithParallel(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := plan.Plan{Actions: []plan.Action{
-		{Kind: plan.MoveAside, Name: "yq", From: bin, To: bin + ".pre-dittybag"},
+		{Kind: plan.MoveAside, Name: "yq", From: bin, To: bin + ".pre-kgear"},
 		{Kind: plan.InstallCLI, Name: "yq", To: "1.0.0"},
 		{Kind: plan.SwitchCLI, Name: "yq", To: "1.0.0"},
 	}}
@@ -339,7 +339,7 @@ func TestMoveAsideRunsBeforeLinksWithParallel(t *testing.T) {
 	if !env.Store.Owned(bin) {
 		t.Error("yq not activated")
 	}
-	if b, err := os.ReadFile(bin + ".pre-dittybag"); err != nil || string(b) != "system" {
+	if b, err := os.ReadFile(bin + ".pre-kgear"); err != nil || string(b) != "system" {
 		t.Errorf("moved-aside copy: %q %v", b, err)
 	}
 }

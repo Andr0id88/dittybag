@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 240" width="200" height="240" role="img" aria-labelledby="t">
-  <title id="t">A ditty bag: a canvas drawstring bag with a ship's wheel, a wrench and a screwdriver peeking out</title>
+  <title id="t">A bag of Kubernetes gear: a canvas drawstring bag with a ship's wheel, a wrench and a screwdriver peeking out</title>
   <defs>
     <g id="handle"><rect x="-3" y="-44" width="6" height="11" rx="3" fill="#a8672e" stroke="#4a2d12" stroke-width="1.5"/></g>
   </defs>

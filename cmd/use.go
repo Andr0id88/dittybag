@@ -15,15 +15,15 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/catalog"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/plan"
-	"github.com/Andr0id88/dittybag/internal/version"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/catalog"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/plan"
+	"github.com/Andr0id88/kgear/internal/version"
 )
 
 const quickExitCodes = "Exit codes: 0 ok, 1 a lookup or change failed, 2 a bad tool or version, or the config missing or invalid, " +
-	"3 another dittybag is running."
+	"3 another kgear is running."
 
 func newUseCmd(getenv func(string) string) *cobra.Command {
 	var takeOver bool
@@ -33,7 +33,7 @@ func newUseCmd(getenv func(string) string) *cobra.Command {
 		Long: "Set a tool's version policy and apply it at once. <version> is MAJOR.MINOR.PATCH (pin that " +
 			"version), MAJOR.MINOR (follow patch releases of that minor) or latest. A tool that is not in the " +
 			"config yet is added. Nothing else in the config is changed or applied. " + quickExitCodes,
-		Example: "  dittybag use talosctl 1.11\n  dittybag use kubectl 1.34.2\n  dittybag use k9s latest",
+		Example: "  kgear use talosctl 1.11\n  kgear use kubectl 1.34.2\n  kgear use k9s latest",
 		Args:    cobra.ExactArgs(2),
 		ValidArgsFunction: func(_ *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 			switch len(args) {
@@ -49,13 +49,13 @@ func newUseCmd(getenv func(string) string) *cobra.Command {
 			defer stop()
 			d, err := loadDeps(ctx, getenv)
 			if err != nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), "dittybag:", err)
+				fmt.Fprintln(cmd.ErrOrStderr(), "kgear:", err)
 				return exitError{exitFailed}
 			}
 			return codeErr(runUse(ctx, d, args[0], args[1], takeOver, cmd.OutOrStdout(), cmd.ErrOrStderr()))
 		},
 	}
-	c.Flags().BoolVar(&takeOver, "take-over", false, "move an unmanaged file in the way aside (to <file>.pre-dittybag)")
+	c.Flags().BoolVar(&takeOver, "take-over", false, "move an unmanaged file in the way aside (to <file>.pre-kgear)")
 	return c
 }
 
@@ -70,16 +70,16 @@ func codeErr(code int) error {
 // runUse sets one tool's policy from a version argument and applies it.
 func runUse(ctx context.Context, d *Deps, name, arg string, takeOver bool, stdout, stderr io.Writer) int {
 	if d.CfgErr != nil {
-		fmt.Fprintf(stderr, "dittybag: %s\n", configMessage(d))
+		fmt.Fprintf(stderr, "kgear: %s\n", configMessage(d))
 		return exitConfig
 	}
 	if _, msg := lookupTool(d, name); msg != "" {
-		fmt.Fprintln(stderr, "dittybag:", msg)
+		fmt.Fprintln(stderr, "kgear:", msg)
 		return exitConfig
 	}
 	pol, err := parsePolicy(arg)
 	if err != nil {
-		fmt.Fprintf(stderr, "dittybag: %s: %v\n", name, err)
+		fmt.Fprintf(stderr, "kgear: %s: %v\n", name, err)
 		return exitConfig
 	}
 	edit := func(cfg *config.Config) { cfg.CLIs[name] = pol }
@@ -133,7 +133,7 @@ func lookupTool(d *Deps, name string) (catalog.Tool, string) {
 		if close := closeNames(d.Catalog, name); len(close) > 0 {
 			msg += "; did you mean " + orList(close) + "?"
 		} else {
-			msg += "; dittybag list --all shows every tool"
+			msg += "; kgear list --all shows every tool"
 		}
 		return t, msg
 	}
@@ -242,11 +242,11 @@ func limitPlan(p plan.Plan, names []string) plan.Plan {
 func lockOrExit(d *Deps, stderr io.Writer) (unlock func(), code int) {
 	unlock, err := apply.Lock(d.Paths)
 	if errors.Is(err, apply.ErrLocked) {
-		fmt.Fprintln(stderr, "dittybag: another dittybag is running")
+		fmt.Fprintln(stderr, "kgear: another kgear is running")
 		return nil, exitLocked
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "dittybag: lock: %v\n", err)
+		fmt.Fprintf(stderr, "kgear: lock: %v\n", err)
 		return nil, exitFailed
 	}
 	return unlock, exitOK
@@ -264,21 +264,21 @@ func reloadConfig(d *Deps, create bool, stderr io.Writer) (cfg *config.Config, m
 	case errors.Is(err, fs.ErrNotExist) && create:
 		cfg, missing = &config.Config{Version: 1}, true
 	case errors.Is(err, fs.ErrNotExist):
-		fmt.Fprintf(stderr, "dittybag: no config at %s; run dittybag first to choose your tools\n", path)
+		fmt.Fprintf(stderr, "kgear: no config at %s; run kgear first to choose your tools\n", path)
 		return nil, false, exitConfig
 	case err != nil:
-		fmt.Fprintln(stderr, "dittybag:", err)
+		fmt.Fprintln(stderr, "kgear:", err)
 		return nil, false, exitConfig
 	}
 	if err := cfg.Validate(func(n string) bool { _, ok := d.Catalog.Get(n); return ok }); err != nil {
-		fmt.Fprintln(stderr, "dittybag:", err)
+		fmt.Fprintln(stderr, "kgear:", err)
 		return nil, false, exitConfig
 	}
 	if cfg.CLIs == nil {
 		cfg.CLIs = map[string]config.Policy{}
 	}
 	if d.Cfg != nil && cfg.BinDir != d.Cfg.BinDir {
-		fmt.Fprintln(stderr, "dittybag: the config's binDir changed while dittybag waited; run the command again")
+		fmt.Fprintln(stderr, "kgear: the config's binDir changed while kgear waited; run the command again")
 		return nil, false, exitFailed
 	}
 	return cfg, missing, exitOK
@@ -304,7 +304,7 @@ func applyTools(ctx context.Context, d *Deps, edit func(*config.Config), names [
 	}
 	edit(cfg)
 	if err := cfg.Validate(func(n string) bool { _, ok := d.Catalog.Get(n); return ok }); err != nil {
-		fmt.Fprintln(stderr, "dittybag:", err)
+		fmt.Fprintln(stderr, "kgear:", err)
 		return exitConfig
 	}
 
@@ -320,7 +320,7 @@ func applyTools(ctx context.Context, d *Deps, edit func(*config.Config), names [
 	}
 	p := limitPlan(plan.Build(sub, st, plan.Apply, plan.Removals{}), names)
 	for _, e := range p.Errors {
-		fmt.Fprintln(stderr, "dittybag:", e)
+		fmt.Fprintln(stderr, "kgear:", e)
 	}
 	if len(p.Errors) > 0 {
 		return exitFailed
@@ -330,8 +330,8 @@ func applyTools(ctx context.Context, d *Deps, edit func(*config.Config), names [
 		for _, a := range p.Actions {
 			if a.Kind == plan.MoveAside {
 				blocked = true
-				fmt.Fprintf(stderr, "dittybag: %s: %s is not managed by dittybag; run dittybag to take it over, "+
-					"pass --take-over to move it aside, or see dittybag takeover for removing the old copy\n", a.Name, a.From)
+				fmt.Fprintf(stderr, "kgear: %s: %s is not managed by kgear; run kgear to take it over, "+
+					"pass --take-over to move it aside, or see kgear takeover for removing the old copy\n", a.Name, a.From)
 			}
 		}
 		if blocked {
@@ -339,7 +339,7 @@ func applyTools(ctx context.Context, d *Deps, edit func(*config.Config), names [
 		}
 	}
 	if err := config.Save(d.Paths.ConfigFile(), cfg); err != nil {
-		fmt.Fprintf(stderr, "dittybag: save config: %v\n", err)
+		fmt.Fprintf(stderr, "kgear: save config: %v\n", err)
 		return exitFailed
 	}
 	if missing {
@@ -359,18 +359,18 @@ func applyTools(ctx context.Context, d *Deps, edit func(*config.Config), names [
 		fmt.Fprintln(stdout, n)
 	}
 	for _, f := range res.Failed {
-		fmt.Fprintf(stderr, "dittybag: %s: %v\n", describeFailed(f.Action), f.Err)
+		fmt.Fprintf(stderr, "kgear: %s: %v\n", describeFailed(f.Action), f.Err)
 	}
 	notRun, left := unfinished(p, res, names)
 	if len(notRun) > 0 {
-		fmt.Fprintln(stderr, "dittybag: not run:", strings.Join(notRun, ", "))
+		fmt.Fprintln(stderr, "kgear: not run:", strings.Join(notRun, ", "))
 	}
 	if len(left) > 0 {
 		them := "them"
 		if len(left) == 1 {
 			them = "it"
 		}
-		fmt.Fprintf(stderr, "dittybag: the config keeps %s; the next sync installs %s\n", strings.Join(left, ", "), them)
+		fmt.Fprintf(stderr, "kgear: the config keeps %s; the next sync installs %s\n", strings.Join(left, ", "), them)
 	}
 	if len(res.Failed) > 0 || len(left) > 0 || ctx.Err() != nil {
 		return exitFailed
@@ -417,7 +417,7 @@ func unfinished(p plan.Plan, res apply.Result, names []string) (notRun, left []s
 // version that has no release is a bad argument, exit 2.
 func checkRelease(ctx context.Context, d *Deps, name string, pol config.Policy, cs plan.CLIState, stderr io.Writer) (version.V, int) {
 	if cs.Err != nil {
-		fmt.Fprintf(stderr, "dittybag: %s: %v\n", name, cs.Err)
+		fmt.Fprintf(stderr, "kgear: %s: %v\n", name, cs.Err)
 		return version.V{}, exitFailed
 	}
 	if pol.Kind == config.Pin {
@@ -427,18 +427,18 @@ func checkRelease(ctx context.Context, d *Deps, name string, pol config.Policy, 
 		t, _ := d.Catalog.Get(name)
 		av, err := d.Source.Versions(ctx, t)
 		if err != nil {
-			fmt.Fprintf(stderr, "dittybag: %s: %v\n", name, err)
+			fmt.Fprintf(stderr, "kgear: %s: %v\n", name, err)
 			return version.V{}, exitFailed
 		}
 		if !slices.Contains(av, pol.Pin) {
-			fmt.Fprintf(stderr, "dittybag: %s has no release %s\n", name, pol.Pin)
+			fmt.Fprintf(stderr, "kgear: %s has no release %s\n", name, pol.Pin)
 			return version.V{}, exitConfig
 		}
 		return pol.Pin, exitOK
 	}
 	target, _, ok := pol.Resolve(cs.Available, cs.Current())
 	if !ok {
-		fmt.Fprintf(stderr, "dittybag: %s has no release matching %s\n", name, policyText(pol))
+		fmt.Fprintf(stderr, "kgear: %s has no release matching %s\n", name, policyText(pol))
 		return version.V{}, exitConfig
 	}
 	return target, exitOK

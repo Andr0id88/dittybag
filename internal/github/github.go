@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Andr0id88/dittybag/internal/runner"
+	"github.com/Andr0id88/kgear/internal/runner"
 )
 
 // Release is one published release.
@@ -169,7 +169,7 @@ func (c *Client) Releases(ctx context.Context, repo string) ([]Release, error) {
 		}
 		req.Header.Set("Accept", "application/vnd.github+json")
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-		req.Header.Set("User-Agent", "dittybag")
+		req.Header.Set("User-Agent", "kgear")
 		if c.Token != "" {
 			req.Header.Set("Authorization", "Bearer "+c.Token)
 		}

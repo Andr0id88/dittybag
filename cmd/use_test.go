@@ -13,9 +13,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/Andr0id88/dittybag/internal/apply"
-	"github.com/Andr0id88/dittybag/internal/config"
-	"github.com/Andr0id88/dittybag/internal/paths"
+	"github.com/Andr0id88/kgear/internal/apply"
+	"github.com/Andr0id88/kgear/internal/config"
+	"github.com/Andr0id88/kgear/internal/paths"
 )
 
 func runUseT(t *testing.T, d *Deps, tool, ver string, takeOver bool) (int, string, string) {
@@ -144,7 +144,7 @@ func TestUseRejectsBadArguments(t *testing.T) {
 			d := testDeps(t, k9sLatest, src)
 			before, _ := os.ReadFile(d.Paths.ConfigFile())
 			code, out, errOut := runUseT(t, d, c.tool, c.ver, false)
-			if code != 2 || out != "" || !strings.HasPrefix(errOut, "dittybag: ") || !strings.Contains(errOut, c.want) {
+			if code != 2 || out != "" || !strings.HasPrefix(errOut, "kgear: ") || !strings.Contains(errOut, c.want) {
 				t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 			}
 			if after, _ := os.ReadFile(d.Paths.ConfigFile()); !bytes.Equal(before, after) {
@@ -167,9 +167,9 @@ func TestUseUnknownToolSuggestsAtMostThree(t *testing.T) {
 }
 
 func TestUseConfigErrors(t *testing.T) {
-	d := &Deps{Paths: paths.Paths{Config: "/c/dittybag", State: t.TempDir()}, CfgErr: fmt.Errorf("open: %w", fs.ErrNotExist)}
+	d := &Deps{Paths: paths.Paths{Config: "/c/kgear", State: t.TempDir()}, CfgErr: fmt.Errorf("open: %w", fs.ErrNotExist)}
 	code, out, errOut := runUseT(t, d, "k9s", "latest", false)
-	want := "dittybag: no config at /c/dittybag/config.yaml; run dittybag first to choose your tools\n"
+	want := "kgear: no config at /c/kgear/config.yaml; run kgear first to choose your tools\n"
 	if code != 2 || out != "" || errOut != want {
 		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 	}
@@ -192,7 +192,7 @@ func TestUseLockHeld(t *testing.T) {
 	defer unlock()
 	before, _ := os.ReadFile(d.Paths.ConfigFile())
 	code, out, errOut := runUseT(t, d, "k9s", "0.50.7", false)
-	if code != 3 || out != "" || errOut != "dittybag: another dittybag is running\n" {
+	if code != 3 || out != "" || errOut != "kgear: another kgear is running\n" {
 		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 	}
 	if after, _ := os.ReadFile(d.Paths.ConfigFile()); !bytes.Equal(before, after) {
@@ -221,7 +221,7 @@ func TestUseUnmanagedFileInTheWay(t *testing.T) {
 	if code != 1 || out != "" {
 		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 	}
-	for _, w := range []string{bin, "not managed by dittybag", "dittybag takeover", "--take-over", "run dittybag"} {
+	for _, w := range []string{bin, "not managed by kgear", "kgear takeover", "--take-over", "run kgear"} {
 		if !strings.Contains(errOut, w) {
 			t.Errorf("stderr %q lacks %q", errOut, w)
 		}
@@ -234,11 +234,11 @@ func TestUseUnmanagedFileInTheWay(t *testing.T) {
 	}
 
 	code, out, errOut = runUseT(t, d, "k9s", "latest", true)
-	want := fmt.Sprintf("moved aside %s -> %s.pre-dittybag\ninstalled k9s 0.50.7\n", bin, bin)
+	want := fmt.Sprintf("moved aside %s -> %s.pre-kgear\ninstalled k9s 0.50.7\n", bin, bin)
 	if code != 0 || out != want || errOut != "" {
 		t.Fatalf("take-over: code=%d out=%q err=%q", code, out, errOut)
 	}
-	if b, _ := os.ReadFile(bin + ".pre-dittybag"); string(b) != "system" {
+	if b, _ := os.ReadFile(bin + ".pre-kgear"); string(b) != "system" {
 		t.Error("moved-aside copy missing")
 	}
 	if !d.Store.Owned(bin) {
@@ -252,7 +252,7 @@ func TestUseApplyFailureKeepsSavedConfig(t *testing.T) {
 	install(t, d, src, "k9s", "0.50.7")
 	src.failFetch = map[string]bool{"k9s": true}
 	code, out, errOut := runUseT(t, d, "k9s", "0.50.6", false)
-	if code != 1 || out != "" || !strings.Contains(errOut, "dittybag: install k9s 0.50.6: ") || !strings.Contains(errOut, "download failed") {
+	if code != 1 || out != "" || !strings.Contains(errOut, "kgear: install k9s 0.50.6: ") || !strings.Contains(errOut, "download failed") {
 		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 	}
 	if got := policyOf(t, d, "k9s"); got != "pin 0.50.6" {

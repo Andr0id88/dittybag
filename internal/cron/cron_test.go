@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Andr0id88/dittybag/internal/runner"
+	"github.com/Andr0id88/kgear/internal/runner"
 )
 
 func TestReadReturnsCrontab(t *testing.T) {
-	f := &runner.Fake{Results: map[string]runner.Result{"crontab -l": {Stdout: "0 * * * * x # dittybag\n"}}}
+	f := &runner.Fake{Results: map[string]runner.Result{"crontab -l": {Stdout: "0 * * * * x # kgear\n"}}}
 	got, err := Read(context.Background(), f)
-	if err != nil || got != "0 * * * * x # dittybag\n" {
+	if err != nil || got != "0 * * * * x # kgear\n" {
 		t.Fatalf("got %q, %v", got, err)
 	}
 }
@@ -37,12 +37,12 @@ func TestReadOtherErrorIsError(t *testing.T) {
 }
 
 func TestFind(t *testing.T) {
-	tab := "MAILTO=x\n0 * * * * /a/b # other\n17 */6 * * * /home/u/dittybag sync # dittybag  \n"
+	tab := "MAILTO=x\n0 * * * * /a/b # other\n17 */6 * * * /home/u/kgear sync # kgear  \n"
 	line, ok := Find(tab)
-	if !ok || line != "17 */6 * * * /home/u/dittybag sync # dittybag" {
+	if !ok || line != "17 */6 * * * /home/u/kgear sync # kgear" {
 		t.Fatalf("got %q %v", line, ok)
 	}
-	if _, ok := Find("0 * * * * x # dittybag-not\n"); ok {
+	if _, ok := Find("0 * * * * x # kgear-not\n"); ok {
 		t.Fatal("suffix must be exact")
 	}
 	if _, ok := Find(""); ok {
@@ -66,11 +66,11 @@ func fakeTab(tab string) *runner.Fake {
 
 func TestCronInstallPreservesOtherLines(t *testing.T) {
 	f := fakeTab(userTab)
-	newTab, changed, err := Install(context.Background(), f, "/home/u/.local/bin/dittybag")
+	newTab, changed, err := Install(context.Background(), f, "/home/u/.local/bin/kgear")
 	if err != nil || !changed {
 		t.Fatalf("changed=%v err=%v", changed, err)
 	}
-	want := userTab + "10 11 * * 1-5 /home/u/.local/bin/dittybag sync # dittybag\n"
+	want := userTab + "10 11 * * 1-5 /home/u/.local/bin/kgear sync # kgear\n"
 	if newTab != want {
 		t.Fatalf("got\n%q\nwant\n%q", newTab, want)
 	}
@@ -83,22 +83,22 @@ func TestCronInstallPreservesOtherLines(t *testing.T) {
 }
 
 func TestCronInstallReplacesOld(t *testing.T) {
-	old := "0 1 * * * /old/dittybag sync # dittybag\n" + userTab + "5 5 * * * /older/dittybag sync # dittybag  \n"
+	old := "0 1 * * * /old/kgear sync # kgear\n" + userTab + "5 5 * * * /older/kgear sync # kgear  \n"
 	f := fakeTab(old)
-	newTab, changed, err := Install(context.Background(), f, "/new/dittybag")
+	newTab, changed, err := Install(context.Background(), f, "/new/kgear")
 	if err != nil || !changed {
 		t.Fatalf("changed=%v err=%v", changed, err)
 	}
-	want := userTab + "10 11 * * 1-5 /new/dittybag sync # dittybag\n"
+	want := userTab + "10 11 * * 1-5 /new/kgear sync # kgear\n"
 	if newTab != want || string(f.Stdin["crontab -"]) != want {
 		t.Fatalf("got %q", newTab)
 	}
 }
 
 func TestCronInstallIdempotentNoWrite(t *testing.T) {
-	tab := userTab + Line("/b/dittybag") + "\n"
+	tab := userTab + Line("/b/kgear") + "\n"
 	f := fakeTab(tab)
-	newTab, changed, err := Install(context.Background(), f, "/b/dittybag")
+	newTab, changed, err := Install(context.Background(), f, "/b/kgear")
 	if err != nil || changed || newTab != tab {
 		t.Fatalf("changed=%v err=%v tab=%q", changed, err, newTab)
 	}
@@ -109,8 +109,8 @@ func TestCronInstallIdempotentNoWrite(t *testing.T) {
 
 func TestCronInstallAddsMissingTrailingNewlineOnly(t *testing.T) {
 	f := fakeTab("0 1 * * * a")
-	newTab, _, err := Install(context.Background(), f, "/b/dittybag")
-	if err != nil || newTab != "0 1 * * * a\n"+Line("/b/dittybag")+"\n" {
+	newTab, _, err := Install(context.Background(), f, "/b/kgear")
+	if err != nil || newTab != "0 1 * * * a\n"+Line("/b/kgear")+"\n" {
 		t.Fatalf("%q %v", newTab, err)
 	}
 }
@@ -120,15 +120,15 @@ func TestCronInstallEmptyTab(t *testing.T) {
 		"crontab -l": {Stderr: "no crontab for u\n", Err: errors.New("crontab: exit status 1")},
 		"crontab -":  {},
 	}}
-	newTab, changed, err := Install(context.Background(), f, "/b/dittybag")
-	if err != nil || !changed || newTab != Line("/b/dittybag")+"\n" {
+	newTab, changed, err := Install(context.Background(), f, "/b/kgear")
+	if err != nil || !changed || newTab != Line("/b/kgear")+"\n" {
 		t.Fatalf("%q %v %v", newTab, changed, err)
 	}
 }
 
 func TestCronInstallReadErrorDoesNotWrite(t *testing.T) {
 	f := &runner.Fake{Results: map[string]runner.Result{"crontab -l": {Stderr: "denied", Err: errors.New("x")}}}
-	if _, _, err := Install(context.Background(), f, "/b/dittybag"); err == nil {
+	if _, _, err := Install(context.Background(), f, "/b/kgear"); err == nil {
 		t.Fatal("want error")
 	}
 	if len(f.Stdin) != 0 {
@@ -137,7 +137,7 @@ func TestCronInstallReadErrorDoesNotWrite(t *testing.T) {
 }
 
 func TestCronRemove(t *testing.T) {
-	f := fakeTab(userTab + Line("/b/dittybag") + "\n")
+	f := fakeTab(userTab + Line("/b/kgear") + "\n")
 	changed, err := Remove(context.Background(), f)
 	if err != nil || !changed {
 		t.Fatalf("changed=%v err=%v", changed, err)
@@ -159,10 +159,10 @@ func TestCronRemoveNothingNoWrite(t *testing.T) {
 }
 
 func TestLineQuoting(t *testing.T) {
-	if got := Line("/home/u/.local/bin/dittybag"); got != "10 11 * * 1-5 /home/u/.local/bin/dittybag sync # dittybag" {
+	if got := Line("/home/u/.local/bin/kgear"); got != "10 11 * * 1-5 /home/u/.local/bin/kgear sync # kgear" {
 		t.Fatal(got)
 	}
-	if got := Line("/home/my user/100%/db"); got != `10 11 * * 1-5 '/home/my user/100\%/db' sync # dittybag` {
+	if got := Line("/home/my user/100%/db"); got != `10 11 * * 1-5 '/home/my user/100\%/db' sync # kgear` {
 		t.Fatal(got)
 	}
 }
@@ -170,11 +170,11 @@ func TestLineQuoting(t *testing.T) {
 func TestCronPreservesCommentsAndCRLF(t *testing.T) {
 	for name, tab := range map[string]string{
 		"crlf":            "0 1 * * * a\r\n\r\n# note\r\n5 5 * * * b\r\n",
-		"mid-line marker": "0 1 * * * a # dittybag is great\n",
-		"comment marker":  "# dittybag\n  # dittybag\n0 1 * * * a\n",
+		"mid-line marker": "0 1 * * * a # kgear is great\n",
+		"comment marker":  "# kgear\n  # kgear\n0 1 * * * a\n",
 	} {
 		f := fakeTab(tab)
-		newTab, changed, err := Install(context.Background(), f, "/b/dittybag")
+		newTab, changed, err := Install(context.Background(), f, "/b/kgear")
 		if err != nil || !changed || !strings.HasPrefix(newTab, tab) {
 			t.Errorf("%s: install %q %v %v", name, newTab, changed, err)
 		}
@@ -186,7 +186,7 @@ func TestCronPreservesCommentsAndCRLF(t *testing.T) {
 			t.Errorf("%s: Find matched", name)
 		}
 	}
-	// CRLF dittybag line is removed, the rest kept byte for byte.
+	// CRLF kgear line is removed, the rest kept byte for byte.
 	f := fakeTab("0 1 * * * a\r\n" + Line("/b/d") + "\r\n5 5 * * * b\r\n")
 	if _, err := Remove(context.Background(), f); err != nil || string(f.Stdin["crontab -"]) != "0 1 * * * a\r\n5 5 * * * b\r\n" {
 		t.Fatalf("%q %v", f.Stdin["crontab -"], err)
