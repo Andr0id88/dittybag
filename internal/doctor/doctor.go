@@ -65,6 +65,11 @@ type Deps struct {
 	ConfigErr error
 	// Scope picks the checks to run; the zero value runs them all.
 	Scope Scope
+	// SystemRoot is prefixed to the system files the checks read
+	// (/etc/passwd, the packaged bash completions); "" is /.
+	SystemRoot string
+	// GOOS is the operating system; "" is runtime.GOOS.
+	GOOS string
 }
 
 // Scope selects checks by whether they ask a cluster.
@@ -344,58 +349,55 @@ func shellQuote(s string) string {
 var completionTools = []string{"kubectl", "helm", "talosctl", "k9s", "flux", "kustomize", "argocd", "cilium", "velero", "kind", "stern"}
 
 func completions(_ context.Context, d Deps) []Check {
-	shell := filepath.Base(d.Getenv("SHELL"))
-	var rcs []string
-	switch shell {
-	case "zsh":
-		rcs = []string{filepath.Join(d.P.Home, ".zshrc")}
-		if z := d.Getenv("ZDOTDIR"); z != "" {
-			rcs = append(rcs, filepath.Join(z, ".zshrc"))
-		}
-	case "bash":
-		rcs = []string{filepath.Join(d.P.Home, ".bashrc")}
-	default:
+	shells := checkedShells(d)
+	if len(shells) == 0 {
 		return nil
 	}
-	var text strings.Builder
-	for _, rc := range rcs {
-		b, err := os.ReadFile(rc)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
+	var tools []string
+	for _, t := range completionTools {
+		if _, ok := d.Config.CLIs[t]; ok {
+			tools = append(tools, t)
 		}
+	}
+	sort.Strings(tools)
+	primary := shells[0]
+	if len(tools) == 0 {
+		return []Check{{Name: "completions", Status: OK, Detail: primary + ": no configured tool needs completions"}}
+	}
+	setups := make([]shellSetup, len(shells))
+	for i, sh := range shells {
+		su, err := readSetup(d, sh)
 		if err != nil {
 			return []Check{{Name: "completions", Status: UNREACHABLE, Detail: err.Error()}}
 		}
-		text.Write(b)
-		text.WriteByte('\n')
+		setups[i] = su
 	}
-	lines := strings.Split(text.String(), "\n")
-	var missing []string
-	for _, t := range completionTools {
-		if _, ok := d.Config.CLIs[t]; !ok {
-			continue
-		}
-		has := false
-		for _, l := range lines {
-			l = strings.TrimSpace(l)
-			if strings.HasPrefix(l, "#") {
-				continue
-			}
-			if strings.Contains(l, t+" completion "+shell) || (shell == "zsh" && strings.Contains(l, "compdef") && strings.Contains(l, t)) {
-				has = true
+	var found, missing []string
+	for _, t := range tools {
+		ok := false
+		for _, su := range setups {
+			if su.has(t) {
+				ok = true
 				break
 			}
 		}
-		if !has {
-			missing = append(missing, fmt.Sprintf("source <(%s completion %s)", t, shell))
+		if ok {
+			found = append(found, t)
+		} else {
+			missing = append(missing, t)
 		}
 	}
 	if len(missing) == 0 {
-		return []Check{{Name: "completions", Status: OK, Detail: shell + " completions are set up"}}
+		return []Check{{Name: "completions", Status: OK, Detail: primary + " completions found for " + strings.Join(found, ", ")}}
+	}
+	fixes := make([]string, len(missing))
+	for i, t := range missing {
+		fixes[i] = fmt.Sprintf("source <(%s completion %s)", t, primary)
 	}
 	return []Check{{
-		Name: "completions", Status: WARN, Detail: "no completion for some tools in " + rcFile(d),
-		Fix: "add to " + rcFile(d) + ": " + strings.Join(missing, "; "),
+		Name: "completions", Status: WARN,
+		Detail: "could not find completions for " + strings.Join(missing, ", ") + " in your " + primary + " setup",
+		Fix:    "add to " + tildeHome(d, setups[0].rc) + ": " + strings.Join(fixes, "; "),
 	}}
 }
 

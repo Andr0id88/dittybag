@@ -274,7 +274,7 @@ Unticking something that is installed removes it on apply, after a review that l
 │                                                                                 │ status    WARN                     │
 │  NEEDS ATTENTION 3 ──────────────────────────────────────────────────────────── │ detail                             │
 │ ▌!   shadowed        WARN                shadowed by /home/you/bin/kubectl      │   shadowed by                      │
-│  !   completions     WARN                no completion for some tools in ~/.ba… │   /home/you/bin/kubectl            │
+│  !   completions     WARN                could not find completions for helm, … │   /home/you/bin/kubectl            │
 │  ?   kube-skew       UNREACHABLE         kubectl: exit status 1: The connectio… │ fix       run kgear takeover       │
 │                                                                                 │                                    │
 │  PASSING 6 ──────────────────────────────────────────────────────────────────── │ enter shows how to remove the old  │
@@ -427,15 +427,15 @@ OK           path-krew      krew not used
 WARN         shadowed       shadowed by /home/you/bin/kubectl
   fix: run kgear takeover
 OK           old-versioned  no stray versioned binaries
-WARN         completions    no completion for some tools in ~/.bashrc
-  fix: add to ~/.bashrc: source <(kubectl completion bash); source <(helm completion bash); source <(talosctl completion bash); source <(k9s completion bash); source <(stern completion bash)
+WARN         completions    could not find completions for helm, k9s, kubectl, stern, talosctl in your bash setup
+  fix: add to ~/.bashrc: source <(helm completion bash); source <(k9s completion bash); source <(kubectl completion bash); source <(stern completion bash); source <(talosctl completion bash)
 OK           cron           crontab runs /home/you/.local/bin/kgear
 OK           last-sync      last sync 2026-11-30 19:27
 OK           unmanaged      no unmanaged files in the way
 UNREACHABLE  kube-skew      kubectl: exit status 1: The connection to the server localhost:8080 was refused - did you specify the right host or port?
 ```
 
-The checks: the bin dir and `~/.krew/bin` on PATH, managed binaries shadowed by others earlier on PATH, leftover versioned binaries kgear does not manage, shell completions (bash and zsh), the cron line and whether its binary still exists, the last sync result and age, unmanaged files in the way, and version skew against the current kube context and Talos cluster. The only commands it runs against a cluster are `kubectl version` and `talosctl version`. Exit code 1 when a check fails; warnings and unreachable checks exit 0.
+The checks: the bin dir and `~/.krew/bin` on PATH, managed binaries shadowed by others earlier on PATH, leftover versioned binaries kgear does not manage, shell completions (bash and zsh: the startup files and the files they source, `fpath` directories, oh-my-zsh, antigen, zinit and zplug plugins, and bash-completion directories; the login shell is checked even where `$SHELL` names another), the cron line and whether its binary still exists, the last sync result and age, unmanaged files in the way, and version skew against the current kube context and Talos cluster. The only commands it runs against a cluster are `kubectl version` and `talosctl version`. Exit code 1 when a check fails; warnings and unreachable checks exit 0.
 
 ## Moving off system copies
 

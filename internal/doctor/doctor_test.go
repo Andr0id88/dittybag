@@ -63,6 +63,8 @@ func newEnv(t *testing.T, tools ...string) *env {
 		Cron:    func() (string, error) { return "", nil },
 		Summary: func() (*apply.Summary, error) { return &apply.Summary{At: now}, nil },
 		Now:     func() time.Time { return now },
+		// An empty system: no /etc/passwd entry, no packaged completions.
+		SystemRoot: filepath.Join(h, "root"), GOOS: "linux",
 	}
 	return e
 }
