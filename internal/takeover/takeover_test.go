@@ -274,7 +274,7 @@ func TestUnknownOwnerGetsOnlyCommentedCommands(t *testing.T) {
 	got := f.render()
 	for _, want := range []string{
 		"# 1. Could not tell who installed these; check before removing:\n",
-		"# sudo rm " + p + "\n",
+		"# sudo rm " + p + "   (owner check: probe failed)\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q:\n%s", want, got)
@@ -317,7 +317,16 @@ func TestRpmOstreeNeedsReboot(t *testing.T) {
 	f.env.Owner = owners{p: {Remove: RpmOstreeRemove, Package: "k9s"}}.probe
 	f.path(usr, f.env.Bin)
 	got := f.render()
-	if !strings.Contains(got, "rpm-ostree override remove k9s\n") || !strings.Contains(got, "reboot") || strings.Contains(got, "dnf") {
+	for _, want := range []string{
+		"rpm-ostree uninstall k9s\n",
+		"# if a package is part of the base image, use: rpm-ostree override remove k9s\n",
+		"reboot",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "dnf") {
 		t.Fatalf("got:\n%s", got)
 	}
 }
@@ -347,7 +356,7 @@ func TestCopiesAfterBinDirAreOptional(t *testing.T) {
 	for _, want := range []string{
 		". Optional: older copies that no longer shadow dittybag (only needed if nothing else uses them)\n",
 		"sudo dnf remove k9s\n",
-		"# sudo rm " + unknown + "\n",
+		"# sudo rm " + unknown + "   (owner check: probe failed)\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q:\n%s", want, got)
@@ -675,5 +684,32 @@ func TestUnknownOwnerCopyKeepsPathStep(t *testing.T) {
 		if plan.PathStep == nil || !strings.Contains(got, "Put "+f.env.Bin+" first on PATH\n") || !strings.Contains(got, want) {
 			t.Fatalf("unknown owner: missing PATH step %q:\n%s", want, got)
 		}
+	}
+}
+
+func TestIntroWhenEveryShadowingOwnerIsUnknown(t *testing.T) {
+	f := newFixture(t)
+	f.managed("kubectl", "1.34.2")
+	usr := f.dir("usr/bin")
+	p := f.exe(filepath.Join(usr, "kubectl"))
+	f.env.Owner = owners{p: {Package: "ERR"}}.probe
+	f.path(usr, f.env.Bin)
+	got := f.render()
+	if !strings.HasPrefix(got, "# dittybag manages these now, but could not tell who installed the old copies:\n") {
+		t.Fatalf("intro:\n%s", got)
+	}
+	if strings.Contains(got, "remove the old copies") || strings.Contains(got, "Afterwards") {
+		t.Fatalf("promises a removal it does not print:\n%s", got)
+	}
+}
+
+func TestControlCharacterReasonIsGiven(t *testing.T) {
+	f := newFixture(t)
+	f.managed("kubectl", "1.34.2")
+	evil := f.dir("a\tb")
+	f.exe(filepath.Join(evil, "kubectl"))
+	f.path(evil, f.env.Bin)
+	if got := f.render(); !strings.Contains(got, "(owner check: path has control characters)\n") {
+		t.Fatalf("got:\n%s", got)
 	}
 }

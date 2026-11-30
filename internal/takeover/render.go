@@ -63,8 +63,10 @@ func Render(p Plan) string {
 
 	var b strings.Builder
 	switch {
-	case p.Shadowing() > 0:
+	case p.Removable() > 0:
 		b.WriteString("# dittybag manages these now; remove the old copies so they stop shadowing it.\n")
+	case p.Shadowing() > 0:
+		b.WriteString("# dittybag manages these now, but could not tell who installed the old copies:\n")
 	case len(p.Copies) > 0:
 		b.WriteString("# dittybag manages these now; older copies are left over.\n")
 	case p.PathStep != nil:
@@ -79,7 +81,7 @@ func Render(p Plan) string {
 			b.WriteString(strings.TrimSuffix(l, "\n") + "\n")
 		}
 	}
-	if p.Shadowing() > 0 {
+	if p.Removable() > 0 {
 		b.WriteString("\n# Afterwards, `dittybag doctor` should show no shadowed binaries.\n")
 	}
 	return b.String()
@@ -117,7 +119,13 @@ func (p Plan) commentedLines(copies []Copy) []string {
 		if p.own(c.Path) {
 			cmd = "rm"
 		}
-		out = append(out, "# "+cmd+" "+safeQuote(c.Path))
+		line := "# " + cmd + " " + safeQuote(c.Path)
+		if c.Reason != "" {
+			line += "   (owner check: " + safe(c.Reason) + ")"
+		} else if hasControl(c.Path) {
+			line += "   (owner check: path has control characters)"
+		}
+		out = append(out, line)
 	}
 	return out
 }
@@ -169,7 +177,9 @@ func packageLines(copies []Copy) []string {
 			}
 		}
 		if cmd == RpmOstreeRemove {
-			out = append(out, "# rpm-ostree applies this to a new deployment: reboot afterwards")
+			out = append(out,
+				"# if a package is part of the base image, use: rpm-ostree override remove "+strings.Join(quoteAll(names), " "),
+				"# rpm-ostree applies this to a new deployment: reboot afterwards")
 		}
 		out = append(out, wrapCommand(cmd, quoteAll(names)))
 	}

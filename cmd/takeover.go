@@ -46,7 +46,8 @@ func runTakeover(ctx context.Context, d *Deps, getenv func(string) string, stdou
 		return exitConfig
 	}
 	env := takeoverEnv(d, getenv)
-	env.Owner = takeover.SystemOwner(d.runner(), d.ostree(), d.lookPath())
+	sys := takeover.System{GOOS: runtime.GOOS, Home: d.Paths.Home, Ostree: d.ostree()}
+	env.Owner = takeover.SystemOwner(d.runner(), sys, d.lookPath())
 	p, err := takeover.Build(ctx, env)
 	if err != nil {
 		fmt.Fprintln(stderr, "dittybag:", err)

@@ -19,8 +19,49 @@ import (
 var ProbeTimeout = 5 * time.Second
 
 // RpmOstreeRemove removes a layered package on an rpm-ostree system
-// (Fedora Atomic, CoreOS), where dnf cannot.
-const RpmOstreeRemove = "rpm-ostree override remove"
+// (Fedora Atomic, CoreOS), where dnf cannot. A package from the base image
+// needs `rpm-ostree override remove` instead; the output says so.
+const RpmOstreeRemove = "rpm-ostree uninstall"
+
+// System describes the machine the owner probe runs on.
+type System struct {
+	GOOS string
+	Home string
+	// Ostree is set on rpm-ostree systems (/run/ostree-booted exists).
+	Ostree bool
+}
+
+// errNoManager is the owner check's answer on Linux when no supported
+// package manager could be asked about a system path.
+var errNoManager = errors.New("no rpm or dpkg to ask")
+
+// managedElsewhere names paths no supported package manager can answer
+// for: snap aliases and the Nix store.
+func managedElsewhere(path string) error {
+	paths := []string{filepath.Clean(path)}
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		paths = append(paths, r)
+	}
+	for _, p := range paths {
+		switch {
+		case strings.HasPrefix(p, "/snap/"):
+			return errors.New("installed by snap")
+		case strings.HasPrefix(p, "/nix/store/"):
+			return errors.New("in the Nix store")
+		}
+	}
+	return nil
+}
+
+// usersOwn reports whether path is where a user installs by hand: $HOME
+// or /usr/local.
+func (s System) usersOwn(path string) bool {
+	path = filepath.Clean(path)
+	if s.Home != "" && strings.HasPrefix(path, filepath.Clean(s.Home)+string(filepath.Separator)) {
+		return true
+	}
+	return strings.HasPrefix(path, "/usr/local/")
+}
 
 // Markers of a definite "no package owns this file".
 const (
@@ -36,14 +77,18 @@ var packageName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+@-]*$`)
 // (for paths under its prefix), rpm, dpkg. Only tools look finds are run,
 // always through r, each bounded by ProbeTimeout. A file is unowned only
 // when every present manager says so explicitly; a failed query, several
-// owners or unexpected output is an error (unknown owner). ostree selects
-// rpm-ostree's removal command for rpm packages.
-func SystemOwner(r runner.Runner, ostree bool, look func(string) (string, error)) OwnerFunc {
+// owners or unexpected output is an error (unknown owner). Snap and Nix
+// paths are always unknown. On Linux without rpm or dpkg, only files under
+// $HOME or /usr/local count as unowned.
+func SystemOwner(r runner.Runner, sys System, look func(string) (string, error)) OwnerFunc {
 	has := func(name string) bool { _, err := look(name); return err == nil }
 	var brewOnce sync.Once
 	var brewPrefix string
 	var brewErr error
 	return func(ctx context.Context, path string) (Owner, error) {
+		if err := managedElsewhere(path); err != nil {
+			return Owner{}, err
+		}
 		var brewUnknown error
 		if has("brew") {
 			brewOnce.Do(func() { brewPrefix, brewErr = queryBrewPrefix(ctx, r) })
@@ -53,13 +98,16 @@ func SystemOwner(r runner.Runner, ostree bool, look func(string) (string, error)
 				return o, err
 			}
 		}
+		asked := false
 		if has("rpm") {
-			o, ok, err := rpmOwner(ctx, r, path, ostree, has("dnf"))
+			asked = true
+			o, ok, err := rpmOwner(ctx, r, path, sys.Ostree, has("dnf"))
 			if ok || err != nil {
 				return o, err
 			}
 		}
 		if has("dpkg") {
+			asked = true
 			o, ok, err := dpkgOwner(ctx, r, path)
 			if ok || err != nil {
 				return o, err
@@ -67,6 +115,9 @@ func SystemOwner(r runner.Runner, ostree bool, look func(string) (string, error)
 		}
 		if brewUnknown != nil {
 			return Owner{}, fmt.Errorf("brew --prefix: %w", brewUnknown)
+		}
+		if sys.GOOS == "linux" && !asked && !sys.usersOwn(path) {
+			return Owner{}, errNoManager
 		}
 		return Owner{}, nil
 	}

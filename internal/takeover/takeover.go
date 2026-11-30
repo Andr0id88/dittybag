@@ -61,8 +61,9 @@ type Copy struct {
 	// the same name. Other copies only need removing if nothing uses them.
 	Shadowing bool
 	Owner     Owner
-	// Unknown is set when the owner could not be determined.
+	// Unknown is set when the owner could not be determined; Reason says why.
 	Unknown bool
+	Reason  string
 }
 
 // ReadError is a PATH directory that could not be listed.
@@ -106,6 +107,27 @@ type Plan struct {
 // Empty reports whether there is nothing to do or report.
 func (p Plan) Empty() bool {
 	return len(p.Copies) == 0 && p.PathStep == nil && len(p.Unreadable) == 0
+}
+
+// Removable counts the shadowing copies the plan prints a live command for.
+func (p Plan) Removable() int {
+	n := 0
+	for _, c := range p.Copies {
+		if c.Shadowing && !c.Unknown && !hasControl(c.Path) {
+			n++
+		}
+	}
+	return n
+}
+
+// shortReason is the first line of err, at most 60 characters.
+func shortReason(err error) string {
+	s, _, _ := strings.Cut(err.Error(), "\n")
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > 60 {
+		s = string(r[:57]) + "..."
+	}
+	return s
 }
 
 // Shadowing counts the copies that win over dittybag's links today.
@@ -183,7 +205,7 @@ func Build(ctx context.Context, env Env) (Plan, error) {
 	for i := range p.Copies {
 		c := &p.Copies[i]
 		if hasControl(c.Path) {
-			c.Unknown = true
+			c.Unknown, c.Reason = true, "path has control characters"
 			continue
 		}
 		if env.Owner == nil {
@@ -191,7 +213,7 @@ func Build(ctx context.Context, env Env) (Plan, error) {
 		}
 		o, err := env.Owner(ctx, c.Path)
 		if err != nil {
-			c.Unknown = true
+			c.Unknown, c.Reason = true, shortReason(err)
 			continue
 		}
 		c.Owner = o
