@@ -284,6 +284,8 @@ type Model struct {
 	sty           styles
 	theme         string // the theme's name
 	dark          bool   // the terminal's background is dark
+	// welcomeShown is set when this session opened on the welcome card.
+	welcomeShown bool
 	// themeSaving is set while a theme save runs; T meanwhile only switches
 	// and the save that ends starts one more for the theme then current,
 	// so saves never overlap and the file ends on the last choice.
@@ -331,7 +333,7 @@ func New(d Deps) Model {
 		// The welcome first (once), then the CLIs tab to review what is ticked.
 		m.tab = tabCLIs
 		if !d.WelcomeSeen {
-			m.mode = modeWelcome
+			m.mode, m.welcomeShown = modeWelcome, true
 		}
 	}
 	if d.Takeover == nil {
@@ -351,6 +353,10 @@ func New(d Deps) Model {
 	m, m.startDoctor = m.runDoctor(false)
 	return m
 }
+
+// WelcomeShown reports whether the session opened on the welcome card,
+// however it was left (a key, q or ctrl+c): it is not shown again.
+func (m Model) WelcomeShown() bool { return m.welcomeShown }
 
 // Saved is the selection on disk as the session ends: what exit messages
 // should judge.

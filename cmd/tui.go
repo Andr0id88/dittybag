@@ -90,6 +90,9 @@ func runTUI(cmd *cobra.Command, v BuildInfo) error {
 		fmt.Fprintln(stderr, "kgear:", err)
 		return exitError{exitFailed}
 	}
+	// Recorded here as well, from the final model: q or ctrl+c on the
+	// welcome ends the program before a save off the UI loop could run.
+	recordWelcome(final, d.Paths.UIFile())
 	// The alt screen is closed now: a line printed here stays visible.
 	if fm, ok := final.(tui.Model); ok && err == nil {
 		printExitHint(cmd.OutOrStdout(), d, fm.Saved(), os.Getenv)
@@ -119,6 +122,8 @@ func withUI(td tui.Deps, ui uiPrefs, uiFile string) tui.Deps {
 // keeping the rest of the file. An unreadable file is left alone.
 func saveWelcomeSeen(path string) func() error {
 	return func() error {
+		uiFileMu.Lock()
+		defer uiFileMu.Unlock()
 		p, err := uiprefs.Load(path)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return errors.New("ui.yaml is unreadable, so it was left as it is")
@@ -128,6 +133,14 @@ func saveWelcomeSeen(path string) func() error {
 		}
 		p.WelcomeSeen = true
 		return uiprefs.Save(path, p)
+	}
+}
+
+// recordWelcome stores welcomeSeen when the session showed the welcome.
+// A failure is ignored: the welcome then shows once more.
+func recordWelcome(final tea.Model, uiFile string) {
+	if fm, ok := final.(tui.Model); ok && fm.WelcomeShown() {
+		_ = saveWelcomeSeen(uiFile)()
 	}
 }
 
@@ -197,11 +210,17 @@ func uiSettings(path, themeFlag string, noMouse bool, getenv func(string) string
 	return out, nil
 }
 
+// uiFileMu serialises the read-modify-write saves of ui.yaml: the theme
+// and the welcome are saved off the UI loop and may overlap.
+var uiFileMu sync.Mutex
+
 // saveTheme stores the theme T picks in ui.yaml, keeping the rest of the
 // file. A file that cannot be read is left alone: the theme then lasts
 // for the session only.
 func saveTheme(path string) func(string) error {
 	return func(name string) error {
+		uiFileMu.Lock()
+		defer uiFileMu.Unlock()
 		p, err := uiprefs.Load(path)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return errors.New("ui.yaml is unreadable, so it was left as it is")

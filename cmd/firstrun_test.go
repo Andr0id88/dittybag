@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/Andr0id88/kgear/internal/tui"
 )
 
@@ -79,5 +81,50 @@ func TestExitHintNothingSaved(t *testing.T) {
 		"Old copies still shadow managed tools: run kgear takeover\n"
 	if b.String() != want {
 		t.Fatalf("hint %q", b.String())
+	}
+}
+
+// Leaving through q or ctrl+c on the welcome records it too, from the
+// final model after the program ended.
+func TestQuitFromWelcomeRecordsIt(t *testing.T) {
+	d := testDeps(t, k9sLatest, &fakeSrc{})
+	getenv := func(string) string { return "" }
+	path := d.Paths.UIFile()
+	ui, _ := uiSettings(path, "", false, getenv)
+	m := tui.New(withUI(tuiDepsEnv(context.Background(), d, true, nil, getenv), ui, path))
+	final, _ := m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
+	recordWelcome(final, path)
+	if ui, _ := uiSettings(path, "", false, getenv); !ui.welcomeSeen {
+		t.Fatal("quitting from the welcome did not record it")
+	}
+	// A start without the welcome writes nothing.
+	other := filepath.Join(t.TempDir(), "ui.yaml")
+	d2 := testDeps(t, k9sLatest, &fakeSrc{})
+	recordWelcome(tui.New(tuiDepsEnv(context.Background(), d2, false, nil, getenv)), other)
+	if _, err := os.Stat(other); err == nil {
+		t.Fatal("ui.yaml written without a welcome")
+	}
+}
+
+// Theme and welcome saves run off the UI loop at the same time; neither
+// may lose the other's write.
+func TestUIFileSavesSerialised(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ui.yaml")
+	getenv := func(string) string { return "" }
+	for i := range 100 {
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 2)
+		go func() { done <- saveTheme(path)("mono") }()
+		go func() { done <- saveWelcomeSeen(path)() }()
+		for range 2 {
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if ui, err := uiSettings(path, "", false, getenv); err != nil || ui.theme != "mono" || !ui.welcomeSeen {
+			t.Fatalf("round %d: lost a write: %+v %v", i, ui, err)
+		}
 	}
 }
