@@ -364,20 +364,24 @@ func completions(_ context.Context, d Deps) []Check {
 	if len(tools) == 0 {
 		return []Check{{Name: "completions", Status: OK, Detail: primary + ": no configured tool needs completions"}}
 	}
-	setups := make([]shellSetup, len(shells))
+	var setups []shellSetup
 	for i, sh := range shells {
 		su, err := readSetup(d, sh)
-		if err != nil {
+		switch {
+		case err != nil && i == 0:
 			return []Check{{Name: "completions", Status: UNREACHABLE, Detail: err.Error()}}
+		case err != nil:
+			continue // a second shell's files only add; the first was read
 		}
-		setups[i] = su
+		setups = append(setups, su)
 	}
 	var found, missing []string
+	foundIn := map[string]bool{}
 	for _, t := range tools {
 		ok := false
 		for _, su := range setups {
 			if su.has(t) {
-				ok = true
+				ok, foundIn[su.shell] = true, true
 				break
 			}
 		}
@@ -388,7 +392,13 @@ func completions(_ context.Context, d Deps) []Check {
 		}
 	}
 	if len(missing) == 0 {
-		return []Check{{Name: "completions", Status: OK, Detail: primary + " completions found for " + strings.Join(found, ", ")}}
+		var in []string
+		for _, sh := range shells {
+			if foundIn[sh] {
+				in = append(in, sh)
+			}
+		}
+		return []Check{{Name: "completions", Status: OK, Detail: strings.Join(in, " and ") + " completions found for " + strings.Join(found, ", ")}}
 	}
 	fixes := make([]string, len(missing))
 	for i, t := range missing {

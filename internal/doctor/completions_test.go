@@ -45,7 +45,20 @@ func TestCompletionsRealZshLayout(t *testing.T) {
 
 func TestCompletionsMissingNamesRealRc(t *testing.T) {
 	e := newEnv(t, "kubectl", "k9s", "stern")
-	realZsh(e)
+	zdot := realZsh(e)
+	// $ZDOTDIR/.zshrc is itself a link into a dotfiles repo: the fix names
+	// the file zsh reads, not where the link points.
+	rc := filepath.Join(zdot, ".zshrc")
+	target := filepath.Join(e.home, "dotfiles", "zshrc")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(rc, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, rc); err != nil {
+		t.Fatal(err)
+	}
 	c := e.check("completions")
 	want(t, c, WARN)
 	if c.Detail != "could not find completions for k9s, stern in your zsh setup" {
@@ -148,4 +161,51 @@ func TestCompletionsUnreadableRc(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(t, e.check("completions"), UNREACHABLE)
+}
+
+// Not in /etc/passwd (SSSD, LDAP) and $SHELL says bash: a zsh setup on
+// disk is read too, so its completions are not reported missing.
+func TestCompletionsZshSetupWithoutPasswdEntry(t *testing.T) {
+	e := newEnv(t, "kubectl", "talosctl")
+	realZsh(e)
+	e.vars["SHELL"] = "/bin/bash"
+	e.vars["USER"] = "ldapuser"
+	e.write(filepath.Join(e.home, ".bashrc"), "source <(kubectl completion bash)\n", 0o644)
+	c := e.check("completions")
+	want(t, c, OK)
+	if c.Detail != "bash and zsh completions found for kubectl, talosctl" {
+		t.Fatalf("detail %q", c.Detail)
+	}
+}
+
+// A secondary shell whose files cannot be read is skipped when the
+// primary shell's were read.
+func TestCompletionsSecondaryUnreadable(t *testing.T) {
+	e := newEnv(t, "kubectl")
+	e.vars["SHELL"] = "/bin/bash"
+	e.vars["USER"] = "ada"
+	e.write(filepath.Join(e.d.SystemRoot, "etc", "passwd"), "ada:x:1000:1000::"+e.home+":/bin/zsh\n", 0o644)
+	e.write(filepath.Join(e.home, ".zshrc"), "source <(kubectl completion zsh)\n", 0o644)
+	if err := os.MkdirAll(filepath.Join(e.home, ".bashrc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := e.check("completions")
+	want(t, c, OK)
+	if c.Detail != "zsh completions found for kubectl" {
+		t.Fatalf("detail %q", c.Detail)
+	}
+}
+
+// The error names the file once.
+func TestCompletionsErrorNamesPathOnce(t *testing.T) {
+	e := newEnv(t, "kubectl")
+	rc := filepath.Join(e.home, ".zshrc")
+	if err := os.MkdirAll(rc, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := e.check("completions")
+	want(t, c, UNREACHABLE)
+	if n := strings.Count(c.Detail, rc); n != 1 {
+		t.Fatalf("path %d times in %q", n, c.Detail)
+	}
 }

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -50,7 +49,34 @@ func checkedShells(d Deps) []string {
 	if len(out) == 0 && goos == "darwin" {
 		out = append(out, "zsh")
 	}
+	// No passwd entry (SSSD, LDAP) can hide a zsh login: a zsh setup on
+	// disk is read as well. Reading more only removes false warnings.
+	if len(out) > 0 && !slices.Contains(out, "zsh") && hasZshrc(d) {
+		out = append(out, "zsh")
+	}
 	return out
+}
+
+// zdotdir is ZDOTDIR from the environment, else a literal one set in
+// ~/.zshenv, else "".
+func zdotdir(d Deps) string {
+	if z := d.Getenv("ZDOTDIR"); z != "" {
+		return z
+	}
+	return zdotdirFrom(filepath.Join(d.P.Home, ".zshenv"), d.P.Home)
+}
+
+// hasZshrc reports whether $ZDOTDIR/.zshrc or ~/.zshrc exists.
+func hasZshrc(d Deps) bool {
+	for _, dir := range []string{zdotdir(d), d.P.Home} {
+		if dir == "" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".zshrc")); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // loginShell is the base name of the user's login shell from /etc/passwd
@@ -119,10 +145,7 @@ func readSetup(d Deps, shell string) (shellSetup, error) {
 	switch shell {
 	case "zsh":
 		su.prefix = "_"
-		zdot := d.Getenv("ZDOTDIR")
-		if zdot == "" {
-			zdot = zdotdirFrom(filepath.Join(home, ".zshenv"), home)
-		}
+		zdot := zdotdir(d)
 		files = []string{filepath.Join(home, ".zshenv")}
 		if zdot != "" {
 			files = append(files, filepath.Join(zdot, ".zshenv"), filepath.Join(zdot, ".zshrc"))
@@ -147,9 +170,8 @@ func readSetup(d Deps, shell string) (shellSetup, error) {
 			systemPath(d, "/usr/share/bash-completion/completions"),
 		}
 	}
-	if real, err := filepath.EvalSymlinks(su.rc); err == nil {
-		su.rc = real
-	}
+	// su.rc stays the path zsh or bash reads, links unresolved: a fix
+	// names that file, not a dotfiles repo it may point into.
 	seen := map[string]bool{}
 	read := func(p string) ([]string, error) {
 		real, err := filepath.EvalSymlinks(p)
@@ -157,7 +179,7 @@ func readSetup(d Deps, shell string) (shellSetup, error) {
 			return nil, nil
 		}
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", p, err)
+			return nil, err // the error names the path
 		}
 		if seen[real] {
 			return nil, nil
@@ -165,7 +187,7 @@ func readSetup(d Deps, shell string) (shellSetup, error) {
 		seen[real] = true
 		b, err := os.ReadFile(real)
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", p, err)
+			return nil, err // the error names the path
 		}
 		return codeLines(b), nil
 	}
