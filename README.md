@@ -196,15 +196,20 @@ $ dittybag takeover
 
 # 1. Manual installs
 sudo rm /usr/local/bin/helm /usr/local/bin/kubectl /usr/local/bin/talosctl \
-        /usr/local/bin/talosctl-1-12-1 /usr/local/bin/talosctl-1-12-2
+        /usr/local/bin/talosctl-1-12-2
 
 # 2. Package-managed copies
+# k9s: /usr/bin/k9s
+# yq: /usr/bin/yq
 sudo dnf remove k9s yq
+
+# 3. Optional: older copies that no longer shadow dittybag (only needed if nothing else uses them)
+sudo rm /usr/local/bin/talosctl-1-12-1
 
 # Afterwards, `dittybag doctor` should show no shadowed binaries.
 ```
 
-Only tools with an installed managed version are listed, so nothing is suggested for removal before its replacement is in place. Owners are found with `rpm -qf`, `dpkg -S` or the Homebrew prefix (`brew uninstall`, no sudo); files no package owns get `rm`, with `sudo` only when you cannot write to their directory. When the bin dir would still lose on PATH afterwards, a last step adds the PATH line for your shell. After an apply, the TUI says when old copies are left. Exit codes: 0 printed or nothing to do, 1 a read failed, 2 config missing or invalid.
+Only tools whose managed link works are listed, so nothing is suggested for removal before its replacement is in place. Owners are found with `rpm -qf`, `dpkg -S` or the Homebrew prefix (`brew uninstall`, no sudo; `rpm-ostree override remove` on rpm-ostree systems); each package line says which files it owns and warns when the package holds more than the tool. Files no package owns get `rm`, with `sudo` only when you cannot write to their directory. When the owner cannot be determined, the commands are printed commented out for you to check. Copies later on PATH than dittybag's bin dir no longer shadow anything and are listed as optional. When the bin dir would still lose on PATH afterwards, a last step adds the PATH line for your shell. After an apply, the TUI says when old copies still shadow managed tools. Exit codes: 0 printed or nothing to do, 1 a directory on PATH could not be read (the rest is still printed), 2 config missing or invalid.
 
 ### `dittybag cleanup`
 
