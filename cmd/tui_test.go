@@ -549,8 +549,22 @@ func TestSaveTheme(t *testing.T) {
 	if data, _ := os.ReadFile(path); string(data) != "theme: [" {
 		t.Fatalf("broken file changed: %q", data)
 	}
-	// Never config.yaml.
-	if filepath.Base(path) == "config.yaml" {
-		t.Fatal("ui prefs in config.yaml")
+	// config.yaml beside it is never touched.
+	cfg := filepath.Join(filepath.Dir(path), "config.yaml")
+	body := []byte("version: 1\nclis:\n  kubectl: {track: latest}\n")
+	if err := os.WriteFile(cfg, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("theme: mono\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveTheme(path)("terminal"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(cfg); !bytes.Equal(got, body) {
+		t.Fatalf("config.yaml changed:\n%s", got)
+	}
+	if got, _ := os.ReadFile(path); !strings.Contains(string(got), "theme: terminal") {
+		t.Fatalf("ui.yaml: %s", got)
 	}
 }

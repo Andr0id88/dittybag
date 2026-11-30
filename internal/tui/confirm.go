@@ -536,12 +536,22 @@ func (m Model) resultLines() []string {
 		out = append(out, m.headline(s.headErr, "✗", "Apply failed; your selection is saved"))
 		out = append(out, m.note(s.err, oneLine(r.err.Error()))...)
 	default:
-		sum := fmt.Sprintf("Done: %s, %d failed", plural(len(r.res.Done), "change", "changes"), len(r.res.Failed))
+		verb := "Done"
+		if r.cancelled {
+			verb = "Stopped"
+		}
 		if !r.started.IsZero() {
-			sum = "Done in " + fmtDuration(r.ended.Sub(r.started)) + sum[len("Done"):]
+			verb += " in " + fmtDuration(r.ended.Sub(r.started))
+		}
+		sum := fmt.Sprintf("%s: %s, %d failed", verb, plural(len(r.res.Done), "change", "changes"), len(r.res.Failed))
+		if n := len(r.notRun()); n > 0 {
+			sum += fmt.Sprintf(", %d not run", n)
 		}
 		st, g := s.headOK, "✓"
-		if len(r.res.Failed) > 0 || len(r.plan.Errors) > 0 {
+		switch r.outcome() {
+		case toneErr:
+			st, g = s.headErr, "✗"
+		case toneWarn:
 			st, g = s.headWarn, "!"
 		}
 		out = append(out, m.headline(st, g, sum))
@@ -588,6 +598,21 @@ func (m Model) resultLines() []string {
 // the colour.
 func (m Model) headline(st lipgloss.Style, glyph, text string) string {
 	return "  " + st.Render(" "+glyph+" "+truncate(text, max(1, m.inner().w-8))+" ")
+}
+
+// outcome is how a run that got to apply ended, for the result banner and
+// the header alike: an error when nothing was done and something failed, a
+// warning when anything failed, did not run or was cancelled (or the plan
+// had items it could not apply), else ok.
+func (r run) outcome() tone {
+	failed, done := len(r.res.Failed), len(r.res.Done)
+	switch {
+	case failed > 0 && done == 0:
+		return toneErr
+	case failed > 0 || r.cancelled || len(r.notRun()) > 0 || len(r.plan.Errors) > 0:
+		return toneWarn
+	}
+	return toneOK
 }
 
 // text is the result screen's one line about takeover, "" when there is

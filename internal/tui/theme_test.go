@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/Andr0id88/dittybag/internal/apply"
 	"github.com/Andr0id88/dittybag/internal/config"
 	"github.com/Andr0id88/dittybag/internal/plan"
 	"github.com/Andr0id88/dittybag/internal/version"
@@ -318,6 +320,25 @@ func TestMouseGlyphColumn(t *testing.T) {
 			t.Fatalf("%v: marker click did not untick", size)
 		}
 	}
+	// Below a section gap the rows are still where they are drawn: k9s
+	// (ON THIS SYSTEM) and argocd (AVAILABLE) follow blank lines.
+	for _, size := range [][2]int{{120, 30}, {330, 80}} {
+		m := resize(t, newTestModel(t, d, st), size[0], size[1])
+		if !m.entries(m.visibleRows())[3].gap && !m.entries(m.visibleRows())[4].gap {
+			t.Fatalf("%v: no section gap to test across", size)
+		}
+		for _, name := range []string{"k9s", "argocd"} {
+			x, y := screenPos(t, m, name)
+			m = update(t, m, click(x+1, y)) // the name selects
+			if r, _ := m.currentRow(); r.name != name || r.ticked {
+				t.Fatalf("%v: click on %s selected %s ticked %v", size, name, r.name, r.ticked)
+			}
+			m = update(t, m, click(x-2, y)) // the marker ticks
+			if r, _ := m.currentRow(); r.name != name || !r.ticked {
+				t.Fatalf("%v: marker click on %s: %s ticked %v", size, name, r.name, r.ticked)
+			}
+		}
+	}
 }
 
 // The details pane lists the versions: active ●, installed ○, then the
@@ -390,5 +411,167 @@ func TestEmptyStates(t *testing.T) {
 	lead := len(l) - len(strings.TrimLeft(l, "│ "))
 	if lead < 10 || i < 8 {
 		t.Fatalf("empty state not centred (%d, line %d):\n%s", lead, i, v)
+	}
+}
+
+// resultModel runs the result screen of a plan of several actions with
+// the given outcome: done and failed by action index, the rest not run.
+func resultModel(t *testing.T, done, failed []int, cancelled bool) Model {
+	t.Helper()
+	d, st := kubectlInstalled(t)
+	m := press(t, moveTo(t, newTestModel(t, d, st), "kubectl"), "space", "s", "y")
+	acts := m.run.plan.Actions
+	if len(acts) < 3 {
+		t.Fatalf("plan too small: %v", acts)
+	}
+	var res apply.Result
+	for _, i := range done {
+		res.Done = append(res.Done, acts[i])
+	}
+	for _, i := range failed {
+		res.Failed = append(res.Failed, apply.Failure{Action: acts[i], Err: errors.New("boom")})
+	}
+	m.run.cancelled = cancelled
+	return update(t, m, applyDoneMsg{res: res})
+}
+
+// The result banner and the header agree, and never claim success that did
+// not happen: all done is ok, a cancel or a step not run is a warning,
+// some failed is a warning, nothing done and something failed is an error.
+func TestResultOutcome(t *testing.T) {
+	all := func(m Model) []int {
+		var out []int
+		for i := range m.run.plan.Actions {
+			out = append(out, i)
+		}
+		return out
+	}
+	base := resultModel(t, nil, nil, false)
+	n := len(base.run.plan.Actions)
+	for _, c := range []struct {
+		name             string
+		done, failed     []int
+		cancelled        bool
+		style            func(styles) lipgloss.Style
+		glyph, text      string
+		header, noHeader string
+	}{
+		{"all done", all(base), nil, false, func(s styles) lipgloss.Style { return s.headOK }, "✓", fmt.Sprintf("Done: %d changes, 0 failed", n), fmt.Sprintf("%d changes", n), "not run"},
+		{"cancelled", []int{0}, nil, true, func(s styles) lipgloss.Style { return s.headWarn }, "!", fmt.Sprintf("Stopped: 1 change, 0 failed, %d not run", n-1), "cancelled", "failed"},
+		{"some failed", all(base)[1:], []int{0}, false, func(s styles) lipgloss.Style { return s.headWarn }, "!", fmt.Sprintf("Done: %d changes, 1 failed", n-1), "1 failed", "not run"},
+		{"all failed", nil, all(base), false, func(s styles) lipgloss.Style { return s.headErr }, "✗", fmt.Sprintf("Done: 0 changes, %d failed", n), fmt.Sprintf("%d failed", n), "not run"},
+	} {
+		m := resultModel(t, c.done, c.failed, c.cancelled)
+		v := plain(view(m))
+		want := c.style(m.sty).Render(" " + c.glyph + " " + c.text + " ")
+		if !strings.Contains(view(m), want) {
+			t.Errorf("%s: banner %q not in\n%s", c.name, c.glyph+" "+c.text, v)
+		}
+		head := strings.Split(v, "\n")[0]
+		if !strings.Contains(head, c.header) || strings.Contains(head, c.noHeader) {
+			t.Errorf("%s: header %q, want %q and no %q", c.name, head, c.header, c.noHeader)
+		}
+	}
+}
+
+// A status has one severity: its glyph is in the tone of its text, apart
+// from neutral text, whose glyph keeps the mark's own tone.
+func TestGlyphToneFollowsText(t *testing.T) {
+	cfg := &config.Config{Version: 1, CLIs: map[string]config.Policy{
+		"kubectl": {Kind: config.TrackLatest}, // a conflict: needs attention
+		"helm":    {Kind: config.TrackLatest}, // releases not checked
+		"k9s":     {Kind: config.TrackLatest}, // will install: neutral text
+	}}
+	st := plan.State{CLIs: map[string]plan.CLIState{
+		"kubectl": {Conflicts: []string{"/usr/local/bin/kubectl"}},
+		"helm":    {},
+		"k9s":     {Available: []version.V{mustV(t, "0.50.6")}},
+	}}
+	m := newTestModel(t, Deps{Config: cfg}, st)
+	for _, c := range []struct {
+		name         string
+		glyph        string
+		text, glyph2 tone
+	}{
+		{"kubectl", "!", toneWarn, toneWarn},
+		{"helm", "·", toneDim, toneDim},
+		{"k9s", "+", toneText, toneAccent},
+	} {
+		for _, r := range m.cliRows() {
+			if r.name != c.name {
+				continue
+			}
+			g := r.statusGlyph()
+			if g.text != c.glyph || r.cells[2].tone != c.text || g.tone != c.glyph2 {
+				t.Errorf("%s: glyph %q tone %v, text tone %v; want %q %v %v", c.name, g.text, g.tone, r.cells[2].tone, c.glyph, c.glyph2, c.text)
+			}
+		}
+	}
+}
+
+// The keys block names what c copies for the row, as c does it.
+func TestDetailsCopyLabel(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	d.BinDir = "~/.local/bin"
+	m := resize(t, newTestModel(t, d, st), 150, 40)
+	if v := paneText(moveTo(t, m, "argocd")); !strings.Contains(v, "c copy name") {
+		t.Errorf("argocd (not installed) pane has no copy name:\n%s", v)
+	}
+	for _, c := range []struct{ name, what, text string }{
+		{"argocd", "name", "argocd"},
+		{"kubectl", "path", "~/.local/bin/kubectl"},
+	} {
+		r, _ := moveTo(t, m, c.name).currentRow()
+		if text, what := m.copyTarget(r); text != c.text || what != c.what || m.copyText(r) != text {
+			t.Errorf("%s: copy %q (%s), want %q (%s)", c.name, text, what, c.text, c.what)
+		}
+	}
+}
+
+// A tab whose state could not be read shows the error, not an empty-state
+// hint that would suggest there is simply nothing yet.
+func TestNoEmptyStateUnderAnError(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	st.HelmErr = errors.New("helm repo list: exit status 1")
+	st.KrewErr = errors.New("krew: exit status 1")
+	m := newTestModel(t, d, st)
+	for _, tab := range []string{"2", "3", "4"} {
+		v := plain(view(press(t, m, tab)))
+		if !strings.Contains(v, "exit status 1") || strings.Contains(v, "press  a  to add one") || strings.Contains(v, "press  r ") {
+			t.Fatalf("tab %s:\n%s", tab, v)
+		}
+	}
+}
+
+// Quick T presses never save in parallel: one save runs at a time and the
+// file ends on the last theme chosen.
+func TestThemeSavesSerialised(t *testing.T) {
+	d, st := kubectlInstalled(t)
+	var saved []string
+	d.SaveTheme = func(name string) error { saved = append(saved, name); return nil }
+	m := newTestModel(t, d, st)
+	var cmds []tea.Cmd
+	for range 3 {
+		var cmd tea.Cmd
+		m, cmd = pressCmd(t, m, "T")
+		if cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	}
+	if len(cmds) != 1 || m.theme != ThemeDittybag {
+		t.Fatalf("%d saves started at once; theme %s", len(cmds), m.theme)
+	}
+	// The first save ends; the one queued meanwhile writes the latest.
+	for len(cmds) > 0 {
+		msg := cmds[0]()
+		cmds = cmds[1:]
+		nm, next := m.Update(msg)
+		m = nm.(Model)
+		if next != nil {
+			cmds = append(cmds, next)
+		}
+	}
+	if len(saved) != 2 || saved[0] != ThemeTerminal || saved[1] != ThemeDittybag {
+		t.Fatalf("saved %v, want terminal then dittybag", saved)
 	}
 }

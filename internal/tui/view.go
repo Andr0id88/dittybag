@@ -329,9 +329,16 @@ func (m Model) runSummary() ([]summaryPart, bool) {
 	case r.err != nil:
 		return []summaryPart{{"apply failed", s.err, 9}}, true
 	}
-	parts := []summaryPart{{plural(len(r.res.Done), "change", "changes"), s.ok, 9}}
+	// The same outcome as the result banner: green only when all went.
+	parts := []summaryPart{{plural(len(r.res.Done), "change", "changes"), s.tone(r.outcome()), 9}}
 	if n := len(r.res.Failed); n > 0 {
 		parts = append(parts, summaryPart{fmt.Sprintf("%d failed", n), s.err, 9})
+	}
+	if n := len(r.notRun()); n > 0 {
+		parts = append(parts, summaryPart{fmt.Sprintf("%d not run", n), s.warn, 9})
+	}
+	if r.cancelled {
+		parts = append(parts, summaryPart{"cancelled", s.warn, 9})
 	}
 	return parts, true
 }
@@ -692,8 +699,8 @@ func (m Model) listLines(l layout) []string {
 		if q := m.filter[m.tab]; q != "" {
 			return append(out, m.sty.dim.Render(fmt.Sprintf("  nothing matches %q; esc clears the filter", q)))
 		}
-		if m.st == nil || m.mode == modeAdd {
-			return out // still looking, or the add dialog covers it
+		if m.st == nil || m.mode == modeAdd || !m.emptyHintFits() {
+			return out // still looking, the add dialog covers it, or a note says why
 		}
 		return append(out, m.emptyState(l.list.w, l.list.h-len(out))...)
 	}
@@ -726,6 +733,19 @@ var emptyHints = [numTabs]struct{ what, key, after string }{
 	tabRepos:   {"Helm chart repos you add are kept on every apply.", "a", "to add one"},
 	tabPlugins: {"Helm plugins you add are kept on every apply.", "a", "to add one"},
 	tabHealth:  {"Health checks show up here.", "r", "to run them"},
+}
+
+// emptyHintFits reports whether an empty tab may show its hint: not when
+// its state could not be read (the error note says why it is empty), and on
+// the Krew tab not under any note (krew missing, the index loading).
+func (m Model) emptyHintFits() bool {
+	switch m.tab {
+	case tabKrew:
+		return m.st.KrewErr == nil && m.krewIdxErr == nil && len(m.notes(m.tab, nil, m.inner().w)) == 0
+	case tabRepos, tabPlugins:
+		return m.st.HelmErr == nil
+	}
+	return true
 }
 
 // emptyState is a tab with no rows: two lines centred in w by h.

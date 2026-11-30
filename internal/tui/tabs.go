@@ -160,7 +160,14 @@ func (r row) statusGlyph() cell {
 		return r.glyph
 	}
 	if i := statusCell(r.key.kind); i >= 0 && i < len(r.cells) {
-		return r.cells[i].mark.glyph()
+		c := r.cells[i]
+		g := c.mark.glyph()
+		// One severity per status: the glyph takes the text's tone; neutral
+		// text ("will install") leaves the mark's own.
+		if g.text != "" && c.tone != toneText {
+			g.tone = c.tone
+		}
+		return g
 	}
 	return cell{}
 }
@@ -349,7 +356,7 @@ func (m Model) cliStatus(k itemKey, pol config.Policy, ticked bool, cs plan.CLIS
 	target, newer, ok := pol.Resolve(cs.Available, cs.Current())
 	switch {
 	case !ok && len(cs.Available) == 0:
-		return cell{text: "versions not checked, press r", tone: toneDim, mark: markAlert}
+		return cell{text: "versions not checked, press r", tone: toneDim, mark: markIdle}
 	case !ok:
 		return cell{text: "no release matches " + policyLabel(pol), tone: toneErr, mark: markAlert}
 	case !installed:

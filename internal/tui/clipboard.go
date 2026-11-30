@@ -55,10 +55,17 @@ func (m Model) rowURL(r row) string {
 // copyText is what c copies for a row: a CLI's active binary (the managed
 // link, else the system copy), a helm repo's or plugin's URL, else the name.
 func (m Model) copyText(r row) string {
+	text, _ := m.copyTarget(r)
+	return text
+}
+
+// copyTarget is what c copies for a row and what that is: "path", "URL"
+// or "name". The details pane's keys block names it from here.
+func (m Model) copyTarget(r row) (text, what string) {
 	switch r.key.kind {
 	case kindCLI:
 		if m.st == nil {
-			return r.name
+			return r.name, "name"
 		}
 		cs := m.st.CLIs[r.name]
 		dir := m.d.BinDirAbs
@@ -67,16 +74,16 @@ func (m Model) copyText(r row) string {
 		}
 		switch {
 		case cs.Active != nil && dir != "":
-			return strings.TrimRight(dir, "/") + "/" + r.name
+			return strings.TrimRight(dir, "/") + "/" + r.name, "path"
 		case cs.System != nil && cs.System.Path != "":
-			return cs.System.Path
+			return cs.System.Path, "path"
 		}
 	case kindRepo, kindPlugin:
 		if r.desc != "" {
-			return r.desc
+			return r.desc, "URL"
 		}
 	}
-	return r.name
+	return r.name, "name"
 }
 
 // copyCmd puts s on the clipboard with OSC 52. The terminal cannot confirm

@@ -220,19 +220,9 @@ func (m Model) detailKeys(r row) []keyItem {
 	if m.rowURL(r) != "" {
 		out = append(out, keyItem{"o", "open web page", false})
 	}
-	out = append(out, keyItem{"c", "copy " + copyWhat(r), false})
+	_, what := m.copyTarget(r)
+	out = append(out, keyItem{"c", "copy " + what, false})
 	return out[:min(4, len(out))]
-}
-
-// copyWhat names what c copies for a row.
-func copyWhat(r row) string {
-	switch r.key.kind {
-	case kindCLI:
-		return "path"
-	case kindRepo, kindPlugin:
-		return "URL"
-	}
-	return "name"
 }
 
 // keyLines is the pane's keys block in w cells.

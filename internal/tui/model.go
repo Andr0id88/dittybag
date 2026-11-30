@@ -258,6 +258,10 @@ type Model struct {
 	sty           styles
 	theme         string // the theme's name
 	dark          bool   // the terminal's background is dark
+	// themeSaving is set while a theme save runs; T meanwhile only switches
+	// and the save that ends starts one more for the theme then current,
+	// so saves never overlap and the file ends on the last choice.
+	themeSaving bool
 }
 
 // New builds the model. The config is copied; nothing is written until apply.
@@ -500,16 +504,29 @@ func (m Model) cycleTheme() (tea.Model, tea.Cmd) {
 	m.theme = nextTheme(m.theme)
 	m.restyle()
 	m.setStatus("theme: "+m.theme, toneAccent)
+	if m.themeSaving {
+		return m, nil // saved when the running save ends
+	}
+	return m.saveTheme()
+}
+
+// saveTheme saves the current theme off the UI loop.
+func (m Model) saveTheme() (Model, tea.Cmd) {
 	save, name := m.d.SaveTheme, m.theme
 	if save == nil {
 		return m, nil
 	}
+	m.themeSaving = true
 	return m, func() tea.Msg { return themeSavedMsg{name: name, err: save(name)} }
 }
 
-// gotThemeSaved reports a preference that could not be saved; the theme
-// stays switched.
+// gotThemeSaved ends a theme save: a failure is reported (the theme stays
+// switched), and a theme chosen meanwhile is saved next.
 func (m Model) gotThemeSaved(msg themeSavedMsg) (tea.Model, tea.Cmd) {
+	m.themeSaving = false
+	if msg.name != m.theme {
+		return m.saveTheme() // the last choice is what counts
+	}
 	if msg.err != nil {
 		m.setStatus("theme: "+msg.name+" (not saved: "+oneLine(msg.err.Error())+")", toneWarn)
 	}
