@@ -838,3 +838,27 @@ func TestTakeoverWrappedCommentStaysComment(t *testing.T) {
 		t.Fatalf("comment not wrapped:\n%s", plain(view(m)))
 	}
 }
+
+// A cron change re-runs only the local checks: the cluster is asked again
+// only by r on the Health tab.
+func TestCronChangeRerunsOnlyLocalChecks(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		cron []string
+	}{{"install", nil}, {"remove", []string{cronTestLine}}} {
+		t.Run(c.name, func(t *testing.T) {
+			f := &healthFakes{checks: sampleChecks(), bin: "/opt/dittybag", cron: c.cron}
+			m := healthModel(t, f)
+			f.mu.Lock()
+			before := len(f.scopes)
+			f.mu.Unlock()
+			pressDrive(t, press(t, moveTo(t, m, "cron"), "enter"), "y")
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			after := f.scopes[before:]
+			if len(after) != 1 || after[0] != doctor.Local {
+				t.Fatalf("doctor runs after the cron change: %v", after)
+			}
+		})
+	}
+}
